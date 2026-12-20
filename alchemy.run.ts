@@ -27,7 +27,18 @@ const APP_DOMAIN = "studio.morgannstovold.com";
  * load. The app still checks sign-in itself on every private request, so leaving `/_serverFn` open
  * here does not open the CRM. The public address has no sign-in; the app answers only its page there.
  */
-const OPEN_PATHS = ["/p/*", "/c/*", "/api/submissions/*", "/api/stripe/*", "/_serverFn/*", "/assets/*", "/favicon.svg"];
+const OPEN_PATHS = [
+  "/p/*",
+  "/c/*",
+  "/api/submissions/*",
+  "/api/stripe/*",
+  "/_serverFn/*",
+  "/assets/*",
+  "/favicon.svg",
+  "/favicon.png",
+  "/favicon.ico",
+  "/apple-touch-icon.png",
+];
 
 export const DB = Cloudflare.D1.Database("DB", { migrations: "./migrations", primaryLocationHint: "wnam" });
 

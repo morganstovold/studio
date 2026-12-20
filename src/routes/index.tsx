@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
+import { Mark } from "~/components/mark.tsx";
 import { intakeCheck } from "~/server/fns.ts";
 
 const MAIL = "mailto:me@morgannstovold.com";
@@ -136,6 +137,7 @@ function HomePage() {
       <header className="top">
         <div className="wrap">
           <a className="name" href="#top" aria-label="Morgan Stovold, top of page">
+            <Mark className="size-7" />
             Morgan Stovold
           </a>
           <nav aria-label="Page">

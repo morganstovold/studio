@@ -43,6 +43,7 @@ import { theme } from "~/lib/theme.ts";
 import { checkMail, searchAll } from "~/server/fns.ts";
 
 import { type Creatable, CreateRecord } from "./create.tsx";
+import { Mark } from "./mark.tsx";
 import { Avatar, Button, cx, Leaving, Menu, MenuItem, Sheet } from "./ui.tsx";
 
 const GROUPS: {
@@ -92,15 +93,6 @@ const ShellContext = createContext<{ create: (what: Creatable, companyId?: strin
   openNav: () => undefined,
 });
 export const useShell = () => use(ShellContext);
-
-/** Two overlapping tiles that read as an S. The same drawing is in public/favicon.svg. */
-const Mark = () => (
-  <svg viewBox="0 0 32 32" aria-hidden className="size-6 shrink-0">
-    <rect width="32" height="32" rx="6" fill="#f2f1f0" />
-    <path d="M12.8 5.8H26v3.6a6.8 6.8 0 0 1-6.8 6.8H6v-3.6a6.8 6.8 0 0 1 6.8-6.8z" fill="#0f0e0d" />
-    <path d="M12.8 15.8H26v3.6a6.8 6.8 0 0 1-6.800 6.800H6v-3.600a6.800 6.800 0 0 1 6.800-6.800z" fill="#8a6a2a" />
-  </svg>
-);
 
 /** Loads the main lists while nothing else is happening, and a company as soon as the pointer reaches its link. */
 function useReadyAhead() {

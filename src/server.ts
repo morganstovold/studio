@@ -307,7 +307,7 @@ async function owned(url: URL, request: Request, env: Env, ctx: ExecutionContext
 
 /** What the main address answers: the page, its form, and the files and calls the page itself makes. */
 const PUBLIC =
-  /^\/($|start$|api\/intake$|assets\/|work\/|_serverFn\/|_build\/|favicon\.svg$|robots\.txt$|@|src\/|node_modules\/)/;
+  /^\/($|start$|api\/intake$|assets\/|work\/|_serverFn\/|_build\/|favicon\.(svg|png)$|apple-touch-icon\.png$|robots\.txt$|@|src\/|node_modules\/)/;
 
 export default {
   /** Websites handed out for grading. See `gradeBatch`. */
@@ -328,6 +328,8 @@ export default {
     const { pathname } = url;
     const site = siteOf(url.host, new URL(SITE_URL()).host);
     // The main address is the public page and its form. Everything else lives on the studio address.
+    // Browsers ask for this on their own; there is one drawing, so send them to it.
+    if (pathname === "/favicon.ico") return Response.redirect(`${url.origin}/favicon.png`, 301);
     // The old portfolio had its form at /contact; links to it should land on the new one.
     if (site === "public" && /^\/contact\/?$/.test(pathname)) return Response.redirect(`${url.origin}/start`, 301);
     if (site === "public" && !PUBLIC.test(pathname)) {
