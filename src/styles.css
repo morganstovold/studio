@@ -1,0 +1,266 @@
+@import "@ui-sdk/core/layer.css";
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/newsreader";
+@import "./home.css";
+
+/* One warm grey family from ivory to ink, hairlines instead of boxes, ink for actions and brass as the one
+   signature colour. Each color holds its light and dark value; color-scheme on <html> picks one. */
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Newsreader Variable", "Iowan Old Style", "Palatino Linotype", Palatino, ui-serif, Georgia, serif;
+
+  --color-side: light-dark(#f2f1f0, #0f0e0d);
+  --color-surface: light-dark(#fafaf9, #161513);
+  --color-raised: light-dark(#ffffff, #1f1d1a);
+  --color-sunken: light-dark(#f2f1f0, #1c1a18);
+  --color-hover: light-dark(#ebeae8, #292724);
+  --color-line: light-dark(#e5e5e3, #2b2926);
+  --color-line-2: light-dark(#cccac6, #3d3a35);
+  --color-ink: light-dark(#0f0e0d, #f2f1f0);
+  --color-ink-2: light-dark(#33312c, #cccac6);
+  --color-muted: light-dark(#706d66, #9a968f);
+  --color-accent: light-dark(#0f0e0d, #f2f1f0);
+  --color-accent-2: light-dark(#33312c, #ffffff);
+  --color-accent-soft: light-dark(#ebeae8, #292724);
+  --color-on-accent: light-dark(#fafaf9, #0f0e0d);
+  --color-brass: light-dark(#8a6a2a, #c9a961);
+
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-2xl: 10px;
+
+  --color-gray-bg: light-dark(#ebeae8, #2b2926);
+  --color-gray-fg: light-dark(#524f49, #cccac6);
+  --color-blue-bg: light-dark(#e2ecfb, #1b2b44);
+  --color-blue-fg: light-dark(#24569c, #a3c5f7);
+  --color-violet-bg: light-dark(#ece8fa, #2b264a);
+  --color-violet-fg: light-dark(#5b43ac, #c3b6fa);
+  --color-amber-bg: light-dark(#fdefd0, #3a2c10);
+  --color-amber-fg: light-dark(#825305, #f0c67a);
+  --color-green-bg: light-dark(#dff5da, #1c361b);
+  --color-green-fg: light-dark(#2b6b21, #98dd89);
+  --color-red-bg: light-dark(#fde6e3, #43211f);
+  --color-red-fg: light-dark(#a7301f, #ffa698);
+  --color-cyan-bg: light-dark(#daf1f5, #12343c);
+  --color-cyan-fg: light-dark(#0f6072, #88d6e8);
+  --color-pink-bg: light-dark(#fbe6f0, #402032);
+  --color-pink-fg: light-dark(#9b2d67, #fda6cf);
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+
+  --animate-late: late 200ms 220ms both;
+  @keyframes late {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+:root {
+  --edge: light-dark(rgb(15 14 13 / 0.09), rgb(255 255 255 / 0.08));
+  --edge-btn: 0 1px 1px light-dark(rgb(15 14 13 / 0.05), transparent);
+  --edge-card: 0 0 0 1px var(--edge), 0 1px 2px light-dark(rgb(15 14 13 / 0.04), transparent);
+  --edge-float:
+    0 0 0 1px var(--edge), 0 4px 10px -2px light-dark(rgb(15 14 13 / 0.08), rgb(0 0 0 / 0.4)),
+    0 18px 44px -10px light-dark(rgb(15 14 13 / 0.2), rgb(0 0 0 / 0.7));
+}
+@utility shadow-btn {
+  box-shadow: var(--edge-btn);
+}
+@utility shadow-card {
+  box-shadow: var(--edge-card);
+}
+@utility shadow-float {
+  box-shadow: var(--edge-float);
+}
+
+@layer base {
+  html {
+    color-scheme: light dark;
+  }
+  html[data-color-scheme="light"] {
+    color-scheme: light;
+  }
+  html[data-color-scheme="dark"] {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-surface font-sans text-base text-ink antialiased;
+    letter-spacing: -0.006em;
+  }
+  button,
+  [role="button"],
+  [role="option"],
+  [role="menuitem"],
+  [role="tab"] {
+    cursor: default;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-2) transparent;
+  }
+  ::placeholder {
+    color: var(--color-muted);
+    opacity: 1;
+  }
+}
+
+@layer components {
+  /* Menus, lists and small panels. They render in place, so text styles of the parent are reset here. */
+  .float {
+    @apply m-0 rounded-[10px] border-0 bg-raised p-1 text-left text-sm font-normal whitespace-normal text-ink no-underline shadow-float outline-none;
+    transform-origin: var(--transform-origin);
+    transition:
+      opacity 90ms,
+      scale 90ms;
+  }
+  .float[data-starting-style],
+  .float[data-ending-style] {
+    opacity: 0;
+    scale: 0.98;
+  }
+
+  .veil {
+    @apply fixed inset-0 bg-black/25;
+    transition: opacity 120ms;
+  }
+  .veil[data-starting-style],
+  .veil[data-ending-style] {
+    opacity: 0;
+  }
+
+  /* A window with another one open on top steps back, so the stack can be seen. */
+  .window {
+    @apply fixed inset-x-3 bottom-auto mx-auto my-0 flex w-auto flex-col overflow-hidden rounded-[14px] border-0 bg-raised p-0 text-left text-base font-normal whitespace-normal text-ink shadow-float outline-none;
+    height: fit-content;
+    transform-origin: top;
+    scale: calc(1 - var(--dialog-stack, 0) * 0.045);
+    translate: 0 calc(var(--dialog-stack, 0) * -14px);
+    transition:
+      opacity 120ms,
+      scale 180ms cubic-bezier(0.2, 0.8, 0.3, 1),
+      translate 180ms cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+  .window[data-starting-style],
+  .window[data-ending-style] {
+    opacity: 0;
+    scale: 0.98;
+  }
+
+  .toasts {
+    position: fixed;
+    inset: auto 16px 16px auto;
+    width: min(360px, calc(100vw - 32px));
+    height: var(--toast-front-height);
+    z-index: 100;
+  }
+  .toasts[data-expanded] {
+    height: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 8px);
+  }
+  .toast {
+    --y: calc(var(--toast-index) * -8px);
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: calc(100 - var(--toast-index));
+    overflow: hidden;
+    height: var(--toast-height);
+    translate: var(--toast-swipe-x, 0px) calc(var(--y) + var(--toast-swipe-y, 0px));
+    scale: calc(1 - var(--toast-index) * 0.04);
+    transition:
+      translate 240ms cubic-bezier(0.2, 0.8, 0.3, 1),
+      scale 240ms cubic-bezier(0.2, 0.8, 0.3, 1),
+      opacity 160ms,
+      height 240ms;
+    user-select: none;
+  }
+  .toast:not([data-front], [data-expanded]) {
+    height: var(--toast-front-height);
+  }
+  .toast[data-expanded] {
+    --y: calc(-1 * (var(--toast-offset) + var(--toast-index) * 8px));
+    scale: 1;
+  }
+  .toast[data-starting-style] {
+    transition: none;
+    opacity: 0;
+  }
+  .toast[data-starting-style][data-front] {
+    --y: 16px;
+  }
+  .toast[data-ending-style] {
+    opacity: 0;
+  }
+  .toast[data-swiping] {
+    transition: none;
+  }
+
+  .calendar [data-slot$="day"] {
+    @apply size-8 rounded-md text-sm tabular-nums hover:bg-hover;
+  }
+  .calendar [data-slot$="day"][data-outside] {
+    @apply text-muted;
+  }
+  .calendar [data-slot$="day"][data-today] {
+    @apply font-semibold text-accent;
+  }
+  .calendar [data-slot$="day"][data-selected] {
+    @apply bg-accent text-on-accent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+}
+
+/* The client's private page reads like a document: the same ivory, ink and brass as the rest of Studio, with
+   hairlines in place of shadows. */
+.portal {
+  --edge-card: 0 0 0 1px var(--color-line-2);
+  --edge-btn: none;
+  color: var(--color-ink);
+}
+
+/* The sidebar is ink in both modes. Its colors hold a light and a dark value, so naming the scheme here is all
+   it takes for everything inside to follow. */
+.rail {
+  color-scheme: dark;
+  color: var(--color-ink);
+}
+
+/* A page settles in under its header when you arrive, so moving between screens reads as one motion. */
+@keyframes settle {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+.canvas > :not(header) {
+  animation: settle 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.rail a,
+.rail button {
+  transition:
+    background-color 120ms,
+    color 120ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas > :not(header) {
+    animation: none;
+  }
+}

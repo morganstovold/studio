@@ -1,0 +1,6 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "ignorePatterns": [".alchemy", ".claude", "bun.lock", "dist", "drizzle", "migrations", "node_modules", "routeTree.gen.ts"],
+  "sortImports": true
+}

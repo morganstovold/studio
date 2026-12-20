@@ -1,0 +1,530 @@
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import {
+  Activity,
+  AtSign,
+  Building2,
+  CheckSquare,
+  ChevronRight,
+  CircleDollarSign,
+  Download,
+  Globe,
+  Mail,
+  MoreHorizontal,
+  Plus,
+  StickyNote,
+  Trash2,
+} from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { z } from "zod";
+
+import { BillingTab } from "~/components/billing.tsx";
+import { Timeline } from "~/components/events.tsx";
+import { Compose, ThreadView } from "~/components/mail.tsx";
+import { useDelete, useSave } from "~/components/records.ts";
+import { Top, useShell } from "~/components/shell.tsx";
+import { SiteTab } from "~/components/site.tsx";
+import { TaskList } from "~/components/tasks.tsx";
+import {
+  Avatar,
+  Button,
+  Confirm,
+  cx,
+  DatePick,
+  Editable,
+  Empty,
+  Failed,
+  Leaving,
+  Loading,
+  Menu,
+  MenuItem,
+  MenuLine,
+  Pick,
+  Tag,
+  useAct,
+} from "~/components/ui.tsx";
+import { ago, compactDollars, hostOf, money } from "~/lib/format.ts";
+import { COMPANY_KIND, COMPANY_STATUS, STAGES } from "~/lib/plans.ts";
+import { load } from "~/lib/queries.ts";
+import { createRecord, type getCompany, importPastMail } from "~/server/fns.ts";
+
+const TABS = [
+  ["activity", "Activity", Activity],
+  ["email", "Emails", Mail],
+  ["notes", "Notes", StickyNote],
+  ["tasks", "Tasks", CheckSquare],
+  ["site", "Website", Globe],
+  ["billing", "Billing", CircleDollarSign],
+] as const;
+
+export const Route = createFileRoute("/app/companies/$id")({
+  validateSearch: z.object({
+    // An address with a tab that does not exist opens the first tab instead of failing.
+    tab: z.enum(["activity", "email", "notes", "tasks", "site", "billing"]).optional().catch(undefined),
+    thread: z.string().optional(),
+  }),
+  component: CompanyPage,
+});
+
+export type CompanyRecord = Awaited<ReturnType<typeof getCompany>>;
+
+function CompanyPage() {
+  const { id } = Route.useParams();
+  const { tab = "activity", thread } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const { create } = useShell();
+  const [compose, setCompose] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const record = useQuery(load.company(id));
+  const company = useSave("companies");
+  const deal = useSave("deals");
+  const remove = useDelete("companies", "Company deleted", () => void navigate({ to: "/app/companies" }));
+  const past = useAct(() => importPastMail({ data: { id } }), {
+    done: (r) => `${r.added} past ${r.added === 1 ? "email" : "emails"} added`,
+  });
+
+  if (record.isError)
+    return (
+      <>
+        <Top title="Company" />
+        <Failed error={record.error} />
+      </>
+    );
+  const r = record.data;
+  if (!r)
+    return (
+      <>
+        <Top title="Company" />
+        <Loading />
+      </>
+    );
+  const c = r.company;
+  const save = (key: string) => (value: string) => company.mutate({ id, values: { [key]: value || null } });
+  const contacts = [...r.people, ...(c.email ? [{ name: c.name, email: c.email }] : [])];
+  const count: Record<string, number> = {
+    email: r.threads.length,
+    notes: r.notes.length,
+    tasks: r.tasks.filter((t) => !t.doneAt).length,
+    site: r.changes.filter((x) => x.status !== "done").length,
+  };
+
+  return (
+    <>
+      <Top
+        trail={
+          <>
+            <Link to="/app/companies" className="text-sm text-muted hover:text-ink max-sm:hidden">
+              Companies
+            </Link>
+            <ChevronRight className="size-3.5 text-muted max-sm:hidden" />
+          </>
+        }
+        icon={<Building2 />}
+        title={c.name}
+      />
+      <div className="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto">
+        <aside
+          className="w-full shrink-0 border-line max-lg:border-b lg:w-96 lg:overflow-y-auto lg:border-r"
+          aria-label="Details"
+        >
+          <div className="px-5 pt-6 pb-5">
+            <div className="flex items-center gap-3.5">
+              <Avatar name={c.name} size={44} />
+              <div className="min-w-0 flex-1 font-serif text-2xl leading-7 tracking-tight">
+                <Editable label="Name" value={c.name} onSave={(name) => name && save("name")(name)} />
+              </div>
+            </div>
+            <div className="mt-5 flex gap-1.5">
+              <Button icon={<Mail />} className="flex-1" onClick={() => setCompose(true)}>
+                Email
+              </Button>
+              <Button aria-label="New task" icon={<CheckSquare />} onClick={() => create("tasks", id)} />
+              <Button
+                aria-label="Open website"
+                icon={<Globe />}
+                disabled={!c.website}
+                onClick={() =>
+                  window.open(/^https?:/.test(c.website!) ? c.website! : `https://${c.website}`, "_blank", "noopener")
+                }
+              />
+              <Menu trigger={<Button aria-label="More" icon={<MoreHorizontal />} />}>
+                <MenuItem icon={<Plus />} onSelect={() => create("people", id)}>
+                  New person
+                </MenuItem>
+                <MenuItem icon={<Plus />} onSelect={() => create("deals", id)}>
+                  New deal
+                </MenuItem>
+                <MenuItem icon={<Download />} onSelect={() => past.mutate(undefined)}>
+                  Bring in past email
+                </MenuItem>
+                <MenuLine />
+                <MenuItem danger icon={<Trash2 />} onSelect={() => setDeleting(true)}>
+                  Delete company
+                </MenuItem>
+              </Menu>
+            </div>
+          </div>
+          <Section title="Details">
+            <Row label="Status">
+              <Pick label="Status" value={c.status} options={COMPANY_STATUS} onPick={save("status")} />
+            </Row>
+            <Row label="Type">
+              <Pick label="Type" value={c.kind} options={COMPANY_KIND} onPick={save("kind")} />
+            </Row>
+            <Row label="Website">
+              <Editable label="Website" value={c.website} show={hostOf(c.website)} onSave={save("website")} />
+            </Row>
+            <Row label="Email">
+              <Editable label="Email" value={c.email} onSave={save("email")} />
+            </Row>
+            <Row label="Phone">
+              <Editable label="Phone" value={c.phone} onSave={save("phone")} />
+            </Row>
+            <Row label="Address">
+              <Editable label="Address" value={c.address} onSave={save("address")} />
+            </Row>
+            <Row label="City">
+              <Editable label="City" value={c.city} onSave={save("city")} />
+            </Row>
+            <Row label="Category">
+              <Editable label="Category" value={c.category} onSave={save("category")} />
+            </Row>
+            <Row label="Revenue">
+              {c.revenue ? compactDollars(c.revenue) : <span className="text-muted">Unknown</span>}
+            </Row>
+            <Row label="Introduced by">
+              <Editable
+                label="Introduced by"
+                value={c.introducedBy}
+                placeholder="Nobody yet"
+                onSave={save("introducedBy")}
+              />
+            </Row>
+            <div className="pt-2">
+              <span className="text-sm text-muted">What they do</span>
+              <textarea
+                key={c.description ?? ""}
+                defaultValue={c.description ?? ""}
+                onBlur={(e) => e.target.value !== (c.description ?? "") && save("description")(e.target.value)}
+                rows={3}
+                placeholder="Used when designing their prototype"
+                aria-label="What they do"
+                className="mt-1 block w-full resize-y rounded-lg border border-line bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none focus:border-accent"
+              />
+            </div>
+          </Section>
+          <Section title="People" onAdd={() => create("people", id)} add="Add a person">
+            {r.people.map((p) => (
+              <div key={p.id} className="flex items-center gap-2.5 py-1.5 text-sm">
+                <Avatar name={p.name} round size={26} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium">
+                    {p.name} <span className="font-normal text-muted">{p.title}</span>
+                  </p>
+                  <p className="truncate text-xs text-muted">
+                    {[p.email, p.phone].filter(Boolean).join(", ") || "No contact details"}
+                  </p>
+                </div>
+              </div>
+            ))}
+            {r.people.length === 0 && <p className="text-sm text-muted">No people yet.</p>}
+          </Section>
+          <Section title="Deals" onAdd={() => create("deals", id)} add="Add a deal">
+            {r.deals.map((d) => {
+              const set = (values: Record<string, unknown>) => deal.mutate({ id: d.id, values });
+              return (
+                <div key={d.id} className="mb-2 rounded-lg p-3 text-sm shadow-card">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 truncate font-medium">{d.name}</span>
+                    <Pick label="Stage" value={d.stage} options={STAGES} onPick={(stage) => set({ stage })} />
+                  </div>
+                  <p className="mt-1 text-muted tabular-nums">
+                    {money(d.monthly)} a month, {money(d.setup)} setup
+                  </p>
+                  {d.stage !== "won" && d.stage !== "not_now" && (
+                    <div className="mt-2 flex items-center gap-2 border-t border-line pt-2">
+                      <div className="min-w-0 flex-1">
+                        <Editable label="Next step" value={d.nextStep} onSave={(nextStep) => set({ nextStep })} />
+                      </div>
+                      <DatePick
+                        label="Next step day"
+                        value={d.nextStepAt}
+                        onPick={(nextStepAt) => set({ nextStepAt })}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {r.deals.length === 0 && <p className="text-sm text-muted">No deals yet.</p>}
+          </Section>
+        </aside>
+        <Tabs
+          value={tab}
+          onValueChange={(next) => next && void navigate({ search: { tab: next as typeof tab } })}
+          className="flex min-w-0 flex-1 flex-col"
+        >
+          <TabsList
+            aria-label="Company"
+            className="flex h-12 shrink-0 gap-2 scrollbar-none overflow-x-auto overflow-y-hidden border-b border-line px-4"
+          >
+            {TABS.map(([key, label, Icon]) => (
+              <TabsTab
+                key={key}
+                value={key}
+                className="-mb-px flex items-center gap-1.5 border-b-2 border-transparent px-2 text-sm font-medium whitespace-nowrap text-muted hover:text-ink data-[selected]:border-accent data-[selected]:text-ink"
+              >
+                <Icon className="size-4" />
+                {label}
+                {!!count[key] && (
+                  <span className="min-w-4.5 rounded-md bg-gray-bg px-1 text-center text-xs leading-4.5 text-gray-fg tabular-nums">
+                    {count[key]}
+                  </span>
+                )}
+              </TabsTab>
+            ))}
+          </TabsList>
+          <TabsPanel value={tab} className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto">
+            {tab === "activity" && (
+              <div className="p-6">
+                <QuickNote companyId={id} />
+                {r.events.length ? <Timeline events={r.events} /> : <Empty title="No activity yet" />}
+              </div>
+            )}
+            {tab === "email" && (
+              <EmailTab
+                record={r}
+                thread={thread}
+                onOpen={(to) => void navigate({ search: { tab: "email", ...(to ? { thread: to } : {}) } })}
+                onCompose={() => setCompose(true)}
+              />
+            )}
+            {tab === "notes" && <NotesTab record={r} />}
+            {tab === "tasks" &&
+              (r.tasks.length ? (
+                <>
+                  <TaskList tasks={r.tasks} />
+                  <div className="p-4">
+                    <Button icon={<Plus />} onClick={() => create("tasks", id)}>
+                      New task
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <Empty
+                  icon={<CheckSquare />}
+                  title="No tasks"
+                  action={
+                    <Button look="primary" onClick={() => create("tasks", id)}>
+                      Add a task
+                    </Button>
+                  }
+                />
+              ))}
+            {tab === "site" && <SiteTab record={r} />}
+            {tab === "billing" && <BillingTab record={r} />}
+          </TabsPanel>
+        </Tabs>
+      </div>
+      <Leaving>{compose && <Compose people={contacts} onClose={() => setCompose(false)} />}</Leaving>
+      <Confirm
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        title={`Delete ${c.name}?`}
+        text="Its deals, notes, tasks, sites, prototypes and timeline are deleted too. This cannot be undone."
+        action="Delete company"
+        onConfirm={() => remove.mutate([id])}
+      />
+    </>
+  );
+}
+
+function Section({
+  title,
+  children,
+  onAdd,
+  add,
+}: {
+  title: string;
+  children: ReactNode;
+  onAdd?: () => void;
+  add?: string;
+}) {
+  return (
+    <section className="border-b border-line px-5 py-5 last:border-b-0">
+      <div className="mb-2.5 flex h-6 items-center justify-between">
+        <h2 className="font-serif text-[1.0625rem] tracking-tight">{title}</h2>
+        {onAdd && (
+          <Button look="ghost" aria-label={add ?? "Add"} icon={<Plus />} onClick={onAdd} className="-mr-1.5 size-7!" />
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const Row = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="grid min-h-9 grid-cols-[7.5rem_1fr] items-center gap-2 text-sm">
+    <span className="text-muted">{label}</span>
+    <div className="min-w-0">{children}</div>
+  </div>
+);
+
+function QuickNote({ companyId }: { companyId: string }) {
+  const [body, setBody] = useState("");
+  const add = useAct(
+    () =>
+      createRecord({
+        data: {
+          table: "notes",
+          values: { companyId, title: body.trim().split("\n")[0]!.slice(0, 80), body: body.trim() },
+        },
+      }),
+    { done: "Note added", after: () => setBody("") },
+  );
+  return (
+    <div className="mb-4 rounded-xl border border-line-2 shadow-btn focus-within:border-accent">
+      <textarea
+        rows={body ? 3 : 1}
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+        placeholder="Write a note"
+        aria-label="Write a note"
+        className="block w-full resize-none bg-transparent px-3 py-2.5 leading-relaxed outline-none"
+      />
+      {body.trim() && (
+        <div className="flex justify-end px-2 pb-2">
+          <Button look="primary" busy={add.isPending} onClick={() => add.mutate(undefined)}>
+            Add note
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EmailTab({
+  record: r,
+  thread,
+  onOpen,
+  onCompose,
+}: {
+  record: CompanyRecord;
+  thread: string | undefined;
+  onOpen: (id?: string) => void;
+  onCompose: () => void;
+}) {
+  if (thread) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <button type="button" onClick={() => onOpen()} className="w-fit px-4 pt-3 text-sm text-muted hover:text-ink">
+          ← All emails
+        </button>
+        <ThreadView id={thread} hideCompany />
+      </div>
+    );
+  }
+  if (r.threads.length === 0)
+    return (
+      <Empty
+        icon={<AtSign />}
+        title="No emails yet"
+        action={
+          <Button look="primary" onClick={onCompose}>
+            Write an email
+          </Button>
+        }
+      >
+        Emails with anyone at {r.company.name} will show up here.
+      </Empty>
+    );
+  return (
+    <ul>
+      {r.threads.map((t) => (
+        <li key={t.id}>
+          <button
+            type="button"
+            onClick={() => onOpen(t.id)}
+            className="flex w-full items-center gap-3 border-b border-line px-5 py-3 text-left text-sm hover:bg-sunken"
+          >
+            <span className={cx("size-2 shrink-0 rounded-full", t.unread ? "bg-accent" : "bg-transparent")} />
+            <span className="min-w-0 flex-1">
+              <span className={cx("block truncate", t.unread ? "font-semibold" : "font-medium")}>
+                {t.subject || "No subject"}
+              </span>
+              <span className="block truncate text-muted">
+                {t.lastDirection === "out" && "You: "}
+                {t.snippet}
+              </span>
+            </span>
+            {t.lastDirection === "in" && !t.unread && <Tag tone="amber">Needs a reply</Tag>}
+            <span className="text-xs text-muted">{ago(t.lastAt)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function NotesTab({ record: r }: { record: CompanyRecord }) {
+  const update = useSave("notes");
+  const remove = useDelete("notes", "Note deleted");
+  return (
+    <div className="p-6">
+      <QuickNote companyId={r.company.id} />
+      {r.photos.length > 0 && (
+        <section className="mb-5" aria-label="Photos they sent">
+          <h2 className="mb-2 font-serif text-[1.0625rem] tracking-tight">Photos they sent</h2>
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">
+            {r.photos.map((p) => (
+              <li key={`${p.intake}-${p.n}`}>
+                <a href={`/api/intake/${p.intake}/${p.n}`} target="_blank" rel="noreferrer">
+                  <img
+                    src={`/api/intake/${p.intake}/${p.n}`}
+                    alt={`Number ${p.n + 1} from their enquiry`}
+                    loading="lazy"
+                    className="aspect-square w-full rounded-lg bg-sunken object-cover"
+                  />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <div className="space-y-3">
+        {r.notes.map((n) => (
+          <article key={n.id} className="group rounded-xl p-4 shadow-card">
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1 font-semibold">
+                <Editable
+                  label="Title"
+                  value={n.title}
+                  placeholder="Untitled"
+                  onSave={(title) => update.mutate({ id: n.id, values: { title } })}
+                />
+              </div>
+              <span className="text-xs text-muted">{ago(n.updatedAt)}</span>
+              <button
+                type="button"
+                aria-label="Delete note"
+                onClick={() => remove.mutate([n.id])}
+                className="text-muted opacity-0 group-hover:opacity-100 hover:text-red-fg focus-visible:opacity-100"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            </div>
+            <textarea
+              key={n.updatedAt}
+              defaultValue={n.body}
+              rows={Math.min(14, Math.max(2, n.body.split("\n").length + 1))}
+              aria-label="Note"
+              onBlur={(e) => e.target.value !== n.body && update.mutate({ id: n.id, values: { body: e.target.value } })}
+              className="mt-1 block w-full resize-y bg-transparent leading-relaxed outline-none"
+            />
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
