@@ -162,10 +162,15 @@ function Draft({ lead, queue: q }: { lead: Lead; queue: Queue }) {
   const [body, setBody] = useState(old ? "" : (lead.draftBody ?? ""));
   const [logging, setLogging] = useState<"call" | "visit">();
   const [note, setNote] = useState("");
+  // What the text on screen started as: a draft Claude wrote is saved, the standard email is written fresh each time.
+  const [saved, setSaved] = useState(!old && !!lead.draftBody);
+  const [written, setWritten] = useState(old ? "" : (lead.draftBody ?? ""));
   const write = useAct((claude: boolean) => draftOutreach({ data: { id: lead.id, claude } }), {
-    after: (d) => {
+    after: (d, claude) => {
       setSubject(d.subject);
       setBody(d.body);
+      setWritten(d.body);
+      setSaved(claude && q.claude);
     },
   });
   const send = useAct(() => sendOutreach({ data: { id: lead.id, subject, body } }), { done: `Sent to ${lead.email}` });
@@ -229,6 +234,22 @@ function Draft({ lead, queue: q }: { lead: Lead; queue: Queue }) {
         <div className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-sm">
           <span className="text-muted">To</span>
           {lead.email ?? <span className="text-red-fg">No email address yet</span>}
+          {body && (
+            <span
+              className="ml-auto"
+              title={
+                body !== written
+                  ? "Your changes go out when you send. They are not kept if you leave this page."
+                  : saved
+                    ? "Claude wrote this one and it is kept until you send it or start over."
+                    : "Written from your settings each time you open it."
+              }
+            >
+              <Tag tone={body !== written ? "amber" : saved ? "violet" : "gray"}>
+                {body !== written ? "Edited, not saved" : saved ? "Saved draft by Claude" : "Standard email"}
+              </Tag>
+            </span>
+          )}
         </div>
         <input
           aria-label="Subject"
@@ -260,15 +281,15 @@ function Draft({ lead, queue: q }: { lead: Lead; queue: Queue }) {
         >
           Send email
         </Button>
-        {q.claude ? (
+        {q.claude && (
           <Button icon={<Sparkles />} busy={write.isPending} onClick={() => write.mutate(true)}>
             Write with Claude
           </Button>
-        ) : (
-          <Button icon={<WandSparkles />} busy={write.isPending} onClick={() => write.mutate(false)}>
-            Start over
-          </Button>
         )}
+        {/* Throws away a saved draft, Claude's included, for the standard email from your current settings. */}
+        <Button icon={<WandSparkles />} busy={write.isPending} onClick={() => write.mutate(false)}>
+          Start over
+        </Button>
         <Button
           icon={<Copy />}
           onClick={() =>
