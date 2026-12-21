@@ -13,6 +13,12 @@ export const DASH_URL = (path: string) => dashUrl(APP_URL(), path);
 /** The main address, where the public page is. While developing it is `site.localhost`. */
 export const SITE_URL = () =>
   String((env as unknown as Record<string, unknown>).SITE_URL ?? "http://site.localhost:1440").replace(/\/$/, "");
+/**
+ * Where a business looks at its preview. With the company's readable name it sits on the main address; without one,
+ * the design's own long link still works.
+ */
+export const previewUrl = (slug: string | null, token: string) =>
+  slug ? `${SITE_URL()}/preview/${slug}` : `${APP_URL()}/c/${token}`;
 
 export interface Profile {
   /** What clients see: the studio's name. */

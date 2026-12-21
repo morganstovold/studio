@@ -25,7 +25,7 @@ import { Route as AppPeopleRouteImport } from './routes/app.people'
 import { Route as AppSettingsRouteImport } from './routes/app.settings'
 import { Route as AppSitesRouteImport } from './routes/app.sites'
 import { Route as AppTasksRouteImport } from './routes/app.tasks'
-import { Route as PTokenRouteImport } from './routes/p.$token'
+import { Route as PortalTokenRouteImport } from './routes/portal.$token'
 import { Route as AppCompaniesIndexRouteImport } from './routes/app.companies.index'
 import { Route as AppCompaniesIdRouteImport } from './routes/app.companies.$id'
 import { Route as AppPrototypesIndexRouteImport } from './routes/app.prototypes.index'
@@ -111,9 +111,9 @@ const AppTasksRoute = AppTasksRouteImport.update({
   path: '/tasks',
   getParentRoute: () => AppRoute,
 } as any)
-const PTokenRoute = PTokenRouteImport.update({
-  id: '/p/$token',
-  path: '/p/$token',
+const PortalTokenRoute = PortalTokenRouteImport.update({
+  id: '/portal/$token',
+  path: '/portal/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppCompaniesIndexRoute = AppCompaniesIndexRouteImport.update({
@@ -153,7 +153,7 @@ export interface FileRoutesByFullPath {
   '/app/settings': typeof AppSettingsRoute
   '/app/sites': typeof AppSitesRoute
   '/app/tasks': typeof AppTasksRoute
-  '/p/$token': typeof PTokenRoute
+  '/portal/$token': typeof PortalTokenRoute
   '/app/': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
   '/app/prototypes/$id': typeof AppPrototypesIdRoute
@@ -175,7 +175,7 @@ export interface FileRoutesByTo {
   '/app/settings': typeof AppSettingsRoute
   '/app/sites': typeof AppSitesRoute
   '/app/tasks': typeof AppTasksRoute
-  '/p/$token': typeof PTokenRoute
+  '/portal/$token': typeof PortalTokenRoute
   '/app': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
   '/app/prototypes/$id': typeof AppPrototypesIdRoute
@@ -199,7 +199,7 @@ export interface FileRoutesById {
   '/app/settings': typeof AppSettingsRoute
   '/app/sites': typeof AppSitesRoute
   '/app/tasks': typeof AppTasksRoute
-  '/p/$token': typeof PTokenRoute
+  '/portal/$token': typeof PortalTokenRoute
   '/app/': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
   '/app/prototypes/$id': typeof AppPrototypesIdRoute
@@ -224,7 +224,7 @@ export interface FileRouteTypes {
     | '/app/settings'
     | '/app/sites'
     | '/app/tasks'
-    | '/p/$token'
+    | '/portal/$token'
     | '/app/'
     | '/app/companies/$id'
     | '/app/prototypes/$id'
@@ -246,7 +246,7 @@ export interface FileRouteTypes {
     | '/app/settings'
     | '/app/sites'
     | '/app/tasks'
-    | '/p/$token'
+    | '/portal/$token'
     | '/app'
     | '/app/companies/$id'
     | '/app/prototypes/$id'
@@ -269,7 +269,7 @@ export interface FileRouteTypes {
     | '/app/settings'
     | '/app/sites'
     | '/app/tasks'
-    | '/p/$token'
+    | '/portal/$token'
     | '/app/'
     | '/app/companies/$id'
     | '/app/prototypes/$id'
@@ -281,7 +281,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppRoute: typeof AppRouteWithChildren
   StartRoute: typeof StartRoute
-  PTokenRoute: typeof PTokenRoute
+  PortalTokenRoute: typeof PortalTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -398,11 +398,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTasksRouteImport
       parentRoute: typeof AppRoute
     }
-    '/p/$token': {
-      id: '/p/$token'
-      path: '/p/$token'
-      fullPath: '/p/$token'
-      preLoaderRoute: typeof PTokenRouteImport
+    '/portal/$token': {
+      id: '/portal/$token'
+      path: '/portal/$token'
+      fullPath: '/portal/$token'
+      preLoaderRoute: typeof PortalTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/app/companies/': {
@@ -482,7 +482,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
   StartRoute: StartRoute,
-  PTokenRoute: PTokenRoute,
+  PortalTokenRoute: PortalTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

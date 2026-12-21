@@ -42,12 +42,25 @@ const CORS = {
 };
 const text = (body: string, status: number, headers = {}) => new Response(body, { status, headers });
 
-async function prototype(url: URL, token: string, request: Request, env: Env): Promise<Response> {
-  const [row] = await db()
-    .select({ p: prototypes, name: companies.name })
-    .from(prototypes)
-    .innerJoin(companies, eq(prototypes.companyId, companies.id))
-    .where(eq(prototypes.token, token));
+/**
+ * The design an address names. A design's own long link names that design. A company's readable name names the
+ * design it is being shown: the newest one shared and still open, or failing that its newest.
+ */
+async function named(key: string) {
+  const all = () =>
+    db()
+      .select({ p: prototypes, name: companies.name })
+      .from(prototypes)
+      .innerJoin(companies, eq(prototypes.companyId, companies.id));
+  const [own] = await all().where(eq(prototypes.token, key));
+  if (own) return own;
+  const open = sql`(${prototypes.sharedVersion} is not null and ${prototypes.expiresAt} > ${Date.now()})`;
+  const [theirs] = await all().where(eq(companies.slug, key)).orderBy(desc(open), desc(prototypes.createdAt)).limit(1);
+  return theirs;
+}
+
+async function prototype(url: URL, base: string, key: string, request: Request, env: Env): Promise<Response> {
+  const row = await named(key);
   const gone = () => text("This page is no longer available.", 404);
   if (!row) return gone();
   const { p, name } = row;
@@ -66,15 +79,15 @@ async function prototype(url: URL, token: string, request: Request, env: Env): P
   const html = renderPrototype(version.html, {
     by: (await profile()).sender,
     name,
-    base: `/c/${token}`,
+    base,
     pictures: p.pictures ?? [],
   });
   return new Response(html, { headers: PROTOTYPE_HEADERS });
 }
 
 /** A picture on a prototype. The page has no identity of its own to prove, so the address is the key. */
-async function picture(token: string, n: number, env: Env): Promise<Response> {
-  const [p] = await db().select({ id: prototypes.id }).from(prototypes).where(eq(prototypes.token, token));
+async function picture(key: string, n: number, env: Env): Promise<Response> {
+  const p = (await named(key))?.p;
   const stored = p && (await env.FILES.get(pictureKey(p.id, n)));
   if (!stored) return text("Not found", 404);
   return new Response(stored.body as BodyInit, {
@@ -305,7 +318,7 @@ async function owned(url: URL, request: Request, env: Env, ctx: ExecutionContext
 
 /** What the main address answers: the page, its form, and the files and calls the page itself makes. */
 const PUBLIC =
-  /^\/($|start$|api\/intake$|assets\/|work\/|_serverFn\/|_build\/|favicon\.(svg|png)$|apple-touch-icon\.png$|robots\.txt$|@|src\/|node_modules\/)/;
+  /^\/($|start$|preview\/|api\/intake$|assets\/|work\/|_serverFn\/|_build\/|favicon\.(svg|png)$|apple-touch-icon\.png$|robots\.txt$|@|src\/|node_modules\/)/;
 
 export default {
   /** Websites handed out for grading. See `gradeBatch`. */
@@ -338,16 +351,20 @@ export default {
       const there = screen ? DASH_URL(pathname.slice(4) || "/") : `${APP_URL()}${pathname}`;
       return Response.redirect(`${there}${url.search}`, 302);
     }
+    // Client pages used to live at /p. Links already sent should still arrive.
+    if (site !== "public" && pathname.startsWith("/p/"))
+      return Response.redirect(`${url.origin}/portal/${pathname.slice(3)}${url.search}`, 301);
     // An old bookmark from when the dashboard sat under /app.
     if (site === "studio" && (pathname === "/app" || pathname.startsWith("/app/")))
       return Response.redirect(`${url.origin}${pathname.slice(4) || "/"}${url.search}`, 301);
     try {
-      const page = /^\/c\/([\w-]{43})$/.exec(pathname);
-      if (page) return await prototype(url, page[1]!, request, env);
-      const image = /^\/c\/([\w-]{43})\/i\/(\d{1,2})$/.exec(pathname);
-      if (image) return await picture(image[1]!, Number(image[2]), env);
+      // A preview answers to its design's long link under /c, and to the company's readable name under /preview.
+      const page = /^(\/(?:c\/([\w-]{43})|preview\/([\w-]{1,64})))$/.exec(pathname);
+      if (page) return await prototype(url, page[1]!, (page[2] ?? page[3])!, request, env);
+      const image = /^\/(?:c\/([\w-]{43})|preview\/([\w-]{1,64}))\/i\/(\d{1,2})$/.exec(pathname);
+      if (image) return await picture((image[1] ?? image[2])!, Number(image[3]), env);
       // A client's own copy of their agreement, from their private page. The page's secret link is the key.
-      const copy = /^\/p\/([\w-]{20,64})\/agreement\/([\w-]+)$/.exec(pathname);
+      const copy = /^\/portal\/([\w-]{20,64})\/agreement\/([\w-]+)$/.exec(pathname);
       if (copy) {
         const [found] = await db()
           .select({ agreement: agreements, company: companies.name })

@@ -12,7 +12,7 @@ import { pagesWorthReading } from "../lib/prototype.ts";
 import { assess, categoryOf, datedFrom, REVENUE_FLOOR } from "../lib/score.ts";
 import { registeredIn, registryUrl, signalsOf } from "../lib/signals.ts";
 import { claudeReady, findWebsite, reviewSite, writeOutreach } from "./claude.server.ts";
-import { APP_URL, db, found, log, Problem, profile, readSetting, writeSetting } from "./core.server.ts";
+import { APP_URL, db, found, log, previewUrl, Problem, profile, readSetting, writeSetting } from "./core.server.ts";
 import { isSuppressed, send } from "./gmail.server.ts";
 
 type Prospect = typeof prospects.$inferSelect;
@@ -538,8 +538,9 @@ async function prototypeUrl(companyId: string | null): Promise<string | null> {
   // Before Studio is online its links open on this computer only, so never put one in an email.
   if (!companyId || onlyHere(APP_URL())) return null;
   const [one] = await db()
-    .select({ token: prototypes.token })
+    .select({ token: prototypes.token, slug: companies.slug })
     .from(prototypes)
+    .innerJoin(companies, eq(prototypes.companyId, companies.id))
     .where(
       and(
         eq(prototypes.companyId, companyId),
@@ -549,7 +550,7 @@ async function prototypeUrl(companyId: string | null): Promise<string | null> {
     )
     .orderBy(desc(prototypes.createdAt))
     .limit(1);
-  return one ? `${APP_URL()}/c/${one.token}` : null;
+  return one ? previewUrl(one.slug, one.token) : null;
 }
 
 export async function draft(id: string, useClaude: boolean): Promise<{ subject: string; body: string }> {

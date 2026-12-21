@@ -96,7 +96,7 @@ Only the exact addresses are claimed. Other sites on the domain are not affected
 
 One app answers on two addresses (`src/lib/hosts.ts`):
 
-- **The studio address** (mine is `studio.morgannstovold.com`) is the dashboard, the client pages (`/p/…`) and the prototypes (`/c/…`). The dashboard has no prefix there: `/companies`, `/settings`.
+- **The studio address** (mine is `studio.morgannstovold.com`) is the dashboard, the client pages (`/portal/…`) and the prototypes (`/c/…`). The dashboard has no prefix there: `/companies`, `/settings`.
 - **The main address** is the public page and its enquiry form. Everything else on it redirects to the studio address. Set `SITE_DOMAIN` in `.env` to attach it. The deploy then also makes an invisible Turnstile widget for the form.
 
 While developing, `localhost:1440` serves both. `studio.localhost:1440` and `site.localhost:1440` behave like the two real addresses.

@@ -25,7 +25,19 @@ import {
 import { isJudging } from "../lib/prototype.ts";
 import { claudeReady, readSearch, writeReply } from "./claude.server.ts";
 import * as keys from "./connections.server.ts";
-import { APP_URL, db, found, log, Problem, profile, readSetting, secretToken, writeSetting } from "./core.server.ts";
+import {
+  APP_URL,
+  db,
+  found,
+  log,
+  previewUrl,
+  Problem,
+  profile,
+  readSetting,
+  secretToken,
+  SITE_URL,
+  writeSetting,
+} from "./core.server.ts";
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { owner } from "./guard.ts";
@@ -486,10 +498,12 @@ export const getCompany = createServerFn({ method: "GET" })
     ]);
     return {
       company,
-      portalUrl: portalToken ? `${APP_URL()}/p/${portalToken}` : null,
+      portalUrl: portalToken ? `${APP_URL()}/portal/${portalToken}` : null,
       /** What you wrote to them, shown at the top of their page. */
       portalNote: (await readSetting<Record<string, string>>("portalNotes"))?.[company.id] ?? "",
       appUrl: APP_URL(),
+      /** The main address, where a shared preview is shown under the company's readable name. */
+      siteUrl: SITE_URL(),
       /** Your name, for signing the emails you start from a template. */
       sender: (await profile()).sender,
       phone: (await profile()).phone ?? null,
@@ -1180,13 +1194,13 @@ export const getPrototype = createServerFn({ method: "GET" })
       claudeReady(),
     ]);
     const [company] = await d
-      .select({ description: t.companies.description })
+      .select({ description: t.companies.description, slug: t.companies.slug })
       .from(t.companies)
       .where(eq(t.companies.id, saved.companyId));
     const { buildingAt } = saved;
     return {
       ...found(one, "That prototype"),
-      url: `${APP_URL()}/c/${saved.token}`,
+      url: previewUrl(company?.slug ?? null, saved.token),
       working: isBuilding(buildingAt),
       description: company?.description ?? "",
       pagesRead: saved.study?.pages.length ?? null,

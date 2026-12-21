@@ -46,7 +46,7 @@ export async function checkout(company: Company, agreed: Terms): Promise<string>
   if (company.subscriptionStatus === "active") throw new Problem("This plan is already paid for.");
   const stripe = await client();
   const p = PLANS[plan];
-  const back = `${APP_URL()}/p/${company.portalToken}`;
+  const back = `${APP_URL()}/portal/${company.portalToken}`;
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     customer: await customer(stripe, company),

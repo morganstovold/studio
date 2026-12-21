@@ -917,7 +917,16 @@ describe("one app on two addresses", () => {
       expect(inward(shown)).toBe(known);
       expect(outward(known)).toBe(shown);
     }
-    for (const kept of ["/p/token", "/c/token", "/api/intake", "/_serverFn/x", "/assets/a.js", "/favicon.svg"]) {
+    for (const kept of [
+      "/p/token",
+      "/portal/token",
+      "/preview/name",
+      "/c/token",
+      "/api/intake",
+      "/_serverFn/x",
+      "/assets/a.js",
+      "/favicon.svg",
+    ]) {
       expect(inward(kept)).toBe(kept);
       expect(outward(kept)).toBe(kept);
     }

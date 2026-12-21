@@ -19,7 +19,7 @@ export function siteOf(host: string, publicHost: string): Site {
 export const DASH = "/app";
 /** Addresses on the studio address that are not dashboard screens. */
 const OWN =
-  /^\/(p|c|api|assets|_serverFn|_build|@|src|node_modules)(\/|$)|^\/(favicon\.(svg|png|ico)|apple-touch-icon\.png)$/;
+  /^\/(p|portal|preview|c|api|assets|_serverFn|_build|@|src|node_modules)(\/|$)|^\/(favicon\.(svg|png|ico)|apple-touch-icon\.png)$/;
 
 /** What the address bar shows on the studio address, as the app knows it: /companies is /app/companies. */
 export function inward(pathname: string): string {

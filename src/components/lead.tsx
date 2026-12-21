@@ -14,6 +14,7 @@ import {
 import { hostOf } from "~/lib/format.ts";
 import { categoryOf, FIT, isQuiet, score, SIZE_LABEL, sizeFrom, websiteLook } from "~/lib/score.ts";
 import { hostingNow } from "~/lib/signals.ts";
+import { addressOf } from "~/lib/slugs.ts";
 import { auditProspect, discoverProspect, queueProspects, type listProspects, updateProspect } from "~/server/fns.ts";
 
 import { MakePrototype } from "./prototype.tsx";
@@ -89,7 +90,7 @@ export function LeadFacts({ lead, claude }: { lead: Lead; claude: boolean }) {
             Put back
           </Button>
         )}
-        {lead.companyId && <ButtonLink to={`/app/companies/${lead.companyId}`}>Open company</ButtonLink>}
+        {lead.companyId && <ButtonLink to={`/app/companies/${addressOf(lead.companyId)}`}>Open company</ButtonLink>}
       </div>
 
       <section>

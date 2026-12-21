@@ -28,7 +28,9 @@ const APP_DOMAIN = "studio.morgannstovold.com";
  * here does not open the CRM. The public address has no sign-in; the app answers only its page there.
  */
 const OPEN_PATHS = [
+  // The client pages' old address. It stays first, and open, so links already sent still arrive.
   "/p/*",
+  "/portal/*",
   "/c/*",
   "/api/submissions/*",
   "/api/stripe/*",

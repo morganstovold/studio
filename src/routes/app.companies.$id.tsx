@@ -312,7 +312,11 @@ function CompanyPage() {
                   senderName: r.sender,
                   phone: r.phone,
                   portalUrl: r.portalUrl,
-                  previewUrl: shared ? `${r.appUrl}/c/${shared.token}` : null,
+                  previewUrl: shared
+                    ? c.slug
+                      ? `${r.siteUrl}/preview/${c.slug}`
+                      : `${r.appUrl}/c/${shared.token}`
+                    : null,
                   agreementWaiting: r.agreements.some((a) => a.status === "sent"),
                 })}
               />

@@ -33,7 +33,7 @@ import {
   signAgreement,
 } from "~/server/portal.ts";
 
-export const Route = createFileRoute("/p/$token")({
+export const Route = createFileRoute("/portal/$token")({
   ssr: false,
   head: () => ({ meta: [{ name: "robots", content: "noindex, nofollow, noarchive" }] }),
   validateSearch: z.object({ paid: z.number().optional() }),
@@ -184,7 +184,7 @@ function PortalPage() {
                   {signed.signedAt && `, ${day(signed.signedAt)}`}
                 </p>
                 <p className="mt-2">
-                  <a href={`/p/${token}/agreement/${signed.id}`} className="underline underline-offset-2">
+                  <a href={`/portal/${token}/agreement/${signed.id}`} className="underline underline-offset-2">
                     Download your signed copy
                   </a>
                 </p>
@@ -568,7 +568,7 @@ function Sign({
       </section>
       <p className="mt-3 text-sm leading-relaxed text-muted">
         Take your time.{" "}
-        <a href={`/p/${token}/agreement/${a.id}`} className="text-ink underline underline-offset-2">
+        <a href={`/portal/${token}/agreement/${a.id}`} className="text-ink underline underline-offset-2">
           Download a copy (PDF)
         </a>{" "}
         to print or go over with anyone you like. You can sign below, or sign the printed copy and send it back.
