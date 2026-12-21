@@ -1,7 +1,7 @@
 import { pageText } from "./audit.ts";
 import type { Brief } from "./design.ts";
 import { escapeHtml as h } from "./format.ts";
-import { CALLBAR, withKit, withoutKit } from "./kit.ts";
+import { CALLBAR, MENU, withKit, withoutKit } from "./kit.ts";
 
 /** What we read on an organization's current website before designing a new one. */
 export interface Study {
@@ -447,6 +447,8 @@ export function renderPrototype(
     .replace(/<head\b[^>]*>/i, (tag) => `${tag}<meta name="robots" content="noindex, nofollow, noarchive">`)
     // A page saved when the call button was a full bar gets today's smaller one.
     .replace(/<\/head>/i, (end) => (/class=["'][^"']*\bcallbar\b/.test(html) ? `<style>${CALLBAR}</style>${end}` : end))
+    // A page saved with the old drop-down menu, or one that styled the menu itself, gets today's drawer.
+    .replace(/<\/head>/i, (end) => (/class=["'][^"']*\bmenu\b/.test(html) ? `<style>${MENU}</style>${end}` : end))
     .replace(/<body\b[^>]*>/i, (tag) => `${tag}${note}`);
   return page.includes(note) ? page : `${note}${page}`;
 }

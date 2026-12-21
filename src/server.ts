@@ -44,7 +44,8 @@ const text = (body: string, status: number, headers = {}) => new Response(body, 
 
 const designs = () =>
   db()
-    .select({ p: prototypes, name: companies.name })
+    // The strip across the top names them the way the page does: by their everyday name when they have one.
+    .select({ p: prototypes, name: sql<string>`coalesce(${companies.knownAs}, ${companies.name})` })
     .from(prototypes)
     .innerJoin(companies, eq(prototypes.companyId, companies.id));
 

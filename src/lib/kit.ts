@@ -6,10 +6,28 @@
 /**
  * The call button on a phone: small, in the bottom corner, floating over the page. It was once a bar across the whole
  * bottom edge, which took too much of a small screen. Pages saved with the bar are given this when they are shown,
- * including older ones where the bar is the link itself and carries its own colors.
+ * including older ones where the bar is the link itself and carries its own colors, and ones whose links are plain
+ * links with no button class: those are given a dark pill, or they would sit on the page with no background at all.
+ * No space is added under the page for it. A blank band below the footer looked worse than a button over its corner.
  */
 export const CALLBAR = `.callbar{display:none}
-@media(max-width:47.99rem){.callbar{position:fixed;inset:auto .75rem calc(.75rem + env(safe-area-inset-bottom)) auto;z-index:9;display:flex;gap:.5rem}div.callbar{padding:0;background:none;border:0;color:var(--ink)}a.callbar{width:auto;height:2.75rem;padding:0 1.1rem;border-radius:999px;font-size:.9375rem;box-shadow:0 .4rem 1.2rem rgb(0 0 0/.25)}.callbar .button{min-height:2.75rem;padding:.35rem 1.1rem;font-size:.9375rem;box-shadow:0 .4rem 1.2rem rgb(0 0 0/.25)}.callbar .button.quiet{background:var(--background)}body:has(.callbar):not(:has(.foot)){padding-bottom:4rem}body:has(.callbar) .foot{padding-bottom:calc(clamp(1.5rem,3vw,2.5rem) + 4rem)}body:has(.callbar) .foot:has(.foot-big){padding-bottom:4rem}}`;
+@media(max-width:47.99rem){.callbar{position:fixed;inset:auto .75rem calc(.75rem + env(safe-area-inset-bottom)) auto;z-index:9;display:flex;gap:.5rem}div.callbar{width:auto!important;height:auto!important;left:auto!important;right:.75rem!important;bottom:calc(.75rem + env(safe-area-inset-bottom))!important;top:auto!important;transform:none!important;grid-template-columns:none!important;padding:0!important;background:none;border:0!important;color:var(--ink)}div.callbar>a:not(.button){display:inline-flex;align-items:center;gap:.4rem;width:auto;height:2.75rem;min-height:0;padding:0 1.1rem;border:0;border-radius:999px;background:var(--dark,#141816);color:var(--on-dark,#fff);font-size:.9375rem;font-weight:600;text-decoration:none;box-shadow:0 .4rem 1.2rem rgb(0 0 0/.25)}a.callbar{width:auto;height:2.75rem;padding:0 1.1rem;border-radius:999px;font-size:.9375rem;box-shadow:0 .4rem 1.2rem rgb(0 0 0/.25)}.callbar .button{min-height:2.75rem;padding:.35rem 1.1rem;font-size:.9375rem;box-shadow:0 .4rem 1.2rem rgb(0 0 0/.25)}.callbar .button.quiet{background:var(--background)}body:has(.callbar){padding-bottom:0!important}body:has(.callbar) .foot{padding-bottom:calc(clamp(1.5rem,3vw,2.5rem) + 4rem)}body:has(.callbar) .foot:has(.foot-big){padding-bottom:4rem}}`;
+
+/**
+ * The menu on a phone or tablet: a panel that slides in from the right over a dimmed page, with no script. The dimmed
+ * part and the close mark belong to the Menu button itself, so touching either one closes it. Pages saved when the
+ * menu was a plain drop-down are given this when they are shown. It insists on its own shape, background and text
+ * color, because a design that lays its header over a photo styles the menu for that and the panel came out see-through.
+ */
+export const MENU = `.menu[open]>:not(summary){position:fixed!important;inset:0 0 0 auto!important;z-index:41;width:min(21rem,86vw)!important;max-width:none!important;display:grid!important;align-content:start;gap:0!important;overflow-y:auto;margin:0!important;padding:4.75rem var(--edge,1.25rem) 2rem!important;border:0!important;border-radius:0!important;background:var(--background,#fff)!important;color:var(--ink,#171a18)!important;box-shadow:-1rem 0 3rem rgb(0 0 0/.25)!important}
+.menu[open]>:not(summary) a{display:block;padding:.85rem 0!important;border:0!important;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)!important;background:none!important;color:inherit!important;font-size:1.125rem!important;font-weight:500;text-decoration:none!important;text-shadow:none!important}
+details.menu{margin:0!important;padding:0!important;border:0!important;background:none!important}
+.menu:not([open]) summary::after{content:none!important}
+body *:has(.menu[open]){overflow:visible!important;transform:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;perspective:none!important;contain:none!important;will-change:auto!important}
+.menu[open] summary::before{content:""!important;position:fixed;inset:0;z-index:40;background:rgb(0 0 0/.5);cursor:default}
+.menu[open] summary::after{content:"\\2715"!important;position:fixed!important;margin:0!important;transform:none!important;top:1.1rem;right:var(--edge,1.25rem);z-index:42;display:grid;place-items:center;width:2.75rem;height:2.75rem;border:1.5px solid currentColor;border-radius:999px;color:var(--ink,#171a18);font-size:1rem;line-height:1;text-shadow:none}
+html:has(.menu[open]){overflow:hidden}
+@media(prefers-reduced-motion:no-preference){.menu[open]>:not(summary){animation:drawer .28s cubic-bezier(.2,.7,.2,1)}.menu[open] summary::before{animation:dim .28s ease-out}@keyframes drawer{from{translate:100% 0}}@keyframes dim{from{opacity:0}}}`;
 
 const CSS = `
 @layer kit{
@@ -60,7 +78,7 @@ p{text-wrap:pretty}
 .top .button{min-height:2.875rem;padding:.5rem 1.15rem;white-space:nowrap;font-size:1rem}
 .menu summary{display:flex;align-items:center;min-height:2.875rem;padding:0 1rem;border:1.5px solid currentColor;border-radius:min(var(--radius),1.5rem);font-weight:600;font-size:1rem;cursor:pointer;list-style:none}
 .menu summary::-webkit-details-marker{display:none}
-.menu>:not(summary){position:absolute;inset:100% 0 auto;display:grid;padding:.5rem var(--edge) 1.25rem;background:var(--background);border-bottom:1px solid var(--line);box-shadow:0 1rem 2rem rgb(0 0 0/.12)}
+${MENU}
 .menu a{padding:.85rem 0;border-bottom:1px solid var(--line);font-size:1.125rem;font-weight:500;text-decoration:none}
 @media(max-width:47.99rem){.top .button{display:none}}
 @media(min-width:64rem){.links{display:flex}.menu{display:none}}
