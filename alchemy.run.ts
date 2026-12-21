@@ -91,7 +91,9 @@ export const App = Cloudflare.Website.Vite(
       main: "src/server.ts",
       // Always the same local address, so the Gmail redirect keeps working.
       dev: { port: 1440, strictPort: true },
-      ...(isProd ? { domain: siteDomain ? { name: APP_DOMAIN, aliases: [siteDomain] } : APP_DOMAIN } : {}),
+      ...(isProd
+        ? { domain: siteDomain ? { name: APP_DOMAIN, aliases: [siteDomain, `www.${siteDomain}`] } : APP_DOMAIN }
+        : {}),
       compatibility: { flags: ["nodejs_compat"] },
       // Reads new mail. See `scheduled` in src/server.ts.
       crons: ["*/2 * * * *"],

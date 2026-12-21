@@ -581,9 +581,9 @@ function HomePage() {
                   businesses, and tools that solve my own problems.
                 </p>
                 <p>
-                  In 2026 I took a turn. I earned my EMT certification in March, and since June I’ve worked as an EMT on
-                  an ambulance in the Bay Area. In January 2027 I start paramedic school at American River College, and
-                  the long-term goal is paramedic firefighter.
+                  In 2026 I earned my EMT certification and went to work as an EMT in the Bay Area. In January 2027 I
+                  start paramedic school at American River College, and the goal after that is paramedic firefighter.
+                  The websites I build are what pay for it, so every client matters to me.
                 </p>
                 <p>
                   I still build, and the two jobs ask for more of the same than you’d think: stay calm, communicate

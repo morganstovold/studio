@@ -80,13 +80,20 @@ function Addresses({
   value,
   onChange,
   known,
+  focus,
 }: {
   label: string;
   value: readonly string[];
   onChange: (next: string[]) => void;
   known: readonly { name: string; email: string | null }[];
+  /** Put the cursor here as soon as the line appears, as when it was just asked for. */
+  focus?: boolean;
 }) {
   const [typed, setTyped] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focus) field.current?.focus();
+  }, [focus]);
   const list = useId();
   const take = (text: string) => {
     const found = text
@@ -113,6 +120,7 @@ function Addresses({
         </span>
       ))}
       <input
+        ref={field}
         aria-label={label}
         type="email"
         list={list}
@@ -197,7 +205,7 @@ export function Composer({
       {copying && (
         <div className={ROW}>
           <span className={ROW_LABEL}>Cc</span>
-          <Addresses label="Cc" value={cc} onChange={setCc} known={known} />
+          <Addresses label="Cc" value={cc} onChange={setCc} known={known} focus />
         </div>
       )}
       <div className={ROW}>
@@ -464,7 +472,7 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
           {(cc.length > 0 || copied) && (
             <div className="flex items-start gap-2 border-t border-line px-3 py-1.5 text-sm">
               <span className="pt-1 text-muted">Cc</span>
-              <Addresses label="Cc" value={cc} onChange={setCopied} known={[]} />
+              <Addresses label="Cc" value={cc} onChange={setCopied} known={[]} focus={copied?.length === 0} />
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2 px-2 pb-2">

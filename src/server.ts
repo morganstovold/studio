@@ -328,6 +328,9 @@ export default {
     const { pathname } = url;
     const site = siteOf(url.host, new URL(SITE_URL()).host);
     // The main address is the public page and its form. Everything else lives on the studio address.
+    // "www" is the same place; one address keeps links and search results in one piece.
+    if (url.hostname.startsWith("www.") && site === "public")
+      return Response.redirect(`${SITE_URL()}${pathname}${url.search}`, 301);
     // Browsers ask for this on their own; there is one drawing, so send them to it.
     if (pathname === "/favicon.ico") return Response.redirect(`${url.origin}/favicon.png`, 301);
     // The old portfolio had its form at /contact; links to it should land on the new one.
