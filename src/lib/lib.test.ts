@@ -234,19 +234,23 @@ describe("outreach", () => {
     // Not being won by outreach: made by hand, an enquiry, a client.
     expect(nextStep({ ...company, outreach: null }, at)).toBeNull();
     expect(nextStep({ ...company, outreach: "replied" }, at)).toBeNull();
-    expect(nextStep(company, at)).toEqual({ kind: "todo", label: "Send the first email, or make a design" });
+    expect(nextStep(company, at)).toMatchObject({ kind: "todo", label: "Send the first email, or make a design" });
     expect(nextStep({ ...company, design: 2 }, at)?.label).toBe("Send the first email");
     expect(nextStep({ ...company, design: 1 }, at)?.label).toBe("Share the design");
     expect(nextStep({ ...company, email: null }, at)?.label).toBe("Find an email, or call");
     const contacted = { ...company, outreach: "contacted", touches: 1 };
-    expect(nextStep({ ...contacted, nextTouchAt: 2_000 }, at)).toEqual({
+    expect(nextStep({ ...contacted, nextTouchAt: 2_000 }, at)).toMatchObject({
       kind: "waiting",
       label: "Waiting for a reply",
       at: 2_000,
     });
-    expect(nextStep({ ...contacted, nextTouchAt: 500 }, at)).toEqual({ kind: "todo", label: "Follow up" });
+    expect(nextStep({ ...contacted, nextTouchAt: 500 }, at)).toMatchObject({
+      kind: "todo",
+      label: "Follow up",
+      rank: 0,
+    });
     expect(nextStep({ ...contacted, touches: 3, nextTouchAt: 500 }, at)?.kind).toBe("waiting");
-    expect(nextStep({ ...company, outreach: "not_now" }, at)).toEqual({ kind: "aside", label: "Set aside" });
+    expect(nextStep({ ...company, outreach: "not_now" }, at)).toMatchObject({ kind: "aside", label: "Set aside" });
   });
   test("hears a no, but not in our own quoted text", () => {
     expect(asksToStop("No thanks, we have someone.")).toBe(true);

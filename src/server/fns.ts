@@ -299,7 +299,7 @@ export const listCompanies = createServerFn({ method: "GET" })
           and exists (select 1 from prototype_versions v where v.prototypeId = p.id))`,
       })
       .from(t.companies)
-      .orderBy(desc(t.companies.updatedAt));
+      .orderBy(sql`lower(coalesce(${t.companies.knownAs}, ${t.companies.name}))`);
     return rows.map(({ company, design, ...more }) => ({
       ...company,
       portalToken: undefined,

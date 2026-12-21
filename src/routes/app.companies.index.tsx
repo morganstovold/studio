@@ -65,7 +65,7 @@ function CompaniesPage() {
             </Button>
           }
           onOpen={(c) => void navigate({ to: "/app/companies/$id", params: { id: c.id } })}
-          // What is yours to do comes first, then who you are waiting on.
+          // What is yours to do comes first, then who you are waiting on. Equal ones stay in name order.
           start={{ key: "next", down: false }}
           filters={[
             { label: "Next step", options: NEXT, of: (c) => c.next?.kind ?? null },
@@ -111,7 +111,9 @@ function CompaniesPage() {
               label: "Next step",
               icon: <ListTodo />,
               width: 250,
-              sort: (c) => (c.next ? { todo: 0, waiting: 1, aside: 2 }[c.next.kind] : 3),
+              // Ready to send first, then what needs a design or an address, then who you are waiting on (soonest first),
+              // then companies not in outreach, then the ones set aside.
+              sort: (c) => (c.next ? c.next.rank + (c.next.at ?? 0) / 1e14 : 6),
               cell: (c) =>
                 !c.next ? (
                   <None />

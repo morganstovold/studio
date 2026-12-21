@@ -159,7 +159,6 @@ export const slugOf = (name: string): string =>
     .slice(0, 60)
     .replace(/-+$/, "") || "company";
 
-/** Why a new site is worth having, said once and without pointing at what is wrong with theirs. */
 /** What to do next to win a company, for the Companies list. */
 export interface NextStep {
   /** `todo` is yours today. `waiting` is theirs: a reply, or the day it comes back up. `aside` is one you set aside. */
@@ -167,6 +166,8 @@ export interface NextStep {
   readonly label: string;
   /** When a waiting one comes back up. */
   readonly at?: number;
+  /** Its place in the list: the nearest to a reply first, then what needs more work, then what is not yours to do. */
+  readonly rank: number;
 }
 
 export function nextStep(
@@ -184,15 +185,15 @@ export function nextStep(
   const c = company;
   if (c.outreach === "contacted" && (c.touches >= 3 || (c.nextTouchAt ?? 0) > now))
     return c.nextTouchAt
-      ? { kind: "waiting", label: "Waiting for a reply", at: c.nextTouchAt }
-      : { kind: "waiting", label: "Waiting for a reply" };
-  if (c.outreach === "not_now") return { kind: "aside", label: "Set aside" };
+      ? { kind: "waiting", label: "Waiting for a reply", at: c.nextTouchAt, rank: 5 }
+      : { kind: "waiting", label: "Waiting for a reply", rank: 5 };
+  if (c.outreach === "not_now") return { kind: "aside", label: "Set aside", rank: 7 };
   if (c.outreach !== "queued" && c.outreach !== "contacted") return null;
-  if (c.touches > 0) return { kind: "todo", label: "Follow up" };
-  if (!c.email) return { kind: "todo", label: "Find an email, or call" };
-  if (c.design === 2) return { kind: "todo", label: "Send the first email" };
-  if (c.design === 1) return { kind: "todo", label: "Share the design" };
-  return { kind: "todo", label: "Send the first email, or make a design" };
+  if (c.touches > 0) return { kind: "todo", label: "Follow up", rank: 0 };
+  if (!c.email) return { kind: "todo", label: "Find an email, or call", rank: 4 };
+  if (c.design === 2) return { kind: "todo", label: "Send the first email", rank: 1 };
+  if (c.design === 1) return { kind: "todo", label: "Share the design", rank: 2 };
+  return { kind: "todo", label: "Send the first email, or make a design", rank: 3 };
 }
 
 /** Whether the sender's own words already say they make websites. */
