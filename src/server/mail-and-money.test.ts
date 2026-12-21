@@ -173,6 +173,28 @@ describe("outreach", () => {
     await expect(outreach()).rejects.toThrow("three times");
     expect(sentRaw).toHaveLength(3);
   });
+  test("copies and files ride along, and a file name cannot add headers", () => {
+    const mail = gmail.mime({
+      from: "me@x.example",
+      fromName: "Morgan",
+      to: "a@b.example",
+      cc: ["c@d.example", "e@f.example\r\nBcc: spy@x.example"],
+      subject: "Photos",
+      body: "Here they are.",
+      attachments: [{ name: 'menü "final".pdf\r\nX-Bad: 1', type: "application/pdf", data: "aGVsbG8=" }],
+      boundary: "B",
+    });
+    expect(mail).toContain("Cc: c@d.example, e@f.example Bcc: spy@x.example\r\n");
+    expect(mail).not.toMatch(/\r\nBcc:|\r\nX-Bad:/);
+    expect(mail).toContain('Content-Type: multipart/mixed; boundary="B"');
+    expect(mail).toContain('filename="men_ final.pdf X-Bad: 1"');
+    expect(mail).toContain("filename*=UTF-8''men%C3%BC%20%22final%22.pdf%20X-Bad%3A%201");
+    expect(mail).toContain("\r\n\r\naGVsbG8=\r\n--B--");
+    // Without files it stays the plain message it always was.
+    expect(
+      gmail.mime({ from: "me@x.example", fromName: "M", to: "a@b.example", subject: "s", body: "b" }),
+    ).not.toContain("multipart");
+  });
   test("a subject cannot add its own headers", async () => {
     await gmail.send({ to: "a@b.example", subject: "Hi\r\nBcc: spy@x.example", body: "x", fromName: "M" });
     expect(sentRaw[0]).not.toMatch(/^Bcc:/m);

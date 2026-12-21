@@ -451,42 +451,101 @@ const encoded = (value: string) => {
   return pieces.map((p) => `=?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(p)))}?=`).join("\r\n ");
 };
 
+/** A file to send along, as the browser read it. */
+export interface Attached {
+  readonly name: string;
+  readonly type: string;
+  /** Its bytes in base64. */
+  readonly data: string;
+}
+
+/** The most that can ride along with one email, before encoding. Gmail's own ceiling is 25 MB after it. */
+export const MAX_ATTACHED = 15_000_000;
+const ADDRESS = /^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/;
+const sizeOf = (base64: string) => Math.floor((base64.replace(/=+$/, "").length * 3) / 4);
+
 export function mime(input: {
   from: string;
   fromName: string;
   to: string;
+  cc?: readonly string[];
   subject: string;
   body: string;
   inReplyTo?: string | null;
+  attachments?: readonly Attached[];
+  /** Only for tests, so the output is the same every time. */
+  boundary?: string;
 }): string {
   const name = encoded(input.fromName.replace(/["\\]/g, ""));
   const bytes = new TextEncoder().encode(input.body.replace(/\r?\n/g, "\r\n"));
   let binary = "";
   for (const b of bytes) binary += String.fromCharCode(b);
-  return [
-    `From: ${name.startsWith("=?") ? name : `"${name}"`} <${input.from}>`,
-    `To: ${clean(input.to)}`,
-    `Subject: ${encoded(input.subject)}`,
-    ...(input.inReplyTo ? [`In-Reply-To: ${clean(input.inReplyTo)}`, `References: ${clean(input.inReplyTo)}`] : []),
-    "MIME-Version: 1.0",
+  const lines = (base64: string) => base64.replace(/.{76}/g, "$&\r\n");
+  const text = [
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
-    btoa(binary).replace(/.{76}/g, "$&\r\n"),
+    lines(btoa(binary)),
+  ];
+  const files = input.attachments ?? [];
+  const boundary = input.boundary ?? `studio-${crypto.randomUUID()}`;
+  const cc = (input.cc ?? []).map(clean).filter(Boolean);
+  return [
+    `From: ${name.startsWith("=?") ? name : `"${name}"`} <${input.from}>`,
+    `To: ${clean(input.to)}`,
+    ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []),
+    `Subject: ${encoded(input.subject)}`,
+    ...(input.inReplyTo ? [`In-Reply-To: ${clean(input.inReplyTo)}`, `References: ${clean(input.inReplyTo)}`] : []),
+    "MIME-Version: 1.0",
+    ...(files.length === 0
+      ? text
+      : [
+          `Content-Type: multipart/mixed; boundary="${boundary}"`,
+          "",
+          `--${boundary}`,
+          ...text,
+          ...files.flatMap((file) => {
+            // A name cannot carry quotes or line breaks into the headers. The second form keeps accents.
+            const plain =
+              clean(file.name)
+                .replace(/[^\x20-\x7e]/g, "_")
+                .replace(/["\\]/g, "") || "file";
+            const type = /^[\w.+-]+\/[\w.+-]+$/.test(file.type) ? file.type : "application/octet-stream";
+            return [
+              `--${boundary}`,
+              `Content-Type: ${type}; name="${plain}"`,
+              `Content-Disposition: attachment; filename="${plain}"; filename*=UTF-8''${encodeURIComponent(clean(file.name) || "file")}`,
+              "Content-Transfer-Encoding: base64",
+              "",
+              lines(file.data.replace(/[^A-Za-z0-9+/=]/g, "")),
+            ];
+          }),
+          `--${boundary}--`,
+        ]),
   ].join("\r\n");
 }
 
 /** Sends from the connected mailbox and files the message under its company. */
 export async function send(input: {
   to: string;
+  cc?: readonly string[];
   subject: string;
   body: string;
   fromName: string;
   threadId?: string;
+  attachments?: readonly Attached[];
 }): Promise<string> {
   const to = input.to.trim().toLowerCase();
-  if (!/^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/.test(to)) throw new Problem("That email address does not look right.");
+  if (!ADDRESS.test(to)) throw new Problem("That email address does not look right.");
+  const cc = [...new Set((input.cc ?? []).map((one) => one.trim().toLowerCase()).filter(Boolean))].filter(
+    (one) => one !== to,
+  );
+  const wrong = cc.find((one) => !ADDRESS.test(one));
+  if (wrong) throw new Problem(`The copy address ${wrong} does not look right.`);
   if (!input.body.trim()) throw new Problem("Write a message first.");
+  const files = input.attachments ?? [];
+  if (files.reduce((sum, file) => sum + sizeOf(file.data), 0) > MAX_ATTACHED)
+    throw new Problem("Those files are too large to email together. Keep them under 15 MB in all.");
   const { me, key } = await access();
   const [last] = input.threadId
     ? await db()
@@ -500,14 +559,18 @@ export async function send(input: {
     from: me.from ?? me.email,
     fromName: input.fromName,
     to,
+    cc,
     subject: input.subject,
     body: input.body,
     inReplyTo: last?.messageIdHeader ?? null,
+    attachments: files,
   });
-  const sent = await gmail<{ id: string; threadId: string }>(key, "/messages/send", {
-    raw: base64url(new TextEncoder().encode(raw)),
-    ...(input.threadId ? { threadId: input.threadId } : {}),
-  });
+  const sent = files.length
+    ? await upload(key, raw, input.threadId)
+    : await gmail<{ id: string; threadId: string }>(key, "/messages/send", {
+        raw: base64url(new TextEncoder().encode(raw)),
+        ...(input.threadId ? { threadId: input.threadId } : {}),
+      });
   // The email is out. If filing it fails now, the next sync picks it up, so never report a failed send.
   try {
     await keep(await full(key, sent.id), me, true);
@@ -515,6 +578,29 @@ export async function send(input: {
     console.error("sent, but not filed yet", error);
   }
   return sent.threadId;
+}
+
+/** An email with files goes up whole, as Gmail asks for anything large: its details first, then the message itself. */
+async function upload(key: string, raw: string, threadId?: string): Promise<{ id: string; threadId: string }> {
+  const boundary = `upload-${crypto.randomUUID()}`;
+  const body = [
+    `--${boundary}`,
+    "Content-Type: application/json; charset=UTF-8",
+    "",
+    JSON.stringify(threadId ? { threadId } : {}),
+    `--${boundary}`,
+    "Content-Type: message/rfc822",
+    "",
+    raw,
+    `--${boundary}--`,
+  ].join("\r\n");
+  const response = await fetch(`${API.replace("/gmail/v1/", "/upload/gmail/v1/")}/messages/send?uploadType=multipart`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": `multipart/related; boundary="${boundary}"` },
+    body,
+  });
+  if (!response.ok) throw new GmailError(response.status);
+  return (await response.json()) as { id: string; threadId: string };
 }
 
 export async function attachment(messageId: string, attachmentId: string): Promise<Uint8Array> {

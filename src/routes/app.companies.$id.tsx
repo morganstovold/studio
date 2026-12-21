@@ -12,6 +12,7 @@ import {
   Globe,
   Mail,
   MoreHorizontal,
+  PenLine,
   Plus,
   StickyNote,
   Trash2,
@@ -21,7 +22,7 @@ import { z } from "zod";
 
 import { BillingTab } from "~/components/billing.tsx";
 import { Timeline } from "~/components/events.tsx";
-import { Compose, ThreadView } from "~/components/mail.tsx";
+import { Composer, ThreadView } from "~/components/mail.tsx";
 import { useDelete, useSave } from "~/components/records.ts";
 import { Top, useShell } from "~/components/shell.tsx";
 import { SiteTab } from "~/components/site.tsx";
@@ -35,7 +36,6 @@ import {
   Editable,
   Empty,
   Failed,
-  Leaving,
   Loading,
   Menu,
   MenuItem,
@@ -63,6 +63,8 @@ export const Route = createFileRoute("/app/companies/$id")({
     // An address with a tab that does not exist opens the first tab instead of failing.
     tab: z.enum(["activity", "email", "notes", "tasks", "site", "billing"]).optional().catch(undefined),
     thread: z.string().optional(),
+    /** A new email is being written on the Emails tab. */
+    write: z.boolean().optional().catch(undefined),
   }),
   component: CompanyPage,
 });
@@ -71,10 +73,9 @@ export type CompanyRecord = Awaited<ReturnType<typeof getCompany>>;
 
 function CompanyPage() {
   const { id } = Route.useParams();
-  const { tab = "activity", thread } = Route.useSearch();
+  const { tab = "activity", thread, write } = Route.useSearch();
   const navigate = Route.useNavigate();
   const { create } = useShell();
-  const [compose, setCompose] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const record = useQuery(load.company(id));
   const company = useSave("companies");
@@ -136,7 +137,11 @@ function CompanyPage() {
               </div>
             </div>
             <div className="mt-5 flex gap-1.5">
-              <Button icon={<Mail />} className="flex-1" onClick={() => setCompose(true)}>
+              <Button
+                icon={<Mail />}
+                className="flex-1"
+                onClick={() => void navigate({ search: { tab: "email", write: true } })}
+              >
                 Email
               </Button>
               <Button aria-label="New task" icon={<CheckSquare />} onClick={() => create("tasks", id)} />
@@ -297,7 +302,8 @@ function CompanyPage() {
                 record={r}
                 thread={thread}
                 onOpen={(to) => void navigate({ search: { tab: "email", ...(to ? { thread: to } : {}) } })}
-                onCompose={() => setCompose(true)}
+                onCompose={() => void navigate({ search: { tab: "email", write: true } })}
+                writing={write ? contacts : undefined}
               />
             )}
             {tab === "notes" && <NotesTab record={r} />}
@@ -327,7 +333,6 @@ function CompanyPage() {
           </TabsPanel>
         </Tabs>
       </div>
-      <Leaving>{compose && <Compose people={contacts} onClose={() => setCompose(false)} />}</Leaving>
       <Confirm
         open={deleting}
         onClose={() => setDeleting(false)}
@@ -409,12 +414,17 @@ function EmailTab({
   thread,
   onOpen,
   onCompose,
+  writing,
 }: {
   record: CompanyRecord;
   thread: string | undefined;
   onOpen: (id?: string) => void;
   onCompose: () => void;
+  /** The people a new email can go to, while one is being written. */
+  writing: readonly { name: string; email: string | null }[] | undefined;
 }) {
+  if (writing)
+    return <Composer company={r.company.name} people={writing} onClose={() => onOpen()} onSent={(id) => onOpen(id)} />;
   if (thread) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -441,6 +451,11 @@ function EmailTab({
     );
   return (
     <ul>
+      <li className="flex justify-end border-b border-line px-5 py-2.5">
+        <Button icon={<PenLine />} onClick={onCompose}>
+          New email
+        </Button>
+      </li>
       {r.threads.map((t) => (
         <li key={t.id}>
           <button

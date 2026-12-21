@@ -1063,7 +1063,63 @@ export async function judge(id: string, number: number): Promise<Judging> {
     .update(prototypeVersions)
     .set({ costCents: sql`${prototypeVersions.costCents} + ${cents}` })
     .where(and(eq(prototypeVersions.prototypeId, id), eq(prototypeVersions.number, number)));
+  // A design that passed is ready to show, so the deal says so without being moved by hand.
+  if (judging.passed) {
+    const moved = await d
+      .update(deals)
+      .set({ stage: "concept", updatedAt: Date.now() })
+      .where(and(eq(deals.companyId, prototype.companyId), eq(deals.stage, "lead")))
+      .returning({ id: deals.id });
+    if (moved.length)
+      await log(prototype.companyId, "stage", `Prototype version ${number} passed judging`, null, "Studio");
+  }
   return judging;
+}
+
+/** The most photos one prototype keeps, found and added together. */
+const MOST_PICTURES = 60;
+
+/**
+ * Adds photos you found yourself, for example on their Instagram. They count as the client's own photos, so the
+ * next design may use them. Numbers carry on from the pictures already there.
+ */
+export async function addPhotos(id: string, files: readonly { name: string; data: string }[]): Promise<number> {
+  const prototype = await getPrototype(id);
+  if (isBuilding(prototype.buildingAt)) throw new Problem("Wait until Claude has finished.");
+  const have = prototype.pictures ?? [];
+  if (have.length + files.length > MOST_PICTURES)
+    throw new Problem(`A prototype keeps at most ${MOST_PICTURES} pictures. Take some out of this batch.`);
+  const added: PictureInfo[] = [];
+  let n = have.reduce((most, one) => Math.max(most, one.n), 0);
+  for (const file of files) {
+    const bytes = new Uint8Array(Buffer.from(file.data, "base64"));
+    const size = pictureSize(bytes);
+    if (!size || size.type === "image/gif") throw new Problem(`${file.name} is not a JPEG, PNG or WebP picture.`);
+    if (size.width > 8000 || size.height > 8000)
+      throw new Problem(`${file.name} is too large. Keep each side under 8000 pixels.`);
+    if (!bigEnough(size)) throw new Problem(`${file.name} is too small to look good on a page.`);
+    n += 1;
+    await env.FILES.put(pictureKey(id, n), bytes, { httpMetadata: { contentType: size.type } });
+    const alt = file.name
+      .replace(/\.[a-z0-9]+$/i, "")
+      .replace(/[-_]+/g, " ")
+      .trim()
+      .slice(0, 120);
+    added.push({
+      n,
+      kind: "photo",
+      ...size,
+      alt: /^(img|image|photo|dsc|pxl)?[\s\d]*$/i.test(alt) ? "" : alt,
+      from: `added:${n}`,
+    });
+  }
+  // Read again: storing took a moment, and the list may have changed meanwhile.
+  const now = await getPrototype(id);
+  await db()
+    .update(prototypes)
+    .set({ pictures: [...(now.pictures ?? []), ...added], updatedAt: Date.now() })
+    .where(eq(prototypes.id, id));
+  return added.length;
 }
 
 /**

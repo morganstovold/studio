@@ -170,6 +170,11 @@ export const approveDesign = createServerFn({ method: "POST" })
     if (await approval(c.id)) return;
     const wants = WANTS.filter((want) => data.wants.includes(want.key)).map((want) => want.label);
     await log(c.id, "approved", `${c.name} said the design looks good`, wants.join(", ") || null, c.name);
+    // They have answered, so this is a conversation now.
+    await db()
+      .update(t.deals)
+      .set({ stage: "talking", updatedAt: Date.now() })
+      .where(and(eq(t.deals.companyId, c.id), inArray(t.deals.stage, ["lead", "concept", "contacted"])));
     await db()
       .insert(t.tasks)
       .values({

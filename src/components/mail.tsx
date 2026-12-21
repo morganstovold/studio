@@ -1,66 +1,275 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, Building2, Download, MailOpen, Send, Sparkles, Wrench } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ArrowUpRight, Building2, Download, MailOpen, Paperclip, Send, Sparkles, Wrench, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
+import { load } from "~/lib/queries.ts";
 import { draftReply, getThread, sendEmail, updateThread } from "~/server/fns.ts";
 
 import { CompanyPicker, CreateRecord } from "./create.tsx";
-import { Avatar, Button, cx, Failed, Field, Input, Leaving, Loading, Modal, Popover, Textarea, useAct } from "./ui.tsx";
+import { Avatar, Button, cx, Failed, Input, Leaving, Loading, Modal, Popover, toast, useAct } from "./ui.tsx";
 
-export function Compose({
-  to,
+/** A file picked to send, already read. */
+interface Picked {
+  readonly name: string;
+  readonly type: string;
+  readonly size: number;
+  readonly data: string;
+}
+/** Matches MAX_ATTACHED on the server. */
+const MOST = 15_000_000;
+const kb = (bytes: number) =>
+  bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`;
+const ADDRESS = /^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/;
+
+async function read(file: File): Promise<Picked> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return { name: file.name, type: file.type || "application/octet-stream", size: file.size, data: btoa(binary) };
+}
+
+/** The files going out with an email: a button to add more, and each one with a way to take it off. */
+function Files({ files, onChange }: { files: readonly Picked[]; onChange: (next: Picked[]) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const add = async (list: FileList | null) => {
+    const picked = await Promise.all([...(list ?? [])].map(read));
+    const next = [...files, ...picked].slice(0, 10);
+    if (next.reduce((sum, f) => sum + f.size, 0) > MOST) return toast("Keep the files under 15 MB in all.", true);
+    onChange(next);
+  };
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          void add(e.target.files);
+          e.target.value = "";
+        }}
+      />
+      <Button icon={<Paperclip />} onClick={() => input.current?.click()}>
+        Attach
+      </Button>
+      {files.map((f, n) => (
+        <span
+          key={`${f.name}-${n}`}
+          className="flex h-8 items-center gap-1.5 rounded-lg border border-line-2 pr-1 pl-2.5 text-sm"
+        >
+          <span className="max-w-44 truncate">{f.name}</span>
+          <span className="text-xs text-muted">{kb(f.size)}</span>
+          <button
+            type="button"
+            aria-label={`Remove ${f.name}`}
+            onClick={() => onChange(files.filter((_, at) => at !== n))}
+            className="grid size-6 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink"
+          >
+            <X className="size-3.5" />
+          </button>
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** Several addresses on one line. Enter, a comma or leaving the field turns what was typed into one. */
+function Addresses({
+  label,
+  value,
+  onChange,
+  known,
+}: {
+  label: string;
+  value: readonly string[];
+  onChange: (next: string[]) => void;
+  known: readonly { name: string; email: string | null }[];
+}) {
+  const [typed, setTyped] = useState("");
+  const list = useId();
+  const take = (text: string) => {
+    const found = text
+      .split(/[\s,;]+/)
+      .map((one) => one.trim().toLowerCase())
+      .filter((one) => ADDRESS.test(one) && !value.includes(one));
+    if (found.length) onChange([...value, ...found]);
+    // What is not an address yet stays in the field to be finished.
+    setTyped(found.length || !text.trim() ? "" : text);
+  };
+  return (
+    <div className="flex min-h-8.5 flex-1 flex-wrap items-center gap-1.5">
+      {value.map((one) => (
+        <span key={one} className="flex h-7 items-center gap-1 rounded-md bg-hover pr-0.5 pl-2 text-sm">
+          {one}
+          <button
+            type="button"
+            aria-label={`Remove ${one}`}
+            onClick={() => onChange(value.filter((other) => other !== one))}
+            className="grid size-6 place-items-center rounded text-muted hover:text-ink"
+          >
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+      <input
+        aria-label={label}
+        type="email"
+        list={list}
+        value={typed}
+        onChange={(e) => (/[,;\s]$/.test(e.target.value) ? take(e.target.value) : setTyped(e.target.value))}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            take(typed);
+          }
+          if (e.key === "Backspace" && !typed && value.length) onChange(value.slice(0, -1));
+        }}
+        onBlur={() => take(typed)}
+        className="h-7 min-w-40 flex-1 bg-transparent outline-none"
+      />
+      <datalist id={list}>
+        {known
+          .filter((p, at) => p.email && !value.includes(p.email) && known.findIndex((k) => k.email === p.email) === at)
+          .map((p) => (
+            <option key={p.email} value={p.email!}>
+              {p.name}
+            </option>
+          ))}
+      </datalist>
+    </div>
+  );
+}
+
+const ROW = "flex items-start gap-3 border-b border-line px-5 py-2 md:px-6";
+const ROW_LABEL = "w-14 shrink-0 pt-1.5 text-sm text-muted";
+
+/** A new email to someone at a company, written on that company's own page. */
+export function Composer({
+  company,
   people,
   onClose,
+  onSent,
 }: {
-  to?: string;
+  company: string;
   people: readonly { name: string; email: string | null }[];
   onClose: () => void;
+  onSent: (threadId: string) => void;
 }) {
   const known = people.filter((p) => p.email);
-  const [v, setV] = useState({ to: to ?? known[0]?.email ?? "", subject: "", body: "" });
-  const send = useAct(() => sendEmail({ data: v }), { done: "Email sent", after: onClose });
-  const set = (key: keyof typeof v) => (e: { target: { value: string } }) =>
-    setV((now) => ({ ...now, [key]: e.target.value }));
+  const [to, setTo] = useState<string[]>(known[0]?.email ? [known[0].email] : []);
+  const [cc, setCc] = useState<string[]>([]);
+  const [copying, setCopying] = useState(false);
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const [files, setFiles] = useState<Picked[]>([]);
+  // One address is who it is to. Any more on that line are copied in, which is what a second "To" amounts to.
+  const send = useAct(
+    () =>
+      sendEmail({
+        data: {
+          to: to[0] ?? "",
+          cc: [...to.slice(1), ...cc],
+          subject,
+          body,
+          attachments: files.map(({ name, type, data }) => ({ name, type, data })),
+        },
+      }),
+    { done: "Email sent", after: (out) => onSent(out.threadId) },
+  );
   return (
-    <Modal
-      open
-      wide
-      onClose={onClose}
-      title="New email"
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button
-            look="primary"
-            icon={<Send />}
-            busy={send.isPending}
-            disabled={!v.to.trim() || !v.subject.trim() || !v.body.trim()}
-            onClick={() => send.mutate(undefined)}
-          >
-            Send
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <Field label="To">
-          <Input type="email" list="known-people" value={v.to} onChange={set("to")} />
-          <datalist id="known-people">
-            {known.map((p) => (
-              <option key={p.email} value={p.email!}>
-                {p.name}
-              </option>
-            ))}
-          </datalist>
-        </Field>
-        <Field label="Subject">
-          <Input value={v.subject} onChange={set("subject")} />
-        </Field>
-        <Field label="Message">
-          <Textarea rows={12} value={v.body} onChange={set("body")} />
-        </Field>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-3 border-b border-line px-5 pt-3 pb-3 md:px-6">
+        <button type="button" onClick={onClose} className="text-sm text-muted hover:text-ink">
+          ← All emails
+        </button>
+        <h2 className="min-w-0 flex-1 truncate text-right font-serif text-lg tracking-tight">New email to {company}</h2>
       </div>
+      <div className={ROW}>
+        <span className={ROW_LABEL}>To</span>
+        <Addresses label="To" value={to} onChange={setTo} known={known} />
+        {!copying && (
+          <button type="button" onClick={() => setCopying(true)} className="pt-1.5 text-sm text-muted hover:text-ink">
+            Add Cc
+          </button>
+        )}
+      </div>
+      {copying && (
+        <div className={ROW}>
+          <span className={ROW_LABEL}>Cc</span>
+          <Addresses label="Cc" value={cc} onChange={setCc} known={known} />
+        </div>
+      )}
+      <div className={ROW}>
+        <span className={ROW_LABEL}>Subject</span>
+        <input
+          aria-label="Subject"
+          value={subject}
+          onChange={(e) => setSubject(e.target.value)}
+          className="h-8.5 min-w-0 flex-1 bg-transparent font-medium outline-none"
+        />
+      </div>
+      <textarea
+        aria-label="Message"
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+        placeholder="Write your message"
+        className="block min-h-56 w-full flex-1 resize-none bg-transparent px-5 py-4 leading-relaxed outline-none md:px-6"
+      />
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-5 py-3 md:px-6">
+        <Files files={files} onChange={setFiles} />
+        <Button
+          look="primary"
+          icon={<Send />}
+          className="ml-auto"
+          busy={send.isPending}
+          disabled={!to.length || !subject.trim() || !body.trim()}
+          onClick={() => send.mutate(undefined)}
+        >
+          Send
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Every email belongs to a company, so a new one starts by saying which. Picking one opens its Emails tab to write. */
+export function FindCompany({ onClose }: { onClose: () => void }) {
+  const companies = useQuery(load.companies);
+  const navigate = useNavigate();
+  const [typed, setTyped] = useState("");
+  const words = typed.trim().toLowerCase();
+  const found = (companies.data ?? []).filter((c) => c.name.toLowerCase().includes(words)).slice(0, 8);
+  const open = (id: string) => {
+    onClose();
+    void navigate({ to: "/app/companies/$id", params: { id }, search: { tab: "email", write: true } });
+  };
+  return (
+    <Modal open onClose={onClose} title="Who is the email for?">
+      <Input
+        aria-label="Find a company"
+        placeholder="Find a company"
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && found[0] && open(found[0].id)}
+      />
+      <ul className="mt-2 min-h-40">
+        {found.map((c) => (
+          <li key={c.id}>
+            <button
+              type="button"
+              onClick={() => open(c.id)}
+              className="flex h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm hover:bg-hover"
+            >
+              <Avatar name={c.name} />
+              <span className="truncate">{c.name}</span>
+            </button>
+          </li>
+        ))}
+        {companies.data && found.length === 0 && (
+          <li className="px-2 py-3 text-sm text-muted">No company by that name. Add it under Companies first.</li>
+        )}
+      </ul>
     </Modal>
   );
 }
@@ -85,15 +294,36 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
   const mark = useAct((values: { unread?: boolean; companyId?: string | null }) =>
     updateThread({ data: { id, ...values } }),
   );
+  // Null until it is touched: then everyone else on the last email is copied in, as "reply all" would.
+  const [copied, setCopied] = useState<string[] | null>(null);
+  const [files, setFiles] = useState<Picked[]>([]);
   const send = useAct(
-    (input: { to: string; subject: string }) => sendEmail({ data: { ...input, body, threadId: id } }),
-    { done: "Reply sent", after: () => setBody("") },
+    (input: { to: string; cc: string[]; subject: string }) =>
+      sendEmail({
+        data: {
+          ...input,
+          body,
+          threadId: id,
+          attachments: files.map(({ name, type, data }) => ({ name, type, data })),
+        },
+      }),
+    {
+      done: "Reply sent",
+      after: () => {
+        setBody("");
+        setFiles([]);
+      },
+    },
   );
   const draft = useAct(() => draftReply({ data: { threadId: id, wishes } }), { after: (out) => setBody(out.body) });
 
   const unread = thread.data?.unread;
   const { mutate } = mark;
-  useEffect(() => setBody(""), [id]);
+  useEffect(() => {
+    setBody("");
+    setCopied(null);
+    setFiles([]);
+  }, [id]);
   useEffect(() => {
     if (unread) mutate({ unread: false });
     // Only when it is opened or a reply arrives while it is open, so "Mark unread" can stick.
@@ -106,6 +336,11 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
   const incoming = t.messages.findLast((m) => m.direction === "in");
   const last = t.messages.at(-1);
   const to = incoming?.fromEmail ?? last?.toEmails.split(",")[0]?.trim() ?? "";
+  const others = (last?.toEmails ?? "")
+    .split(",")
+    .map((one) => one.trim().toLowerCase())
+    .filter((one) => one && one !== to.toLowerCase() && !t.mine.includes(one));
+  const cc = copied ?? [...new Set(others)];
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="shrink-0 border-b border-line px-5 pt-4 pb-3 md:px-6">
@@ -226,7 +461,19 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
             placeholder={`Reply to ${to}`}
             className="block w-full resize-none bg-transparent px-3 py-2.5 leading-relaxed outline-none"
           />
+          {(cc.length > 0 || copied) && (
+            <div className="flex items-start gap-2 border-t border-line px-3 py-1.5 text-sm">
+              <span className="pt-1 text-muted">Cc</span>
+              <Addresses label="Cc" value={cc} onChange={setCopied} known={[]} />
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
+            <Files files={files} onChange={setFiles} />
+            {cc.length === 0 && !copied && (
+              <Button look="ghost" onClick={() => setCopied([])}>
+                Add Cc
+              </Button>
+            )}
             {t.claude && (
               <>
                 <input
@@ -247,7 +494,7 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
               className={cx(!t.claude && "ml-auto")}
               busy={send.isPending}
               disabled={!body.trim() || !to}
-              onClick={() => send.mutate({ to, subject: /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}` })}
+              onClick={() => send.mutate({ to, cc, subject: /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}` })}
             >
               Send
             </Button>

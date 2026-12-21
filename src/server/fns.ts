@@ -1020,7 +1020,10 @@ export const getThread = createServerFn({ method: "GET" })
       .from(t.messages)
       .where(eq(t.messages.threadId, data.id))
       .orderBy(asc(t.messages.sentAt));
-    return { ...thread, companyName, messages, claude: await claudeReady() };
+    const mailbox = await gmail.connection();
+    // Our own addresses, so a reply can copy everyone else who was on the last email.
+    const mine = [mailbox?.email, mailbox?.from].filter((one): one is string => !!one);
+    return { ...thread, companyName, messages, mine, claude: await claudeReady() };
   });
 
 export const updateThread = createServerFn({ method: "POST" })
@@ -1032,12 +1035,26 @@ export const updateThread = createServerFn({ method: "POST" })
 
 export const sendEmail = createServerFn({ method: "POST" })
   .middleware([owner])
-  .validator(z.object({ to: short, subject: short, body: z.string().max(50_000), threadId: z.string().optional() }))
+  .validator(
+    z.object({
+      to: short,
+      cc: z.array(short).max(10).optional(),
+      subject: short,
+      body: z.string().max(50_000),
+      threadId: z.string().optional(),
+      attachments: z
+        .array(z.object({ name: z.string().max(200), type: z.string().max(100), data: z.string().max(21_000_000) }))
+        .max(10)
+        .optional(),
+    }),
+  )
   .handler(async ({ data }) => {
     const me = await profile();
     if (/\[[^\]]+\]/.test(data.body)) throw new Problem("There is still a note in [brackets] to fill in.");
-    if (!data.threadId && (await gmail.isSuppressed(data.to)))
-      throw new Problem("This address asked not to be contacted, or it bounced.");
+    if (!data.threadId)
+      for (const address of [data.to, ...(data.cc ?? [])])
+        if (await gmail.isSuppressed(address))
+          throw new Problem(`${address} asked not to be contacted, or it bounced.`);
     return {
       threadId: await gmail.send({
         ...data,
@@ -1225,6 +1242,20 @@ export const setPrototype = createServerFn({ method: "POST" })
       .set(data.action === "unshare" ? { sharedVersion: null } : { expiresAt: Date.now() + prototypes.LIFE })
       .where(eq(t.prototypes.id, data.id));
   });
+
+/** Adds photos you found yourself to a prototype, read by the browser. */
+export const addPhotos = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(
+    z.object({
+      id: z.string(),
+      files: z
+        .array(z.object({ name: z.string().max(200), data: z.string().max(11_000_000) }))
+        .min(1)
+        .max(12),
+    }),
+  )
+  .handler(({ data }) => prototypes.addPhotos(data.id, data.files));
 
 /** Says which of their photos may be used. Gives back the build that was waiting for the answer. */
 export const choosePhotos = createServerFn({ method: "POST" })

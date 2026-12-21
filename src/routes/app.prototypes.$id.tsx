@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  ImagePlus,
   Images,
   Monitor,
   Scale,
@@ -13,7 +14,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { websiteUrl } from "~/components/lead.tsx";
 import { type Device, Preview } from "~/components/prototype.tsx";
@@ -42,7 +43,7 @@ import { type Build, runBuild, stepOf, useBuild } from "~/lib/builds.ts";
 import { ago, day, hostOf, money, onlyHere } from "~/lib/format.ts";
 import { adviceFrom, type Judging, lessonsFrom, PASS } from "~/lib/prototype.ts";
 import { load } from "~/lib/queries.ts";
-import { choosePhotos, getPack, type getPrototype, setPrototype } from "~/server/fns.ts";
+import { addPhotos, choosePhotos, getPack, type getPrototype, setPrototype } from "~/server/fns.ts";
 
 export const Route = createFileRoute("/app/prototypes/$id")({ component: StudioPage });
 
@@ -393,11 +394,14 @@ function Studio({ p }: { p: Loaded }) {
                     </tbody>
                   </table>
                 )}
-                {p.pictures.some((one) => one.kind === "photo") && !working && (
-                  <div className="mt-3">
-                    <Button icon={<Images />} onClick={() => setChoosing(true)}>
-                      Choose their photos
-                    </Button>
+                {!working && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {p.pictures.some((one) => one.kind === "photo") && (
+                      <Button icon={<Images />} onClick={() => setChoosing(true)}>
+                        Choose their photos
+                      </Button>
+                    )}
+                    <AddPhotos id={p.id} />
                   </div>
                 )}
                 {p.pictures.length > 0 && (
@@ -745,6 +749,75 @@ function Ask({
 }
 
 /** Their own photos, for you to say which may go on the new site. Costs nothing. */
+const LONGEST = 3000;
+
+/**
+ * A photo as it should be stored, in base64. Phone photos are far larger than a page needs and are often HEIC, which
+ * only Safari can open, so anything large or in another format is redrawn as a JPEG the browser made itself.
+ */
+async function ready(file: File): Promise<string> {
+  const plain = /^image\/(jpeg|png|webp)$/.test(file.type);
+  const url = URL.createObjectURL(file);
+  let blob: Blob = file;
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, LONGEST / Math.max(image.naturalWidth, image.naturalHeight));
+    if (!plain || scale < 1 || file.size > 4_000_000) {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(image.naturalWidth * scale);
+      canvas.height = Math.round(image.naturalHeight * scale);
+      canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const drawn = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.9));
+      if (drawn) blob = drawn;
+    }
+  } catch {
+    if (!plain) throw new Error(`${file.name} cannot be opened in this browser. iPhone photos (HEIC) open in Safari.`);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  if (blob.size > 8_000_000) throw new Error(`${file.name} is too large. Keep each photo under 8 MB.`);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+}
+
+/** Reads pictures from your computer and adds them to the prototype as the client's own photos. */
+function AddPhotos({ id }: { id: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  const add = useAct(
+    async (list: File[]) => {
+      const files = await Promise.all(list.map(async (file) => ({ name: file.name, data: await ready(file) })));
+      return addPhotos({ data: { id, files } });
+    },
+    {
+      done: (count) =>
+        `${count} ${count === 1 ? "photo" : "photos"} added. The next design can use ${count === 1 ? "it" : "them"}.`,
+    },
+  );
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
+        multiple
+        hidden
+        onChange={(e) => {
+          const list = [...(e.target.files ?? [])].slice(0, 12);
+          e.target.value = "";
+          if (list.length) add.mutate(list);
+        }}
+      />
+      <Button icon={<ImagePlus />} busy={add.isPending} onClick={() => input.current?.click()}>
+        Add photos
+      </Button>
+    </>
+  );
+}
+
 function PhotoPicker({
   p,
   run,
@@ -768,7 +841,10 @@ function PhotoPicker({
   return (
     <div className="m-auto flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-surface shadow-card">
       <div className="border-b border-line p-5">
-        <h2 className="font-semibold">Choose their photos</h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-semibold">Choose their photos</h2>
+          {!p.held && <AddPhotos id={p.id} />}
+        </div>
         <p className="mt-1 text-sm leading-relaxed text-muted">
           These are the {photos.length - samples} best photos found on their website
           {samples > 0 && `, and ${samples} sample ${samples === 1 ? "photo" : "photos"} from a photo library`}. Click

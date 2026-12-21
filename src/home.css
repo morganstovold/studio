@@ -1767,17 +1767,7 @@
   }
 }
 
-/* In dark mode the page is already near black, so the bands step up to a warm raised ground instead of down. */
-html[data-color-scheme="dark"] .home {
-  --band: #211e19;
-  --band-edge: #3d3a35;
-}
-@media (prefers-color-scheme: dark) {
-  html:not([data-color-scheme="light"]) .home {
-    --band: #211e19;
-    --band-edge: #3d3a35;
-  }
-}
+/* The three dark bands. */
 .home .stage {
   background:
     radial-gradient(120% 90% at 85% 0%, #4a4232 0%, transparent 55%),
@@ -1795,4 +1785,9 @@ html[data-color-scheme="dark"] .home {
     radial-gradient(60rem 28rem at 0% 0%, color-mix(in oklab, #c9a961 14%, transparent), transparent 65%),
     var(--band, #0f0e0d);
   border-top: 1px solid var(--band-edge, transparent);
+}
+
+/* The public pages are light only, whatever the visitor's device or the dashboard is set to. */
+html:has(.home) {
+  color-scheme: light !important;
 }

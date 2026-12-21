@@ -4,9 +4,20 @@ import { ArrowLeft, Inbox, PenLine, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
 
-import { Compose, ThreadView } from "~/components/mail.tsx";
+import { FindCompany, ThreadView } from "~/components/mail.tsx";
 import { Top } from "~/components/shell.tsx";
-import { Avatar, Button, ButtonLink, cx, Empty, Failed, Loading, Segmented, useAct } from "~/components/ui.tsx";
+import {
+  Avatar,
+  Button,
+  ButtonLink,
+  cx,
+  Empty,
+  Failed,
+  Leaving,
+  Loading,
+  Segmented,
+  useAct,
+} from "~/components/ui.tsx";
 import { ago } from "~/lib/format.ts";
 import { load } from "~/lib/queries.ts";
 import { syncMail } from "~/server/fns.ts";
@@ -30,7 +41,6 @@ function InboxPage() {
   const [view, setView] = useState<(typeof VIEWS)[number]["value"]>("reply");
   const [compose, setCompose] = useState(false);
   const list = useQuery(load.threads);
-  const people = useQuery({ ...load.people, enabled: compose });
   const sync = useAct(() => syncMail(), {
     done: (r) => (r.added ? `${r.added} new ${r.added === 1 ? "email" : "emails"}` : "No new email"),
   });
@@ -137,7 +147,7 @@ function InboxPage() {
           )}
         </div>
       )}
-      {compose && people.data && <Compose people={people.data} onClose={() => setCompose(false)} />}
+      <Leaving>{compose && <FindCompany onClose={() => setCompose(false)} />}</Leaving>
     </>
   );
 }

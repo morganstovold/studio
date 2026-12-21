@@ -144,6 +144,6 @@ export default Alchemy.Stack(
       scriptName: app.workerName,
       settings: { batchSize: 10, maxConcurrency: 5, maxRetries: 2, maxWaitTimeMs: 2000 },
     });
-    return { url: app.url };
+    return { urls: app.urls };
   }),
 );
