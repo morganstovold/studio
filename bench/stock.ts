@@ -10,7 +10,8 @@ const files = JSON.parse(readFileSync(`${D}/files.json`, "utf8")) as Record<stri
 const aspect = shape === "portrait" ? "tall" : shape === "square" ? "square" : "wide";
 const base = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&license_type=commercial&aspect_ratio=${aspect}&page_size=14&mature=false`;
 const ask = async (extra: string) =>
-  ((await (await fetch(base + extra, { headers: { "user-agent": "studio-bench" } })).json()) as { results?: any[] }).results ?? [];
+  ((await (await fetch(base + extra, { headers: { "user-agent": "studio-bench" } })).json()) as { results?: any[] })
+    .results ?? [];
 // The photo-library sources first: they are sharper and more evenly lit than the rest.
 const found = { results: [...(await ask("&source=stocksnap,rawpixel")), ...(await ask(""))] };
 let n = Math.max(0, ...pictures.map((p) => p.n));
@@ -26,13 +27,29 @@ for (const r of found.results ?? []) {
     n++;
     const tmp = `${D}/img/tmp-stock`;
     writeFileSync(tmp, bytes);
-    execFileSync("sips", ["-Z", "1800", "-s", "format", "jpeg", "-s", "formatOptions", "82", tmp, "--out", `${D}/img/${n}.jpg`], { stdio: "ignore" });
+    execFileSync(
+      "sips",
+      ["-Z", "1800", "-s", "format", "jpeg", "-s", "formatOptions", "82", tmp, "--out", `${D}/img/${n}.jpg`],
+      { stdio: "ignore" },
+    );
     unlinkSync(tmp);
     const info = execFileSync("sips", ["-g", "pixelWidth", "-g", "pixelHeight", `${D}/img/${n}.jpg`]).toString();
-    const width = Number(/pixelWidth: (\d+)/.exec(info)?.[1] ?? 0), height = Number(/pixelHeight: (\d+)/.exec(info)?.[1] ?? 0);
+    const width = Number(/pixelWidth: (\d+)/.exec(info)?.[1] ?? 0),
+      height = Number(/pixelHeight: (\d+)/.exec(info)?.[1] ?? 0);
     files[n] = `${n}.jpg`;
-    pictures.push({ n, kind: "stock", alt: String(r.title ?? "").slice(0, 100), width, height, from: r.url, credit: `${r.creator ?? "unknown"}, ${String(r.license ?? "").toUpperCase()}, via Openverse`, search: query });
-    added.push(`image-${n}: sample photo, ${width} by ${height}, "${String(r.title ?? "").slice(0, 60)}" -> ${D}/img/${n}.jpg`);
+    pictures.push({
+      n,
+      kind: "stock",
+      alt: String(r.title ?? "").slice(0, 100),
+      width,
+      height,
+      from: r.url,
+      credit: `${r.creator ?? "unknown"}, ${String(r.license ?? "").toUpperCase()}, via Openverse`,
+      search: query,
+    });
+    added.push(
+      `image-${n}: sample photo, ${width} by ${height}, "${String(r.title ?? "").slice(0, 60)}" -> ${D}/img/${n}.jpg`,
+    );
   } catch {}
 }
 writeFileSync(`${D}/pictures.json`, JSON.stringify(pictures));

@@ -10,11 +10,16 @@ const D = `${L}/${folder}`;
 mkdirSync(`${D}/img`, { recursive: true });
 mkdirSync(`${D}/shots`, { recursive: true });
 for (const f of readdirSync(`${D}/img`)) unlinkSync(`${D}/img/${f}`);
-const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36";
+const UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36";
 
 async function get(url: string): Promise<{ url: string; html: string } | undefined> {
   try {
-    const r = await fetch(url, { headers: { "user-agent": UA }, redirect: "follow", signal: AbortSignal.timeout(15000) });
+    const r = await fetch(url, {
+      headers: { "user-agent": UA },
+      redirect: "follow",
+      signal: AbortSignal.timeout(15000),
+    });
     if (!r.ok || !(r.headers.get("content-type") ?? "").includes("html")) return;
     return { url: r.url, html: await r.text() };
   } catch {
@@ -60,9 +65,15 @@ for (const m of home.html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]
   } catch {}
 }
 // Pages a visitor would look for first.
-const want = /about|service|contact|menu|price|rate|program|team|staff|attorney|practice|listing|propert|galler|portfolio|project|donat|volunteer|hours|review|testimon|faq|our-|what-we/i;
-const ranked = [...links].sort((a, b) => Number(want.test(b[0] + b[1])) - Number(want.test(a[0] + a[1]))).slice(0, 6);
-const pages = [home, ...(await Promise.all(ranked.map(([u]) => get(u)))).filter((p) => !!p)] as { url: string; html: string }[];
+const want =
+  /about|service|contact|menu|price|rate|program|team|staff|attorney|practice|listing|propert|galler|portfolio|project|donat|volunteer|hours|review|testimon|faq|our-|what-we/i;
+const ranked = [...links]
+  .toSorted((a, b) => Number(want.test(b[0] + b[1])) - Number(want.test(a[0] + a[1])))
+  .slice(0, 6);
+const pages = [home, ...(await Promise.all(ranked.map(([u]) => get(u)))).filter((p) => !!p)] as {
+  url: string;
+  html: string;
+}[];
 const title = (h: string) => text(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(h)?.[1] ?? "");
 writeFileSync(
   `${D}/pages.json`,
@@ -87,7 +98,7 @@ for (const p of pages) {
     const biggest = set
       ?.split(",")
       .map((s) => s.trim().split(/\s+/))
-      .sort((a, b) => parseFloat(b[1] ?? "0") - parseFloat(a[1] ?? "0"))[0]?.[0];
+      .toSorted((a, b) => parseFloat(b[1] ?? "0") - parseFloat(a[1] ?? "0"))[0]?.[0];
     add(biggest ?? /\b(?:data-src|data-lazy-src|src)=["']([^"']+)/i.exec(tag)?.[1], p.url, alt);
   }
   for (const m of p.html.matchAll(/url\(\s*["']?([^"')]+\.(?:jpe?g|png|webp)[^"')]*)/gi)) add(m[1], p.url);
@@ -151,26 +162,46 @@ writeFileSync(
   `<style>body{margin:12px;font:13px system-ui;display:grid;grid-template-columns:repeat(6,1fr);gap:10px}figure{margin:0}img{width:100%;height:200px;object-fit:contain;background:#eee}</style>${cells}`,
 );
 const rows = Math.ceil(pictures.length / 6);
-execFileSync("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [
-  "--headless=new",
-  "--hide-scrollbars",
-  `--window-size=1500,${rows * 250 + 40}`,
-  `--screenshot=${D}/contact.png`,
-  `file://${D}/contact.html`,
-], { stdio: "ignore" });
+execFileSync(
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  [
+    "--headless=new",
+    "--hide-scrollbars",
+    `--window-size=1500,${rows * 250 + 40}`,
+    `--screenshot=${D}/contact.png`,
+    `file://${D}/contact.html`,
+  ],
+  { stdio: "ignore" },
+);
 try {
-execFileSync("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [
-  "--headless=new",
-  "--hide-scrollbars",
-  "--window-size=1440,2200",
-  "--virtual-time-budget=9000",
-  `--screenshot=${D}/today.png`,
-  home.url,
-], { stdio: "ignore", timeout: 60000 });
-execFileSync("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "70", `${D}/today.png`, "--out", `${D}/today.jpg`]);
-unlinkSync(`${D}/today.png`);
+  execFileSync(
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    [
+      "--headless=new",
+      "--hide-scrollbars",
+      "--window-size=1440,2200",
+      "--virtual-time-budget=9000",
+      `--screenshot=${D}/today.png`,
+      home.url,
+    ],
+    { stdio: "ignore", timeout: 60000 },
+  );
+  execFileSync("sips", [
+    "-s",
+    "format",
+    "jpeg",
+    "-s",
+    "formatOptions",
+    "70",
+    `${D}/today.png`,
+    "--out",
+    `${D}/today.jpg`,
+  ]);
+  unlinkSync(`${D}/today.png`);
 } catch {
   console.log("Their site could not be photographed.");
 }
 const words = pages.reduce((s, p) => s + text(p.html).split(/\s+/).length, 0);
-console.log(`${folder}: ${pages.length} pages, ${words} words, ${pictures.length} pictures (${pictures.filter((p) => p.kind === "photo" && p.width >= 900).length} at least 900 wide)`);
+console.log(
+  `${folder}: ${pages.length} pages, ${words} words, ${pictures.length} pictures (${pictures.filter((p) => p.kind === "photo" && p.width >= 900).length} at least 900 wide)`,
+);

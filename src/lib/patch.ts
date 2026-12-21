@@ -22,7 +22,9 @@ function walk(value: unknown, visit: (record: Plain) => unknown): unknown {
     if (typeof child !== "object" || child === null) continue;
     const out = walk(child, visit);
     // A record that stands on its own, not in a list, stays until the screen moves on.
-    if (out !== child && out !== undefined) next = { ...next, [key]: out };
+    if (out === child || out === undefined) continue;
+    if (next === seen) next = { ...seen };
+    next[key] = out;
   }
   return next;
 }

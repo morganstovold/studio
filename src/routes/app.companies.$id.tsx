@@ -10,21 +10,24 @@ import {
   CircleDollarSign,
   Download,
   Globe,
+  Archive,
+  Footprints,
   Mail,
+  Phone,
   MoreHorizontal,
   PenLine,
   Plus,
   StickyNote,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState, useRef } from "react";
 import { z } from "zod";
 
 import { BillingTab } from "~/components/billing.tsx";
 import { Timeline } from "~/components/events.tsx";
 import type { Lead } from "~/components/lead.tsx";
 import { Composer, ThreadView } from "~/components/mail.tsx";
-import { inOutreach, isDue, LeadSide, OutreachSide } from "~/components/outreach.tsx";
+import { inOutreach, isDue, LeadSide, OutreachSide, setAside, useTouches } from "~/components/outreach.tsx";
 import { useDelete, useSave } from "~/components/records.ts";
 import { Top, useShell } from "~/components/shell.tsx";
 import { SiteTab } from "~/components/site.tsx";
@@ -84,10 +87,18 @@ function CompanyPage() {
   const navigate = Route.useNavigate();
   const { create } = useShell();
   const [deleting, setDeleting] = useState(false);
-  const record = useQuery(load.company(key));
+  // Once loaded, the company is asked for by its id. Its readable address can change while you are on the page,
+  // when you give it a "Known as", and asking by the old address would then find nothing.
+  const seen = useRef<{ id: string; keys: Set<string> }>(undefined);
+  const record = useQuery(load.company(seen.current?.keys.has(key) ? seen.current.id : key));
   const id = record.data?.company.id ?? key;
   const slug = record.data?.company.slug;
-  if (record.data) remember([record.data.company]);
+  if (record.data) {
+    remember([record.data.company]);
+    if (seen.current?.id !== id) seen.current = { id, keys: new Set([id]) };
+    seen.current.keys.add(key);
+    if (slug) seen.current.keys.add(slug);
+  }
   // On a phone the tabs sit below the details, so starting an email brings them up to where you are looking.
   const ready = !!record.data;
   useEffect(() => {
@@ -96,6 +107,7 @@ function CompanyPage() {
   useEffect(() => {
     if (slug && slug !== key) void navigate({ params: { id: slug }, search: (now) => now, replace: true });
   }, [slug, key, navigate]);
+  const touches = useTouches((record.data?.prospect as Lead | null | undefined) ?? null);
   const company = useSave("companies");
   const deal = useSave("deals");
   const remove = useDelete("companies", "Company deleted", () => void navigate({ to: "/app/companies" }));
@@ -122,7 +134,8 @@ function CompanyPage() {
   // While a company is still being won, the side of its page leads with that work.
   const lead = r.prospect as Lead | null;
   const winning = inOutreach(lead);
-  const save = (key: string) => (value: string) => company.mutate({ id, values: { [key]: value || null } });
+  const due = winning && !!lead && isDue(lead);
+  const save = (field: string) => (value: string) => company.mutate({ id, values: { [field]: value || null } });
   const contacts = [...r.people, ...(c.email ? [{ name: c.name, email: c.email }] : [])];
   const shared = r.designs.find((p) => p.sharedVersion !== null);
   const count: Record<string, number> = {
@@ -159,12 +172,14 @@ function CompanyPage() {
               </div>
             </div>
             <div className="mt-5 flex gap-1.5">
+              {/* While an outreach email is due, writing it is the one thing to do here. */}
               <Button
                 icon={<Mail />}
+                look={due ? "primary" : "plain"}
                 className="flex-1"
                 onClick={() => void navigate({ search: { tab: "email", write: true } })}
               >
-                Email
+                {due ? (lead.touches === 0 ? "Write the first email" : "Write a follow-up") : "Email"}
               </Button>
               <Button aria-label="New task" icon={<CheckSquare />} onClick={() => create("tasks", id)} />
               <Button
@@ -185,6 +200,20 @@ function CompanyPage() {
                 <MenuItem icon={<Download />} onSelect={() => past.mutate(undefined)}>
                   Bring in past email
                 </MenuItem>
+                {winning && (
+                  <>
+                    <MenuLine />
+                    <MenuItem icon={<Phone />} onSelect={() => touches.log("call")}>
+                      Log a call
+                    </MenuItem>
+                    <MenuItem icon={<Footprints />} onSelect={() => touches.log("visit")}>
+                      Log a visit
+                    </MenuItem>
+                    <MenuItem icon={<Archive />} onSelect={touches.setAside}>
+                      Set aside, not a fit for now
+                    </MenuItem>
+                  </>
+                )}
                 <MenuLine />
                 <MenuItem danger icon={<Trash2 />} onSelect={() => setDeleting(true)}>
                   Delete company
@@ -192,13 +221,9 @@ function CompanyPage() {
               </Menu>
             </div>
           </div>
-          {winning && lead && (
+          {lead && (winning || setAside(lead)) && (
             <Section title="Outreach">
-              <OutreachSide
-                lead={lead}
-                designs={r.designs}
-                onWrite={() => void navigate({ search: { tab: "email", write: true } })}
-              />
+              <OutreachSide lead={lead} designs={r.designs} />
             </Section>
           )}
           <Section title="Details">
@@ -304,17 +329,17 @@ function CompanyPage() {
             id="company-tabs"
             className="flex h-12 shrink-0 gap-2 scrollbar-none overflow-x-auto overflow-y-hidden border-b border-line px-4"
           >
-            {TABS.map(([key, label, Icon]) => (
+            {TABS.map(([name, label, Icon]) => (
               <TabsTab
-                key={key}
-                value={key}
+                key={name}
+                value={name}
                 className="-mb-px flex items-center gap-1.5 border-b-2 border-transparent px-2 text-sm font-medium whitespace-nowrap text-muted hover:text-ink data-[selected]:border-accent data-[selected]:text-ink"
               >
                 <Icon className="size-4" />
                 {label}
-                {!!count[key] && (
+                {!!count[name] && (
                   <span className="min-w-4.5 rounded-md bg-gray-bg px-1 text-center text-xs leading-4.5 text-gray-fg tabular-nums">
-                    {count[key]}
+                    {count[name]}
                   </span>
                 )}
               </TabsTab>
@@ -334,7 +359,7 @@ function CompanyPage() {
                 onOpen={(to) => void navigate({ search: { tab: "email", ...(to ? { thread: to } : {}) } })}
                 onCompose={() => void navigate({ search: { tab: "email", write: true } })}
                 writing={write ? contacts : undefined}
-                lead={winning && lead && isDue(lead) ? lead : undefined}
+                lead={due && lead ? lead : undefined}
                 templates={mailTemplates({
                   company: c.knownAs ?? c.name,
                   contactName: r.people[0]?.name ?? r.prospect?.contactName,
@@ -385,6 +410,7 @@ function CompanyPage() {
         action="Delete company"
         onConfirm={() => remove.mutate([id])}
       />
+      {touches.modal}
     </>
   );
 }

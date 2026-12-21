@@ -384,6 +384,14 @@ const CREATE: [Creatable, string][] = [
   ["changeRequests", "New change request"],
 ];
 
+const group = (label: string, children: ReactNode[]) =>
+  children.length > 0 && (
+    <CommandGroup className="pb-1">
+      <CommandGroupLabel className="px-2 pt-2 pb-1 text-xs font-medium text-muted">{label}</CommandGroupLabel>
+      {children}
+    </CommandGroup>
+  );
+
 function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [text, setText] = useState("");
   const [making, setMaking] = useState<Creatable>();
@@ -414,13 +422,6 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const creating = CREATE.filter(([, label]) => matches(label));
   const item =
     "flex h-9 items-center gap-2.5 rounded-lg px-2 text-sm data-[highlighted]:bg-hover [&_svg]:size-4 [&_svg]:text-muted";
-  const group = (label: string, children: ReactNode[]) =>
-    children.length > 0 && (
-      <CommandGroup className="pb-1">
-        <CommandGroupLabel className="px-2 pt-2 pb-1 text-xs font-medium text-muted">{label}</CommandGroupLabel>
-        {children}
-      </CommandGroup>
-    );
   return (
     <Sheet open={open} onClose={onClose} title="Search and commands">
       <Command filter={false} loop autoHighlight query={text} onQueryChange={(next) => setText(next)}>

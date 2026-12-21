@@ -319,7 +319,7 @@ function Studio({ p }: { p: Loaded }) {
               newest={version === newest}
               working={working}
               onAdvice={(text, fresh) => {
-                setSeed((now) => ({ n: now.n + 1, text, fresh }));
+                setSeed((old) => ({ n: old.n + 1, text, fresh }));
                 setTab("change");
               }}
             />

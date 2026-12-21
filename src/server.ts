@@ -42,30 +42,35 @@ const CORS = {
 };
 const text = (body: string, status: number, headers = {}) => new Response(body, { status, headers });
 
+const designs = () =>
+  db()
+    .select({ p: prototypes, name: companies.name })
+    .from(prototypes)
+    .innerJoin(companies, eq(prototypes.companyId, companies.id));
+
 /**
  * The design an address names. A design's own long link names that design. A company's readable name names the
  * design it is being shown: the newest one shared and still open, or failing that its newest.
  */
 async function named(key: string) {
-  const all = () =>
-    db()
-      .select({ p: prototypes, name: companies.name })
-      .from(prototypes)
-      .innerJoin(companies, eq(prototypes.companyId, companies.id));
-  const [own] = await all().where(eq(prototypes.token, key));
+  const [own] = await designs().where(eq(prototypes.token, key));
   if (own) return own;
   const open = sql`(${prototypes.sharedVersion} is not null and ${prototypes.expiresAt} > ${Date.now()})`;
-  const [theirs] = await all().where(eq(companies.slug, key)).orderBy(desc(open), desc(prototypes.createdAt)).limit(1);
+  const [theirs] = await designs()
+    .where(eq(companies.slug, key))
+    .orderBy(desc(open), desc(prototypes.createdAt))
+    .limit(1);
   return theirs;
 }
 
-async function prototype(url: URL, base: string, key: string, request: Request, env: Env): Promise<Response> {
+const gone = () => text("This page is no longer available.", 404);
+
+async function prototype(url: URL, base: string, key: string, request: Request, bindings: Env): Promise<Response> {
   const row = await named(key);
-  const gone = () => text("This page is no longer available.", 404);
   if (!row) return gone();
   const { p, name } = row;
   // The owner can look at drafts and expired pages. Nobody else can tell them from a wrong address.
-  const mine = !!(await authenticate(request, authModeFrom(env.AUTH as string)));
+  const mine = !!(await authenticate(request, authModeFrom(bindings.AUTH as string)));
   const asked = mine ? Number(url.searchParams.get("v")) : 0;
   const number = asked || (p.expiresAt > Date.now() || mine ? p.sharedVersion : null);
   if (!number && !mine) return gone();
@@ -86,9 +91,9 @@ async function prototype(url: URL, base: string, key: string, request: Request, 
 }
 
 /** A picture on a prototype. The page has no identity of its own to prove, so the address is the key. */
-async function picture(key: string, n: number, env: Env): Promise<Response> {
+async function picture(key: string, n: number, bindings: Env): Promise<Response> {
   const p = (await named(key))?.p;
-  const stored = p && (await env.FILES.get(pictureKey(p.id, n)));
+  const stored = p && (await bindings.FILES.get(pictureKey(p.id, n)));
   if (!stored) return text("Not found", 404);
   return new Response(stored.body as BodyInit, {
     headers: {
@@ -236,8 +241,8 @@ async function submission(key: string, request: Request, ctx: ExecutionContext):
 
 const STATE = "studio_google_state";
 
-async function owned(url: URL, request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  if (!(await authenticate(request, authModeFrom(env.AUTH as string)))) return text("Please sign in.", 403);
+async function owned(url: URL, request: Request, bindings: Env, ctx: ExecutionContext): Promise<Response> {
+  if (!(await authenticate(request, authModeFrom(bindings.AUTH as string)))) return text("Please sign in.", 403);
   const { pathname } = url;
 
   const making = /^\/api\/prototypes\/([\w-]+)\/build$/.exec(pathname);
@@ -298,7 +303,7 @@ async function owned(url: URL, request: Request, env: Env, ctx: ExecutionContext
       .innerJoin(companies, eq(agreements.companyId, companies.id))
       .where(eq(agreements.id, file[1]!));
     const { agreementFile } = await import("./server/agreements.server.ts");
-    return (found && (await agreementFile(found.agreement, found.company, env.FILES))) ?? text("Not found", 404);
+    return (found && (await agreementFile(found.agreement, found.company, bindings.FILES))) ?? text("Not found", 404);
   }
   const attached = /^\/api\/attachment\/([\w-]+)\/([\w-]+)$/.exec(pathname);
   if (attached) {
@@ -334,7 +339,7 @@ export default {
       })().catch((error: unknown) => console.error("mail check", error)),
     );
   },
-  async fetch(request, env, ctx) {
+  async fetch(request, bindings, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
     const site = siteOf(url.host, new URL(SITE_URL()).host);
@@ -351,9 +356,6 @@ export default {
       const there = screen ? DASH_URL(pathname.slice(4) || "/") : `${APP_URL()}${pathname}`;
       return Response.redirect(`${there}${url.search}`, 302);
     }
-    // Client pages used to live at /p. Links already sent should still arrive.
-    if (site !== "public" && pathname.startsWith("/p/"))
-      return Response.redirect(`${url.origin}/portal/${pathname.slice(3)}${url.search}`, 301);
     // Outreach used to be a page of its own. Its work is on each company's page now.
     if (site !== "public" && /^(\/app)?\/outreach\/?$/.test(pathname))
       return Response.redirect(`${url.origin}${site === "studio" ? "" : "/app"}/companies`, 302);
@@ -363,9 +365,9 @@ export default {
     try {
       // A preview answers to its design's long link under /c, and to the company's readable name under /preview.
       const page = /^(\/(?:c\/([\w-]{43})|preview\/([\w-]{1,64})))$/.exec(pathname);
-      if (page) return await prototype(url, page[1]!, (page[2] ?? page[3])!, request, env);
+      if (page) return await prototype(url, page[1]!, (page[2] ?? page[3])!, request, bindings);
       const image = /^\/(?:c\/([\w-]{43})|preview\/([\w-]{1,64}))\/i\/(\d{1,2})$/.exec(pathname);
-      if (image) return await picture((image[1] ?? image[2])!, Number(image[3]), env);
+      if (image) return await picture((image[1] ?? image[2])!, Number(image[3]), bindings);
       // A client's own copy of their agreement, from their private page. The page's secret link is the key.
       const copy = /^\/portal\/([\w-]{20,64})\/agreement\/([\w-]+)$/.exec(pathname);
       if (copy) {
@@ -381,7 +383,9 @@ export default {
             ),
           );
         const { agreementFile } = await import("./server/agreements.server.ts");
-        return (found && (await agreementFile(found.agreement, found.company, env.FILES))) ?? text("Not found", 404);
+        return (
+          (found && (await agreementFile(found.agreement, found.company, bindings.FILES))) ?? text("Not found", 404)
+        );
       }
       const form = /^\/api\/submissions\/(\w{32})$/.exec(pathname);
       if (form) return await submission(form[1]!, request, ctx);
@@ -389,7 +393,7 @@ export default {
       // The enquiry form is on the public page only.
       if (pathname === "/api/intake")
         return site === "studio" ? text("Not found", 404) : await takeIntake(request, ctx);
-      if (pathname.startsWith("/api/")) return await owned(url, request, env, ctx);
+      if (pathname.startsWith("/api/")) return await owned(url, request, bindings, ctx);
     } catch (error) {
       if (error instanceof Problem) return text(error.message, 400);
       console.error(error);

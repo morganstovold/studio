@@ -544,6 +544,8 @@ export function Pick({
   );
 }
 
+const soon = (days: number) => fromDateInput(dateInput(Date.now() + days * DAY));
+
 /** A day, chosen from a calendar. `plain` makes it look like a form control. */
 export function DatePick({
   value,
@@ -561,7 +563,6 @@ export function DatePick({
     setOpen(false);
     onPick(next);
   };
-  const soon = (days: number) => fromDateInput(dateInput(Date.now() + days * DAY));
   return (
     <Popover
       open={open}

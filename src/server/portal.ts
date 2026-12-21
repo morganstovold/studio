@@ -142,12 +142,12 @@ export const getPortal = createServerFn({ method: "GET" })
   });
 
 /** A price without the note you wrote about it, which is yours alone. */
-const forClient = (t: Terms): Terms => ({
-  plan: t.plan,
-  price: t.price,
-  yearly: t.yearly,
-  setup: t.setup,
-  freeMonths: t.freeMonths,
+const forClient = (terms: Terms): Terms => ({
+  plan: terms.plan,
+  price: terms.price,
+  yearly: terms.yearly,
+  setup: terms.setup,
+  freeMonths: terms.freeMonths,
 });
 
 /** The last time this company said its design looks good. */

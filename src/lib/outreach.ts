@@ -13,7 +13,21 @@ interface DraftInput {
   readonly senderName: string;
   /** Who the sender is, in their own words. */
   readonly about?: string;
+  /** A nonprofit has nobody called the owner, so the line asking to pass the email on is worded for that. */
+  readonly charity?: boolean;
   readonly touch: number;
+}
+
+/**
+ * How an email opens. A first name for most people, "Dr. Heath" for a doctor, since a stranger writing to a dentist
+ * by first name reads wrong. Letters after a comma, as in "Bradford Heath, D.D.S.", are left out.
+ */
+export function greeting(name: string | null | undefined): string {
+  const words = (name ?? "").split(",")[0]!.trim().split(/\s+/).filter(Boolean);
+  const doctor = /^dr\.?$/i.test(words[0] ?? "");
+  if (!words.length || (doctor && words.length === 1)) return "Hi,";
+  if (doctor) return `Hi Dr. ${words.at(-1)},`;
+  return `Hi ${words[0]},`;
 }
 
 /**
@@ -21,9 +35,18 @@ interface DraftInput {
  * made once they say yes. Only when a version has already been shared does it carry the link instead.
  * Used when Claude is not connected.
  */
+/**
+ * Most of these go to a shared inbox, where the reader is often not the one who decides. This tells them, in plain
+ * words, what to do with it.
+ */
+export const passOn = (charity = false) =>
+  charity
+    ? "If this isn't yours to decide, could you please forward it to whoever is in charge?"
+    : "If you're not the owner, could you please forward this to them?";
+
 export function plainDraft(d: DraftInput): { subject: string; body: string } {
   const first = d.senderName.split(" ")[0] ?? d.senderName;
-  const hello = d.contactName ? `Hi ${d.contactName.split(" ")[0]},` : "Hi,";
+  const hello = greeting(d.contactName);
   if (d.touch > 0) {
     return {
       subject: `A new home page for ${d.name}`,
@@ -45,7 +68,7 @@ export function plainDraft(d: DraftInput): { subject: string; body: string } {
       : `I would like to design a free preview of what a new website for ${d.name} could look like. ${WHY} It costs nothing, and there is nothing to decide until you have seen it.`;
   return {
     subject: d.conceptUrl ? `A preview I made for ${d.name}` : `A website preview for ${d.name}`,
-    body: `${hello}\n\n${who}\n\n${offer}\n\n${askOf(Boolean(d.conceptUrl))}\n\n${first}`,
+    body: `${hello}\n\n${who}\n\n${offer}\n\n${askOf(Boolean(d.conceptUrl))}\n\n${passOn(d.charity)}\n\n${first}`,
   };
 }
 
@@ -74,7 +97,7 @@ export function mailTemplates(d: {
   /** An agreement is on their page, waiting to be signed. */
   agreementWaiting: boolean;
 }): MailTemplate[] {
-  const hello = d.contactName ? `Hi ${d.contactName.split(" ")[0]},` : "Hi,";
+  const hello = greeting(d.contactName);
   const first = d.senderName.split(" ")[0] ?? d.senderName;
   const mail = (key: string, label: string, subject: string, ...paragraphs: string[]): MailTemplate => ({
     key,
@@ -139,8 +162,8 @@ export const slugOf = (name: string): string =>
 /** Why a new site is worth having, said once and without pointing at what is wrong with theirs. */
 /** What to do next to win a company, for the Companies list. */
 export interface NextStep {
-  /** `todo` is yours today. `waiting` is theirs: a reply, or the day it comes back up. */
-  readonly kind: "todo" | "waiting";
+  /** `todo` is yours today. `waiting` is theirs: a reply, or the day it comes back up. `aside` is one you set aside. */
+  readonly kind: "todo" | "waiting" | "aside";
   readonly label: string;
   /** When a waiting one comes back up. */
   readonly at?: number;
@@ -161,6 +184,7 @@ export function nextStep(
     return lead.nextTouchAt
       ? { kind: "waiting", label: "Waiting for a reply", at: lead.nextTouchAt }
       : { kind: "waiting", label: "Waiting for a reply" };
+  if (lead.status === "not_now") return { kind: "aside", label: "Set aside" };
   if (lead.status !== "queued" && lead.status !== "contacted") return null;
   if (lead.touches > 0) return { kind: "todo", label: "Follow up" };
   if (!lead.email) return { kind: "todo", label: "Find an email, or call" };
@@ -170,7 +194,7 @@ export function nextStep(
 }
 
 export const WHY =
-  "A clean, modern site makes you easier to find, and helps people feel comfortable choosing you over the next name in the search results.";
+  "A clean, modern site makes it easier for people to find you and to feel comfortable getting in touch.";
 
 /** Whether the sender's own words already say they make websites. */
 const SAYS_TRADE = /\bweb ?sites?\b/i;

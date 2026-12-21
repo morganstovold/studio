@@ -76,9 +76,10 @@ const asMail = (m: Fake) => ({
   },
 });
 
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
-  const json = (body: unknown, status = 200) => Response.json(body, { status });
   if (url.hostname === "oauth2.googleapis.com") return json({ access_token: "key" });
   if (url.hostname === "api.stripe.com") return json(stripeState[url.pathname.split("/").at(-1)!] ?? {}, 200);
   const path = url.pathname.replace("/gmail/v1/users/me", "");
@@ -286,23 +287,24 @@ describe("incoming mail", () => {
   });
 });
 
+const place = (placeId: string, name: string, host: string) => ({
+  name,
+  kind: "business" as const,
+  category: "Home and trades",
+  placeId,
+  website: `https://${host}`,
+  host,
+  email: null,
+  phone: null,
+  address: null,
+  city: "Napa",
+  confidence: 0.9,
+  places: 1,
+  solo: false,
+});
+const charity = (name: string) => core.db().insert(t.prospects).values({ name, kind: "charity", city: "Napa" });
+
 describe("adding businesses", () => {
-  const place = (placeId: string, name: string, host: string) => ({
-    name,
-    kind: "business" as const,
-    category: "Home and trades",
-    placeId,
-    website: `https://${host}`,
-    host,
-    email: null,
-    phone: null,
-    address: null,
-    city: "Napa",
-    confidence: 0.9,
-    places: 1,
-    solo: false,
-  });
-  const charity = (name: string) => core.db().insert(t.prospects).values({ name, kind: "charity", city: "Napa" });
   test("fills in a charity's website instead of adding it twice", async () => {
     await charity("Bean Foundation");
     expect(await places.addPlaces([place("1", "Bean Foundation", "bean.example")], "Napa", "CA")).toMatchObject({
@@ -319,8 +321,9 @@ describe("adding businesses", () => {
   });
 });
 
+const event = (type: string, object: unknown) => ({ type, data: { object } }) as unknown as Stripe.Event;
+
 describe("payments", () => {
-  const event = (type: string, object: unknown) => ({ type, data: { object } }) as unknown as Stripe.Event;
   test("a paid subscription makes a client, once", async () => {
     stripeState.sub_1 = { id: "sub_1", status: "active" };
     const paid = event("customer.subscription.created", {

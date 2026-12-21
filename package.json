@@ -15,7 +15,6 @@
     "test": "bun test",
     "check": "bun run typecheck && oxlint && bun test"
   },
-  "packageManager": "bun@1.4.0",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
     "@dnd-kit/core": "^6.3.1",
@@ -54,5 +53,6 @@
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
     "vite": "8.4.0"
-  }
+  },
+  "packageManager": "bun@1.4.0"
 }

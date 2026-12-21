@@ -1,4 +1,10 @@
-import Anthropic from "@anthropic-ai/sdk";
+import Anthropic, {
+  AnthropicError,
+  APIError,
+  AuthenticationError,
+  BadRequestError,
+  RateLimitError,
+} from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 
@@ -57,14 +63,14 @@ const centsFor = (model: keyof typeof PRICE, usage: Anthropic.Beta.BetaUsage) =>
 
 /** Errors a person can act on, in plain words. Anything else is passed on as it is. */
 function explained(error: unknown): unknown {
-  if (error instanceof Anthropic.AuthenticationError)
+  if (error instanceof AuthenticationError)
     return new Problem("Claude refused the API key. Connect Claude again in Settings.");
-  if (error instanceof Anthropic.RateLimitError) return new Problem("Claude is busy. Wait a minute and try again.");
-  if (error instanceof Anthropic.BadRequestError && /credit balance/i.test(error.message))
+  if (error instanceof RateLimitError) return new Problem("Claude is busy. Wait a minute and try again.");
+  if (error instanceof BadRequestError && /credit balance/i.test(error.message))
     return new Problem("Your Claude account is out of credit. Add some at platform.claude.com.");
-  if (error instanceof Anthropic.APIError && (error.status ?? 0) >= 500)
+  if (error instanceof APIError && (error.status ?? 0) >= 500)
     return new Problem("Claude is not answering right now. Try again in a minute.");
-  if (error instanceof Anthropic.AnthropicError && /parse/i.test(error.message))
+  if (error instanceof AnthropicError && /parse/i.test(error.message))
     return new Problem("Claude's answer was incomplete. Try again.");
   return error;
 }
@@ -509,6 +515,9 @@ const drawing = (shots: readonly Shot[]) =>
     { type: "image", source: { type: "base64", media_type: "image/jpeg", data: shot.base64 } },
   ]);
 
+const faulty = (faults: readonly string[]) =>
+  faults.length ? `Measured on the drawn page, and to be fixed:\n- ${faults.join("\n- ")}` : "";
+
 /**
  * One designer who understands the page and changes it. It sees the plan, the page and how it is drawn, changes
  * whole sections, and is shown the result after every change, so a fix that breaks something else is seen by the
@@ -532,8 +541,6 @@ export async function reworkPage(input: {
   if (!apiKey) throw new Problem("Claude is not connected. Connect it in Settings.");
   // A whole section is written in one piece, and nothing arrives while it is. The usual five quiet minutes are too few.
   const client = new Anthropic({ apiKey, streamIdleTimeout: 12 * 60_000 });
-  const faulty = (faults: readonly string[]) =>
-    faults.length ? `Measured on the drawn page, and to be fixed:\n- ${faults.join("\n- ")}` : "";
   const messages: Anthropic.Beta.BetaMessageParam[] = [
     {
       role: "user",
@@ -744,8 +751,6 @@ export async function studioPage(input: {
   // several times, because a build that dies on one failed lookup wastes the reading already done.
   const client = new Anthropic({ apiKey, streamIdleTimeout: 12 * 60_000, maxRetries: 5 });
   const model = input.strong ? DIRECTOR : MODEL;
-  const faulty = (faults: readonly string[]) =>
-    faults.length ? `Measured on the drawn page, and to be fixed:\n- ${faults.join("\n- ")}` : "";
   const messages: Anthropic.Beta.BetaMessageParam[] = [
     {
       role: "user",
@@ -820,9 +825,7 @@ export async function studioPage(input: {
       } catch (error) {
         // Now and then a tool call arrives as text that cannot be read. Asking again is nearly always enough.
         const unreadable =
-          error instanceof Anthropic.AnthropicError &&
-          !(error instanceof Anthropic.APIError) &&
-          /parse/i.test(error.message);
+          error instanceof AnthropicError && !(error instanceof APIError) && /parse/i.test(error.message);
         if (!unreadable || ++garbled > 3) throw error;
         continue;
       }

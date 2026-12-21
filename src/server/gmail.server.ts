@@ -160,11 +160,12 @@ function bodyOf(mail: Mail): string {
     .slice(0, 60_000);
 }
 
+const lower = (column: unknown) => sql<string>`lower(${column})`;
+
 /** Which company an address belongs to. */
 async function companyFor(emails: string[]): Promise<string | undefined> {
   if (emails.length === 0) return undefined;
   const d = db();
-  const lower = (column: unknown) => sql<string>`lower(${column})`;
   const [person] = await d
     .select({ id: people.companyId })
     .from(people)
@@ -466,6 +467,7 @@ export interface Attached {
 export const MAX_ATTACHED = 15_000_000;
 const ADDRESS = /^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/;
 const sizeOf = (base64: string) => Math.floor((base64.replace(/=+$/, "").length * 3) / 4);
+const lines = (base64: string) => base64.replace(/.{76}/g, "$&\r\n");
 
 export function mime(input: {
   from: string;
@@ -483,7 +485,6 @@ export function mime(input: {
   const bytes = new TextEncoder().encode(input.body.replace(/\r?\n/g, "\r\n"));
   let binary = "";
   for (const b of bytes) binary += String.fromCharCode(b);
-  const lines = (base64: string) => base64.replace(/.{76}/g, "$&\r\n");
   const text = [
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",

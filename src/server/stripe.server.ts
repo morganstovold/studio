@@ -1,5 +1,5 @@
 import { and, eq, inArray, notInArray } from "drizzle-orm";
-import Stripe from "stripe";
+import { Stripe } from "stripe";
 
 import { companies, deals, invoices, prospects, quotes } from "../db/schema.ts";
 import { PLANS, type Terms } from "../lib/plans.ts";

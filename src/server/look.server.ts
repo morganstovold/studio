@@ -153,6 +153,8 @@ async function see(browser: Browser, page: string, screen: (typeof SCREENS)[numb
   if (!result.value) throw new Error(exceptionDetails?.text ?? "the page could not be measured");
   const shots: Shot[] = [];
   const height = Math.min(result.value.height, 9000);
+  // Whether to take pictures is decided once, and y moves down the page on every turn.
+  // oxlint-disable-next-line no-unmodified-loop-condition
   for (let y = 0; take && screen.show && y < height;) {
     // The first picture is exactly what a visitor sees before scrolling.
     const left = height - y;

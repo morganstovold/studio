@@ -239,18 +239,19 @@ function SendFrom() {
   );
 }
 
+const keyEnding = (k: { end: string; saved: boolean }) => (
+  <>
+    Key ending in {k.end}
+    {!k.saved && ", from .env"}.{" "}
+  </>
+);
+
 function Connections({ s }: { s: Saved }) {
   const [open, setOpen] = useState<Keyed>();
   const [off, setOff] = useState<Service>();
   const [asking, setAsking] = useState(false);
   const mailbox = useAct(() => disconnectGmail(), { done: "Gmail disconnected" });
   const forget = useAct((service: Service) => disconnectService({ data: { service } }), { done: "Disconnected" });
-  const key = (k: { end: string; saved: boolean }) => (
-    <>
-      Key ending in {k.end}
-      {!k.saved && ", from .env"}.{" "}
-    </>
-  );
   return (
     <>
       <Heading title="Connections">
@@ -315,7 +316,7 @@ function Connections({ s }: { s: Saved }) {
         >
           {s.stripe ? (
             <>
-              {key(s.stripe)}
+              {keyEnding(s.stripe)}
               {s.stripe.live ? "Clients pay for real." : "No real money moves in test mode."}
               {!s.stripe.hook && " Payments are not recorded here yet, because payment updates are not set up."}
             </>
@@ -336,7 +337,7 @@ function Connections({ s }: { s: Saved }) {
             </>
           }
         >
-          {s.claude ? key(s.claude) : null}
+          {s.claude ? keyEnding(s.claude) : null}
           Designs prototypes, writes drafts, judges websites and finds missing ones.
         </ServiceRow>
         <ServiceRow
@@ -352,7 +353,7 @@ function Connections({ s }: { s: Saved }) {
             </>
           }
         >
-          {s.turnstile ? key(s.turnstile) : null}
+          {s.turnstile ? keyEnding(s.turnstile) : null}
           {s.turnstile
             ? "Checks that a person, not a program, sent the form on your front page. Visitors do not see it."
             : "Keeps junk out of Intake by checking that a person sent the form on your front page. Free, and visitors do not see it."}
@@ -370,7 +371,7 @@ function Connections({ s }: { s: Saved }) {
             </>
           }
         >
-          {s.pixabay ? key(s.pixabay) : null}
+          {s.pixabay ? keyEnding(s.pixabay) : null}
           {s.pixabay || s.pexels
             ? "Free photos for prototypes, where an organization has no good ones of its own."
             : "Free photos for prototypes. Needed for any organization without at least five good photos of its own."}
@@ -410,7 +411,7 @@ function Connections({ s }: { s: Saved }) {
               </>
             }
           >
-            {s.pexels ? key(s.pexels) : null}
+            {s.pexels ? keyEnding(s.pexels) : null}
             Larger photos than Pixabay, used first while this key works. Pexels has stopped giving out new keys.
           </ServiceRow>
         )}
@@ -753,24 +754,25 @@ const LOOKS = [
   ["dark", "Dark", ["#141615", "#0e100f", "#363c3a", "#3db893"]],
 ] as const;
 
+const sketch = ([surface, side, line, accent]: readonly string[], half?: boolean) => (
+  <svg viewBox="0 0 160 96" aria-hidden className={cx("block w-full", half && "absolute inset-0")}>
+    <g clipPath={half ? "inset(0 0 0 50%)" : undefined}>
+      <rect width="160" height="96" fill={surface} />
+      <rect width="46" height="96" fill={side} />
+      <rect x="10" y="12" width="24" height="5" rx="2.5" fill={accent} />
+      {[28, 40, 52].map((y) => (
+        <rect key={y} x="10" y={y} width="26" height="4" rx="2" fill={line} />
+      ))}
+      <rect x="126" y="9" width="24" height="10" rx="3" fill={accent} />
+      {[34, 50, 66].map((y) => (
+        <rect key={y} x="58" y={y} width="92" height="4" rx="2" fill={line} />
+      ))}
+    </g>
+  </svg>
+);
+
 function Look() {
   const { value } = usePreference(theme);
-  const sketch = ([surface, side, line, accent]: readonly string[], half?: boolean) => (
-    <svg viewBox="0 0 160 96" aria-hidden className={cx("block w-full", half && "absolute inset-0")}>
-      <g clipPath={half ? "inset(0 0 0 50%)" : undefined}>
-        <rect width="160" height="96" fill={surface} />
-        <rect width="46" height="96" fill={side} />
-        <rect x="10" y="12" width="24" height="5" rx="2.5" fill={accent} />
-        {[28, 40, 52].map((y) => (
-          <rect key={y} x="10" y={y} width="26" height="4" rx="2" fill={line} />
-        ))}
-        <rect x="126" y="9" width="24" height="10" rx="3" fill={accent} />
-        {[34, 50, 66].map((y) => (
-          <rect key={y} x="58" y={y} width="92" height="4" rx="2" fill={line} />
-        ))}
-      </g>
-    </svg>
-  );
   const card = (key: "light" | "dark" | "system", label: string, picture: ReactNode) => (
     <button
       key={key}

@@ -24,11 +24,11 @@ Studio does not build or host client sites yet.
 
 There are three ways to do this, and the research and your own bench results point to a mix.
 
-| Approach | Reliable | Cost | Every site different | Cheap to edit later |
-|---|---|---|---|---|
-| Claude writes the whole site freely | Lowest | Low | Yes | No |
-| A coding agent in a sandbox builds and fixes until green | Good, but varies run to run | $4 to $12 | Yes | Medium |
-| Claude fills in a fixed library of sections | Highest | $1.50 to $3 | No, sites look related | Yes |
+| Approach                                                 | Reliable                    | Cost        | Every site different   | Cheap to edit later |
+| -------------------------------------------------------- | --------------------------- | ----------- | ---------------------- | ------------------- |
+| Claude writes the whole site freely                      | Lowest                      | Low         | Yes                    | No                  |
+| A coding agent in a sandbox builds and fixes until green | Good, but varies run to run | $4 to $12   | Yes                    | Medium              |
+| Claude fills in a fixed library of sections              | Highest                     | $1.50 to $3 | No, sites look related | Yes                 |
 
 A fixed section library is what most AI site builders use, and it is the most reliable. It is also what your bench already tested and rejected: the free designer beat fixed layouts across ten organizations, and "every client site must look different" is a standing rule.
 
@@ -43,6 +43,7 @@ This keeps what the bench proved and removes the part that is unreliable: Claude
 ## The stack
 
 **Astro 7, static output, no JavaScript shipped by default.**
+
 - It processes images at build time: modern formats, several sizes, width and height always set. A missing description on an image fails the build.
 - It self-hosts and trims fonts and generates matching fallback fonts, which prevents the page jumping as fonts load.
 - Its compiler is strict: malformed markup from Claude is a build error, not a broken page.
@@ -50,6 +51,7 @@ This keeps what the bench proved and removes the part that is unreliable: Claude
 - Cloudflare bought the Astro team in January 2026, which lowers the risk of the two drifting apart.
 
 **Hosting: one Worker with static files per client.**
+
 - Static requests are free and unlimited on the paid plan. The limit is 500 Workers per account.
 - Preview at `<slug>.morgannstovold.com`, added as an exact address. No wildcard.
 - Live at the client's own domain. Two ways:
@@ -57,11 +59,13 @@ This keeps what the bench proved and removes the part that is unreliable: Claude
   - **Fallback** when they cannot move nameservers: Cloudflare for SaaS, where they add one record. 100 addresses included, then 10 cents each a month. The bare domain is the weak spot, so `www` becomes the main address.
 
 **Where the build runs: a Cloudflare Container.**
+
 - A Worker cannot run an Astro build or a browser. A container can, and containers are generally available and cost about 2 cents for a ten-minute run.
 - One image holds Astro, Chrome, Lighthouse and the accessibility scanner. Studio sends it a site, it returns the built files and the reports.
 - **Not yet verified:** that Chrome and Lighthouse run well inside a Cloudflare container. This is the first thing to test (phase 0). The fallback is GitHub Actions, which is the standard home for Lighthouse checks.
 
 **Where a site's source lives: one private GitHub repository per site.**
+
 - Full history, so any change can be undone by going back one step.
 - You can open any site in Claude Code and work on it by hand. The "Working by hand" switch that already exists would finally mean something.
 - It is what you hand over if a client buys the code.
@@ -87,10 +91,12 @@ Each step has a stated output. Steps marked **you** or **client** wait for a per
 A site ships only if all of these pass. They are code, so they give the same answer every time.
 
 **Build**
+
 - The build finishes with no errors or warnings.
 - Content files match their shape.
 
 **Checks on the built files**
+
 - No script outside a short allowed list. No address on another website in the HTML or CSS.
 - Exactly one top heading per page, headings in order, one title and one description per page, none repeated across the site.
 - Every image has a description, a set size, modern formats and several widths. Exactly one image per page is marked as the priority.
@@ -101,6 +107,7 @@ A site ships only if all of these pass. They are code, so they give the same ans
 - Every color pair used for text meets the contrast ratio, worked out from the site's colors (4.5 to 1 for text, 3 to 1 for large text and controls).
 
 **Accessibility**
+
 - The axe scanner reports nothing, at phone, tablet and desktop widths.
 - Scripted checks: every control reachable by keyboard with a visible focus mark, no sideways scrolling at 320 px, the page still works at 200% zoom, motion stops when the visitor asks for less motion.
 - Target: WCAG 2.2 level AA, which the agreement now names.
@@ -108,11 +115,13 @@ A site ships only if all of these pass. They are code, so they give the same ans
 - No accessibility overlay widgets. The FTC fined the largest one $1M for claiming it made sites compliant, and sites using them are sued anyway.
 
 **Lighthouse**
+
 - Phone setting, five runs, middle result: 100 in Performance, Accessibility, Best Practices and SEO, on every page.
 - After launch, Google's own PageSpeed service is run on the live address as the outside record. It is the number a client would see if they checked.
 - Lighthouse added a fifth section in 2026 ("agentic browsing"). It has no score, so it does not affect the four.
 
 **What makes 100 dependable**
+
 - Pages with no JavaScript remove the biggest source of run-to-run swings.
 - The remaining score is images, fonts and layout shift, which the frame controls.
 - Maps, videos and review widgets are the usual way a site loses its score. The frame offers them only as a picture that loads the real thing on click, or as content fetched at build time.
@@ -123,6 +132,7 @@ A site ships only if all of these pass. They are code, so they give the same ans
 ## Search
 
 **On every site, from the frame**
+
 - Titles of 60 characters or fewer in the form "service + town | name", matching the page's main heading.
 - Short, lowercase addresses. One canonical address per page. A sitemap and a robots file.
 - A real 404 page. Sharing image and icons.
@@ -131,17 +141,20 @@ A site ships only if all of these pass. They are code, so they give the same ans
 - One page per real service. This is the top-ranked factor for local results in the 2026 expert survey.
 
 **Never**
+
 - Star ratings in structured data on the client's own site. Google does not show them and it breaks their rules.
 - Lists of towns, or a page per town with the same words. Google treats both as spam.
 - Invented reviews. The FTC rule on fake reviews carries fines of about $53,000 per violation.
 
 **Moving off the old site**
 Every client is being moved off an existing site, so this matters for all of them.
+
 - Before launch, record the old site's addresses and, where you have access, its search numbers.
 - Every old address gets a permanent redirect to its closest new page, or is deliberately retired. Few should point at the home page.
 - Redirects stay for good.
 
 **AI search**
+
 - Google says no special file or markup is needed: being indexed is the requirement.
 - `llms.txt` has no demonstrated effect (97% of such files are never requested). Skip it, or generate it for free and do not sell it.
 - The real risk is Cloudflare blocking AI crawlers by default on newer domains. The launch check fetches the live robots file and confirms the search crawlers are allowed.
@@ -151,11 +164,11 @@ Every client is being moved off an existing site, so this matters for all of the
 
 Tags are off by default and switched on per client.
 
-| Client | Setup |
-|---|---|
-| No ads | Cloudflare Web Analytics only. No cookies, no banner, no score cost. |
-| Google Ads | One Google tag, loaded after the page is ready. Conversions counted on a thank-you page. |
-| Meta ads | The lead is reported from Studio's form handler, server to server. A small pixel only on ad landing pages. |
+| Client     | Setup                                                                                                      |
+| ---------- | ---------------------------------------------------------------------------------------------------------- |
+| No ads     | Cloudflare Web Analytics only. No cookies, no banner, no score cost.                                       |
+| Google Ads | One Google tag, loaded after the page is ready. Conversions counted on a thank-you page.                   |
+| Meta ads   | The lead is reported from Studio's form handler, server to server. A small pixel only on ad landing pages. |
 
 - Every form sends the visitor to its own thank-you page. That page is what gets counted.
 - The form stores the ad click identifiers with the message, so leads can later be matched to ad spend.
@@ -184,16 +197,16 @@ What the research and Anthropic's current guidance say, applied here.
 
 Estimates, to be replaced by measurements in phase 3.
 
-| Step | Model | Estimate |
-|---|---|---|
-| Facts and image descriptions | Haiku | under 5 cents |
-| Site plan | Opus | 20 to 40 cents |
-| Design system from the prototype | Opus | 60 cents to $1.50 |
-| Ten pages | Sonnet | $1 to $2 |
-| Judges on key pages | Opus | 50 cents |
-| Repairs | mixed | 50 cents to $1.50 |
-| Container and browser time | | a few cents |
-| **Total** | | **about $3 to $6** |
+| Step                             | Model  | Estimate           |
+| -------------------------------- | ------ | ------------------ |
+| Facts and image descriptions     | Haiku  | under 5 cents      |
+| Site plan                        | Opus   | 20 to 40 cents     |
+| Design system from the prototype | Opus   | 60 cents to $1.50  |
+| Ten pages                        | Sonnet | $1 to $2           |
+| Judges on key pages              | Opus   | 50 cents           |
+| Repairs                          | mixed  | 50 cents to $1.50  |
+| Container and browser time       |        | a few cents        |
+| **Total**                        |        | **about $3 to $6** |
 
 A one-page Starter site should cost about what a prototype revision does.
 
@@ -208,38 +221,46 @@ A one-page Starter site should cost about what a prototype revision does.
 ## Order of work
 
 **Phase 0: prove the risky parts.** Small tests, no product work.
+
 - Chrome, Lighthouse and axe inside a Cloudflare container, with steady scores across five runs.
 - Publishing a static Worker to an exact address through Cloudflare's API.
 
 **Phase 1: the frame.** Hand-built, in the bench.
+
 - The Astro starter with everything listed under "the frame".
 - The check scripts.
 - A hand-made sample site that passes every check. If the frame cannot reach 100 by hand, nothing downstream can.
 
 **Phase 2: one page.** In the bench, using Claude Code, so no API credit is spent.
+
 - Prototype to design system to a real home page, for three of the six passing prototypes.
 - Done when the page matches its prototype and passes every check.
 - This is also the Starter plan's product.
 
 **Phase 3: the whole site.** Still in the bench.
+
 - Facts table, site plan, pages, repairs, for all six companies.
 - Done when all six pass, and you have looked at them side by side for sameness.
 - Measure real cost per site.
 
 **Phase 4: into Studio.**
+
 - Paying creates the site record and opens the build page.
 - The pipeline as a Workflow, with cost and progress shown the way prototypes show them.
 - Preview hosting, your review, and client approval on the client page.
 - The thank-you redirect and click identifiers on the form endpoint.
 
 **Phase 5: launch tools.**
+
 - Client domain setup, redirects, live checks, Search Console and Bing registration.
 - Pause switch.
 
 **Phase 6: after launch.**
+
 - Change requests applied with Claude, self-editing, monthly report, ad tag setup.
 
 **Cleanup along the way**
+
 - Remove the dead builder code and the build pack.
 - Bring the README up to date.
 - Fix the "Include a contact form" tick box on prototypes: the designer forbids forms, so today it asks for something that cannot happen.

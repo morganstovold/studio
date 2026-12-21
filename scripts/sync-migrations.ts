@@ -11,7 +11,7 @@ const src = join(root, "drizzle");
 const dst = join(root, "migrations");
 const have = new Set(await readdir(dst));
 let copied = 0;
-for (const f of (await readdir(src)).filter((f) => f.endsWith(".sql")).sort()) {
+for (const f of (await readdir(src)).filter((name) => name.endsWith(".sql")).toSorted()) {
   if (have.has(f)) continue;
   await Bun.write(join(dst, f), Bun.file(join(src, f)));
   console.log(`migrations/${f}`);

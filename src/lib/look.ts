@@ -172,9 +172,10 @@ export const MEASURE = `(async () => {
   };
 })()`;
 
+const quoted = (list: readonly string[]) => list.map((one) => `"${one}"`).join(", ");
+
 /** Turns measurements into instructions. Only things that are wrong on any page are named. */
 export function faultsIn(m: Measured, at: string, phone: boolean): string[] {
-  const quoted = (list: readonly string[]) => list.map((one) => `"${one}"`).join(", ");
   const out: string[] = [];
   if (m.sideways > 2) out.push(`${at} the page can be pushed ${m.sideways} pixels sideways. Find what is too wide.`);
   if (m.missing.length) out.push(`${at} these pictures do not show: ${quoted(m.missing)}.`);

@@ -36,23 +36,24 @@ const now = new Date("2026-12-17T12:00:00");
 const page = (html: string, over = {}) => ({ url: "https://example.org/", status: 200, ms: 300, html, ...over });
 const good = `<html><head><title>Benicia Youth Sailing</title><meta name="viewport" content="width=device-width"><meta name="description" content="Free sailing lessons for young people in Benicia."></head><body><a href="/donate">Donate</a><a href="/volunteer">Volunteer</a><a href="/contact">Contact</a><p>We teach young people to sail every summer.</p><footer>© 2019-2026 BYS</footer></body></html>`;
 
+const signsOn = (html: string) => signalsOf(page(html), now);
+
 describe("other signs on a front page", () => {
-  const read = (html: string) => signalsOf(page(html), now);
   test("recent dates count, history and plans far ahead do not", () => {
-    expect(read("<p>Open house on October 4, 2026</p>").life).toBe("Mentions October 2026");
-    expect(read("<p>Founded May 1, 1974. Newsletter 3/12/2014.</p>")).toEqual({ lastYear: 2014 });
-    expect(read("<p>Our 2040 plan. Call 707-746-2026 or pay $2,026.</p>")).toEqual({});
-    expect(read("<p>We are hiring</p>").life).toBe("Says they are hiring");
+    expect(signsOn("<p>Open house on October 4, 2026</p>").life).toBe("Mentions October 2026");
+    expect(signsOn("<p>Founded May 1, 1974. Newsletter 3/12/2014.</p>")).toEqual({ lastYear: 2014 });
+    expect(signsOn("<p>Our 2040 plan. Call 707-746-2026 or pay $2,026.</p>")).toEqual({});
+    expect(signsOn("<p>We are hiring</p>").life).toBe("Says they are hiring");
   });
   test("ad code is noticed", () =>
-    expect(read(`<script>gtag('config','AW-123456789');fbq('init','1')</script>`).spends).toEqual([
+    expect(signsOn(`<script>gtag('config','AW-123456789');fbq('init','1')</script>`).spends).toEqual([
       "Google Ads",
       "Facebook ads",
     ]));
   test("the web company is named, but not the tool it was built with", () => {
-    expect(read(`<footer>Website by <a href="https://x.com">Sity Designs</a></footer>`).madeBy).toBe("Sity Designs");
-    expect(read(`<footer>Icons Designed By <a href="https://x.com">Ann Lee</a></footer>`).madeBy).toBeUndefined();
-    expect(read(`<footer>Site designed by <a href="https://wix.com">Wix.com</a></footer>`).madeBy).toBeUndefined();
+    expect(signsOn(`<footer>Website by <a href="https://x.com">Sity Designs</a></footer>`).madeBy).toBe("Sity Designs");
+    expect(signsOn(`<footer>Icons Designed By <a href="https://x.com">Ann Lee</a></footer>`).madeBy).toBeUndefined();
+    expect(signsOn(`<footer>Site designed by <a href="https://wix.com">Wix.com</a></footer>`).madeBy).toBeUndefined();
   });
   test("the registry is asked about the main address only", () => {
     expect(registryUrl("shop.ralphs-pugh.com")).toBe("https://rdap.verisign.com/com/v1/domain/ralphs-pugh.com");
@@ -137,6 +138,7 @@ describe("score", () => {
     audit: { ...judge(page(OLD, { url: "http://example.org/" }), "business", now) },
   };
   const charity: Scorable = { ...business, kind: "charity", category: null, ntee: "O50", filedThrough: 202512 };
+  const old = (signals: object): Scorable => ({ ...business, audit: { ...business.audit!, signals } });
   test("an established business with a very old site is the best lead", () => {
     const best = assess(business, now);
     expect(best.fit).toBe("good");
@@ -168,7 +170,6 @@ describe("score", () => {
     );
   });
   test("an old site with nothing recent is flagged, not hidden", () => {
-    const old = (signals: object): Scorable => ({ ...business, audit: { ...business.audit!, signals } });
     expect(isQuiet(old({ lastYear: 2012 }), now)).toBe(true);
     expect(isQuiet(old({ lastYear: 2023 }), now)).toBe(false);
     expect(isQuiet(old({ life: "Mentions 2026" }), now)).toBe(false);
@@ -252,7 +253,7 @@ describe("outreach", () => {
     };
     const without = plainDraft({ ...d, conceptUrl: null });
     expect(without.body).not.toContain("made a preview");
-    expect(without.body).toContain("easier to find");
+    expect(without.body).toContain("easier for people to find you");
     expect(without.body).toContain("I would like to design a free preview of what one could look like.");
     expect(without.body).toContain("Would you like me to make one?");
     const mail = plainDraft({ ...d, conceptUrl: "https://c", about: "I live in Benicia." }).body;
@@ -333,15 +334,15 @@ describe("design checks", () => {
     ];
     expect(photoCredit(all[1]!)).toBe("Sample photo by <Ann> on Pexels");
     expect(photoCredit(all[0]!)).toBe("");
-    const page = renderPrototype('<body><img src="image-1"><img class="a" src="image-2"></body>', {
+    const shown = renderPrototype('<body><img src="image-1"><img class="a" src="image-2"></body>', {
       by: "M",
       name: "J",
       base: "/c/t",
       pictures: all,
     });
-    expect(page).toContain('<img title="Sample photo by &lt;Ann&gt; on Pexels" class="a" src="/c/t/i/2">');
-    expect(page).toContain('<img src="/c/t/i/1">');
-    expect(page).not.toMatch(/Bo|may not be copied/);
+    expect(shown).toContain('<img title="Sample photo by &lt;Ann&gt; on Pexels" class="a" src="/c/t/i/2">');
+    expect(shown).toContain('<img src="/c/t/i/1">');
+    expect(shown).not.toMatch(/Bo|may not be copied/);
   });
 });
 
@@ -379,13 +380,15 @@ describe("prototypes", () => {
   });
   test("a page that opens inside its header still counts as having a photo there", () => {
     const pictures = [1, 2].map((n) => ({ n, kind: "photo" }));
-    const page = `<style>@media print{}</style><body><header><h1>Hi</h1><img src="image-1"></header><section><img src="image-2"></section></body>`;
-    expect(weaknesses(page, pictures)).toEqual([]);
-    expect(weaknesses(page.replace('<img src="image-1">', ""), pictures).join()).toContain("The opening has no photo");
+    const markup = `<style>@media print{}</style><body><header><h1>Hi</h1><img src="image-1"></header><section><img src="image-2"></section></body>`;
+    expect(weaknesses(markup, pictures)).toEqual([]);
+    expect(weaknesses(markup.replace('<img src="image-1">', ""), pictures).join()).toContain(
+      "The opening has no photo",
+    );
   });
   test("a size written on a picture cannot undo its crop", () => {
-    const page = '<img src="image-1" alt="width = fun" width="960" height=1440 class="a"><svg width="20"></svg>';
-    expect(tidy(page)).toBe('<img src="image-1" alt="width = fun" class="a"><svg width="20"></svg>');
+    const markup = '<img src="image-1" alt="width = fun" width="960" height=1440 class="a"><svg width="20"></svg>';
+    expect(tidy(markup)).toBe('<img src="image-1" alt="width = fun" class="a"><svg width="20"></svg>');
   });
   test("every page says it is a concept, with the name made safe", () => {
     const html = renderPrototype(
@@ -402,13 +405,13 @@ describe("prototypes", () => {
     expect(html).toContain('url("/c/t/i/3")');
   });
   test("reads the page and the notes, and refuses half a page", () => {
-    const page = "<!doctype html><html><body>Hi</body></html>";
-    expect(readAnswer(`Here:\n${page}\n<notes>{"summary":"Bold","missing":["Hours"]}</notes>`)).toEqual({
-      html: page,
+    const markup = "<!doctype html><html><body>Hi</body></html>";
+    expect(readAnswer(`Here:\n${markup}\n<notes>{"summary":"Bold","missing":["Hours"]}</notes>`)).toEqual({
+      html: markup,
       summary: "Bold",
       missing: ["Hours"],
     });
-    expect(readAnswer(`${page}<notes>{oops</notes>`)?.html).toBe(page);
+    expect(readAnswer(`${markup}<notes>{oops</notes>`)?.html).toBe(markup);
     expect(readAnswer("<!doctype html><html><body>Hi")).toBeUndefined();
   });
   test("a change applies fully or not at all", () => {
@@ -473,10 +476,10 @@ test("the sections on guarantees and liability stand out, and nothing else does"
 });
 
 test("a price agreed with one client fills the agreement and adds up", () => {
-  const deal = { ...standard("starter"), price: 2500, setup: 0, freeMonths: 2 };
-  expect(termsOf(deal)).toBe("Starter, $25 a month, with the first 2 months free, no setup fee");
-  expect([dueToday(deal), eachMonth(deal), savedEachMonth(deal)]).toEqual([0, 2500, 1400]);
-  const { text } = fillAgreement(STARTER.body, valuesFor(PARTY, deal));
+  const terms = { ...standard("starter"), price: 2500, setup: 0, freeMonths: 2 };
+  expect(termsOf(terms)).toBe("Starter, $25 a month, with the first 2 months free, no setup fee");
+  expect([dueToday(terms), eachMonth(terms), savedEachMonth(terms)]).toEqual([0, 2500, 1400]);
+  const { text } = fillAgreement(STARTER.body, valuesFor(PARTY, terms));
   expect(text).toContain("Setup is $0, paid once.");
   expect(text).toContain("The plan is $25 a month, with the first 2 months free,");
   expect(text).toContain("it is not refunded once that work has begun");
@@ -500,21 +503,23 @@ test("fields with no value or an unknown name are reported, and values are never
   expect(pricesTyped("We charge $5")).toBe(true);
 });
 
+const place = (over: Partial<Place>): Place => ({
+  id: "1",
+  names: { primary: "Joe's Plumbing" },
+  taxonomy: { hierarchy: ["services_and_business", "home_service", "plumbing"] },
+  confidence: 0.9,
+  operating_status: "open",
+  websites: ["http://www.joes.com/contact?x=1"],
+  phones: ["+17075551234"],
+  addresses: [{ freeform: "1 Main St", locality: "Benicia", postcode: "94510-1", region: "US-CA" }],
+  ...over,
+});
+const sifted = (over: Partial<Place>) => sift([place(over)], "benicia", "ca", false);
+const placeAt = (n: number) => place({ id: `${n}`, addresses: [{ freeform: `${n} Main St`, locality: "Benicia" }] });
+
 describe("businesses", () => {
-  const place = (over: Partial<Place>): Place => ({
-    id: "1",
-    names: { primary: "Joe's Plumbing" },
-    taxonomy: { hierarchy: ["services_and_business", "home_service", "plumbing"] },
-    confidence: 0.9,
-    operating_status: "open",
-    websites: ["http://www.joes.com/contact?x=1"],
-    phones: ["+17075551234"],
-    addresses: [{ freeform: "1 Main St", locality: "Benicia", postcode: "94510-1", region: "US-CA" }],
-    ...over,
-  });
-  const one = (over: Partial<Place>) => sift([place(over)], "benicia", "ca", false);
   test("an independent business becomes a lead", () =>
-    expect(one({}).keep[0]).toMatchObject({
+    expect(sifted({}).keep[0]).toMatchObject({
       name: "Joe's Plumbing",
       category: "Home and trades",
       host: "joes.com",
@@ -523,40 +528,46 @@ describe("businesses", () => {
       address: "1 Main St, benicia, CA 94510",
     }));
   test("chains, public places, closed ones and other towns stay out", () => {
-    expect(one({ brand: { names: { primary: "Roto" } } }).skipped.chains).toBe(1);
-    expect(one({ names: { primary: "State Farm: Ann" } }).skipped.chains).toBe(1);
-    expect(one({ operating_status: "permanently_closed" }).keep).toEqual([]);
-    expect(one({ websites: ["https://benicia.ca.us"] }).skipped.notClients).toBe(1);
-    expect(one({ addresses: [{ locality: "Napa" }] }).keep).toEqual([]);
+    expect(sifted({ brand: { names: { primary: "Roto" } } }).skipped.chains).toBe(1);
+    expect(sifted({ names: { primary: "State Farm: Ann" } }).skipped.chains).toBe(1);
+    expect(sifted({ operating_status: "permanently_closed" }).keep).toEqual([]);
+    expect(sifted({ websites: ["https://benicia.ca.us"] }).skipped.notClients).toBe(1);
+    expect(sifted({ addresses: [{ locality: "Napa" }] }).keep).toEqual([]);
     expect(categoryFor(["services_and_business", "financial_service", "atm"])).toBeUndefined();
   });
   test("a page on Facebook is not a website of their own", () => {
     const facebook = place({ websites: ["https://facebook.com/joes"] });
     expect(sift([facebook], "Benicia", "CA", false).skipped.noWebsite).toBe(1);
-    expect(one({ websites: ["https://tinyurl.com/joes"] }).skipped.noWebsite).toBe(1);
+    expect(sifted({ websites: ["https://tinyurl.com/joes"] }).skipped.noWebsite).toBe(1);
     expect(sift([facebook], "Benicia", "CA", true).keep[0]).toMatchObject({ website: null, host: null });
   });
   test("one website is one lead, and many addresses on it is a chain", () => {
-    const at = (n: number) => place({ id: `${n}`, addresses: [{ freeform: `${n} Main St`, locality: "Benicia" }] });
-    expect(sift([at(1), at(2)], "Benicia", "CA", false).keep).toMatchObject([{ places: 2 }]);
-    expect(sift([1, 2, 3, 4].map(at), "Benicia", "CA", false).keep).toEqual([]);
+    expect(sift([placeAt(1), placeAt(2)], "Benicia", "CA", false).keep).toMatchObject([{ places: 2 }]);
+    expect(sift([1, 2, 3, 4].map(placeAt), "Benicia", "CA", false).keep).toEqual([]);
   });
   test("the same name matches across lists", () =>
     expect(plainName("The Benicia Ballet, Inc.")).toBe(plainName("BENICIA BALLET")));
 });
 
+const following = (...said: Progress[]) =>
+  said.reduce<Activity>((state, one, i) => follow(state, one, i * 1000), nothing(0));
+
 describe("following a design as it is made", () => {
-  const all = (...said: Progress[]) => said.reduce<Activity>((now, one, i) => follow(now, one, i * 1000), nothing(0));
   test("each step closes the one before and keeps its notes", () => {
-    const now = all({ step: "Planning" }, { thought: "Hm" }, { note: { text: "An idea" } }, { step: "Finding photos" });
-    expect(now.thought).toBe("");
-    expect(now.stages).toEqual([
+    const after = following(
+      { step: "Planning" },
+      { thought: "Hm" },
+      { note: { text: "An idea" } },
+      { step: "Finding photos" },
+    );
+    expect(after.thought).toBe("");
+    expect(after.stages).toEqual([
       { title: "Planning", since: 0, until: 3000, notes: [{ text: "An idea" }] },
       { title: "Finding photos", since: 3000, notes: [] },
     ]);
   });
   test("progress only grows, and never claims to be done", () => {
-    const start = all({ plan: [STEPS.plan, STEPS.build, STEPS.check] }, { step: STEPS.plan });
+    const start = following({ plan: [STEPS.plan, STEPS.build, STEPS.check] }, { step: STEPS.plan });
     const later = [1, 60, 3600].map((s) => percent(start, s * 1000));
     expect(later).toEqual(later.toSorted((a, b) => a - b));
     const built = follow(follow(start, { parts: ["opening", "close"] }, 0), { step: STEPS.build }, 60_000);
@@ -567,7 +578,7 @@ describe("following a design as it is made", () => {
     expect(percent(follow(drawn, { step: STEPS.check }, 62_000), 1e9)).toBeLessThan(100);
   });
   test("notes after the page are not part of it", () =>
-    expect(all({ html: "<p>a</p></ht" }, { html: "ml><notes>" }, { html: "more" }).html).toBe("<p>a</p></html>"));
+    expect(following({ html: "<p>a</p></ht" }, { html: "ml><notes>" }, { html: "more" }).html).toBe("<p>a</p></html>"));
   test("shows the newest thought without its markings", () => {
     expect(newest("First.\n\n**Choosing the opening**\n\n")).toBe("First.\nChoosing the opening");
     expect(newest("")).toBe("");
@@ -575,27 +586,27 @@ describe("following a design as it is made", () => {
 });
 
 describe("the shared layouts", () => {
-  const page = "<!doctype html><html><head><style>:root{--a:1}</style></head><body><p>one</p></body></html>";
+  const markup = "<!doctype html><html><head><style>:root{--a:1}</style></head><body><p>one</p></body></html>";
   test("are added once, and a change never touches them", () => {
-    const made = withKit(page);
+    const made = withKit(markup);
     expect(withKit(made)).toBe(made);
-    expect(withoutKit(made)).toBe(page);
+    expect(withoutKit(made)).toBe(markup);
     expect(applyEdits(made, [{ find: "<p>one", replace: "<p>two" }])).toEqual({
       html: made.replace("<p>one", "<p>two"),
     });
     expect(applyEdits(made, [{ find: ".wrap{", replace: "" }])).toHaveProperty("problem");
   });
   test("a section outside the layouts is named", () => {
-    const loose = page.replace(
+    const loose = markup.replace(
       "<p>one</p>",
       '<section class="part"></section><section class="x" data-section="story">',
     );
     expect(weaknesses(withKit(loose), []).join()).toContain("not built from a layout: story.");
   });
   test("styles that pull a layout apart are sent back", () => {
-    const bad = withKit(page.replace("--a:1}", "--a:1}.x{margin-top:-4rem}.y{position:absolute}"));
+    const bad = withKit(markup.replace("--a:1}", "--a:1}.x{margin-top:-4rem}.y{position:absolute}"));
     expect(weaknesses(bad, []).join()).toMatch(/margin-top:-4rem; position:absolute/);
-    expect(weaknesses(withKit(page), []).join()).not.toContain("tested layouts");
+    expect(weaknesses(withKit(markup), []).join()).not.toContain("tested layouts");
   });
 });
 
@@ -650,14 +661,14 @@ describe("the real build", () => {
     buttons: "caps",
     motion: "none",
   } as const;
-  const page = withKit(
+  const markup = withKit(
     `<!doctype html><html lang="en"><head><title>A</title><link href="https://fonts.googleapis.com/css2?family=Bitter&amp;display=swap" rel="stylesheet"><style>:root{--brand:#123;--display:"Bitter",serif}.x{color:red}</style></head><body class="old"><div class="strip"><div class="wrap"><span>Since 1980</span></div></div><header class="top"><div class="wrap"><a class="name" href="#top"><img src="image-1" alt="A"></a></div></header><main id="top"><section class="split open" data-section="opening" data-pattern="split"><div class="words"><h1>Stone</h1></div><img src="image-2" alt=""></section><section class="part" id="work" data-section="work" data-pattern="list"><div class="wrap"><h2>Work</h2></div></section></main><footer class="foot on-dark" data-section="footer"><div class="wrap">x</div></footer><div class="callbar"><a class="button" href="tel:1">Call</a></div></body></html>`,
   );
   test("a page carries the look its brief chose", () => {
-    const html = dressed(page, look);
+    const html = dressed(markup, look);
     expect(html).toContain('<body data-header="center" data-top="dark" data-heads="aside"');
     expect(html).not.toContain('class="old"');
-    expect(dressed(page, undefined)).toBe(page);
+    expect(dressed(markup, undefined)).toBe(markup);
     // A small change keeps it.
     const changed = applyEdits(html, [{ find: "<h1>Stone</h1>", replace: "<h1>Brick</h1>" }]);
     expect("html" in changed && changed.html).toContain('data-lines="bars"');
@@ -665,7 +676,7 @@ describe("the real build", () => {
   test("a prototype comes apart into theme, frame, sections and pictures", () => {
     const one = { type: "image/jpeg", alt: "", width: 800, height: 600, from: "https://a.example/1.jpg" };
     const pack = packOf({
-      html: dressed(page, look),
+      html: dressed(markup, look),
       name: "A",
       version: 2,
       pictures: [
@@ -718,12 +729,12 @@ describe("an unfinished build", () => {
 describe("a contact form", () => {
   test("is a layout the designer can use, and the build pack says where it posts", () => {
     expect(KIT_GUIDE).toContain("- contact:");
-    const page = `<html><head><style>.x{}</style></head><body><section class="part" data-section="contact" data-pattern="contact"><div class="wrap contact"><form class="form"></form></div></section></body></html>`;
-    const pack = packOf({ html: page, name: "A", version: 1, brief: undefined, pictures: [], missing: [] });
+    const markup = `<html><head><style>.x{}</style></head><body><section class="part" data-section="contact" data-pattern="contact"><div class="wrap contact"><form class="form"></form></div></section></body></html>`;
+    const pack = packOf({ html: markup, name: "A", version: 1, brief: undefined, pictures: [], missing: [] });
     expect(pack.form?.action).toBe("/api/submissions/SITE_KEY");
     expect(
       packOf({
-        html: page.replace(/<form[\s\S]*<\/form>/, ""),
+        html: markup.replace(/<form[\s\S]*<\/form>/, ""),
         name: "A",
         version: 1,
         brief: undefined,
@@ -748,13 +759,14 @@ describe("pictures behind thumbnails", () => {
   });
 });
 
+const runsOn = (html: string) => signalsOf({ url: "https://a.com/", status: 200, ms: 1, html }).platform;
+
 describe("what a website runs on", () => {
-  const on = (html: string) => signalsOf({ url: "https://a.com/", status: 200, ms: 1, html }).platform;
   test("the service is read from the code", () => {
-    expect(on(`<img src="https://static.wixstatic.com/media/a.jpg">`)).toBe("Wix");
-    expect(on(`<link href="/wp-content/themes/x/style.css">`)).toBe("WordPress");
-    expect(on(`<img src="/~media/elements/shared/javascript_disabled.gif">`)).toBe("Homestead");
-    expect(on(`<p>Hand written</p>`)).toBeUndefined();
+    expect(runsOn(`<img src="https://static.wixstatic.com/media/a.jpg">`)).toBe("Wix");
+    expect(runsOn(`<link href="/wp-content/themes/x/style.css">`)).toBe("WordPress");
+    expect(runsOn(`<img src="/~media/elements/shared/javascript_disabled.gif">`)).toBe("Homestead");
+    expect(runsOn(`<p>Hand written</p>`)).toBeUndefined();
   });
   test("the price is only given where one is known", () => {
     expect(hostingNow("Wix")).toBe("Wix, from about $17 a month ($204 a year)");
@@ -775,26 +787,31 @@ test("a table is read a row to a line, with empty cells kept in place", () => {
   expect(readingText("<p>No table <b>here</b></p>")).toBe("No table here");
 });
 
+const section = (name: string, html: string, after?: string) => ({ name, html, after });
+
 test("a whole section can be replaced, moved, added and taken out", () => {
-  const page = `<!doctype html><html><head></head><body><main id="top"><section data-section="a" data-pattern="list"><div><section>inner</section></div></section><section data-section="b" data-pattern="quote">B</section></main></body></html>`;
-  const one = (name: string, html: string, after?: string) => ({ name, html, after });
-  const moved = applyChange(page, [one("b", `<section data-section="b" data-pattern="quote">B2</section>`, "top")], []);
+  const markup = `<!doctype html><html><head></head><body><main id="top"><section data-section="a" data-pattern="list"><div><section>inner</section></div></section><section data-section="b" data-pattern="quote">B</section></main></body></html>`;
+  const moved = applyChange(
+    markup,
+    [section("b", `<section data-section="b" data-pattern="quote">B2</section>`, "top")],
+    [],
+  );
   expect("html" in moved && moved.html).toContain(
     `<main id="top">\n<section data-section="b" data-pattern="quote">B2</section><section data-section="a"`,
   );
-  const out = applyChange(page, [one("a", "")], []);
+  const out = applyChange(markup, [section("a", "")], []);
   expect("html" in out && out.html).not.toContain("inner");
   expect("html" in out && out.html).toContain(">B</section>");
   const added = applyChange(
-    page,
-    [one("c", `<section data-section="c" data-pattern="list">C</section>`, "a")],
+    markup,
+    [section("c", `<section data-section="c" data-pattern="list">C</section>`, "a")],
     [{ find: ">B<", replace: ">B3<" }],
   );
   expect("html" in added && added.html).toContain(
     `inner</section></div></section>\n<section data-section="c" data-pattern="list">C</section><section data-section="b" data-pattern="quote">B3<`,
   );
-  expect(applyChange(page, [one("c", `<section data-section="c">C</section>`)], [])).toHaveProperty("problem");
-  expect(applyChange(page, [one("a", `<section>no name</section>`)], [])).toHaveProperty("problem");
+  expect(applyChange(markup, [section("c", `<section data-section="c">C</section>`)], [])).toHaveProperty("problem");
+  expect(applyChange(markup, [section("a", `<section>no name</section>`)], [])).toHaveProperty("problem");
 });
 
 describe("the judges' score", () => {
@@ -918,7 +935,6 @@ describe("one app on two addresses", () => {
       expect(outward(known)).toBe(shown);
     }
     for (const kept of [
-      "/p/token",
       "/portal/token",
       "/preview/name",
       "/c/token",

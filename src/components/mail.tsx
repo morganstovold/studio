@@ -154,6 +154,8 @@ function Addresses({
 const ROW = "flex items-start gap-3 border-b border-line px-5 py-2 md:px-6";
 const ROW_LABEL = "w-14 shrink-0 pt-1.5 text-sm text-muted";
 
+const keep = () => toast("Clear your message first, so nothing you wrote is lost.", true);
+
 /** A new email to someone at a company, written on that company's own page. */
 /** The outreach email, as one of the emails a new message can start from. */
 const OUTREACH = "outreach";
@@ -233,7 +235,6 @@ export function Composer({
   // Words already typed are only replaced when they came from a template untouched.
   const untouched =
     !body.trim() || body === (from === OUTREACH ? written : templates.find((t) => t.key === from)?.body);
-  const keep = () => toast("Clear your message first, so nothing you wrote is lost.", true);
   // One address is who it is to. Any more on that line are copied in, which is what a second "To" amounts to.
   const send = useAct(
     () =>

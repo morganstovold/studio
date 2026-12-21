@@ -65,6 +65,7 @@ the dashboard, and a separate navy and brass theme with 2px corners on the clien
 ## Recommendations
 
 ### One system, three surfaces
+
 Use one set of tokens for the homepage, the client page and the dashboard, so a prospect who goes from the
 public site to their private page to a signed agreement feels one studio.
 
@@ -79,6 +80,7 @@ public site to their private page to a signed agreement feels one studio.
 - **Status colours:** keep the existing tinted tags, checked for contrast on the new grounds.
 
 ### Stovold Studio homepage
+
 Audience is a local owner, not a legal buyer, so borrow the calm and drop the jargon.
 
 1. Hero: one serif line about what you do for a local business, two plain lines, one button. Nothing else.
@@ -95,6 +97,7 @@ It should be built with the site creator's own frame, so the studio's site is th
 scores 100.
 
 ### Client page
+
 Their shared workspace and request screens map onto it almost one to one.
 
 - Header: small grey line ("Prepared for"), the client's name in serif with a monogram tile, a "Private" tag.
@@ -107,6 +110,7 @@ Their shared workspace and request screens map onto it almost one to one.
 - The agreement and invoices read as documents: serif title, generous line length, the bold sections kept.
 
 ### Morgan's dashboard
+
 - Dark rail with the wordmark, the existing groups, and the count beside Outreach.
 - Serif page titles on every screen.
 - Home: stat tiles as serif number plus label, and one summary sentence above them ("9 leads to contact, 1

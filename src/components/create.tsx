@@ -141,11 +141,11 @@ export function CreateRecord({
     },
   });
 
+  const pick = (...keys: string[]) => Object.fromEntries(keys.map((k) => [k, v[k] ?? null]));
   const submit = (e: SubmitEvent) => {
     e.preventDefault();
     // This form can sit inside another one when it is stacked.
     e.stopPropagation();
-    const pick = (...keys: string[]) => Object.fromEntries(keys.map((k) => [k, v[k] ?? null]));
     const values: Record<Creatable, () => Record<string, unknown>> = {
       companies: () => pick("name", "kind", "website", "email", "phone", "city", "introducedBy"),
       people: () => pick("name", "email", "phone", "title", "companyId"),

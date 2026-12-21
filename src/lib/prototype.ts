@@ -72,11 +72,11 @@ export function adviceFrom(judging: Judging): string {
   const seen = new Set<string>();
   const lines = [...judging.opinions]
     .filter((o) => o.score < PASS)
-    .sort((a, b) => a.score - b.score)
+    .toSorted((a, b) => a.score - b.score)
     .flatMap((o) => o.problems)
     // Taste is not a reason to change a page. Faults come before weaknesses.
     .filter((p) => p.weight !== "taste")
-    .sort((a, b) => Number(b.weight === "fault") - Number(a.weight === "fault"))
+    .toSorted((a, b) => Number(b.weight === "fault") - Number(a.weight === "fault"))
     .filter((p) => !seen.has(p.where + p.fix) && !!seen.add(p.where + p.fix))
     .slice(0, 8)
     .map((p) => `- ${p.where}: ${p.what} ${p.fix}`);
@@ -90,7 +90,7 @@ export function adviceFrom(judging: Judging): string {
  * kept coming back however the page was patched.
  */
 export function lessonsFrom(judged: Readonly<Record<string, Judging>>): string {
-  const rounds = Object.values(judged).sort((a, b) => b.at - a.at);
+  const rounds = Object.values(judged).toSorted((a, b) => b.at - a.at);
   const newest = rounds[0];
   if (!newest) return "";
   const keep = [...new Set(newest.opinions.map((o) => o.keep))];
@@ -142,6 +142,9 @@ const absolute = (url: string | undefined, base: string) => {
   }
 };
 
+// "index.html" is the front page again under another name.
+const plain = (path: string) => path.replace(/\/(index|default|home)\.(html?|php|aspx?)$/i, "/");
+
 /** The inner pages that say the most about an organization, best first. */
 export function pagesWorthReading(html: string, base: string, most = 5): string[] {
   const home = new URL(base);
@@ -159,8 +162,6 @@ export function pagesWorthReading(html: string, base: string, most = 5): string[
     )
       continue;
     url.hash = "";
-    // "index.html" is the front page again under another name.
-    const plain = (path: string) => path.replace(/\/(index|default|home)\.(html?|php|aspx?)$/i, "/");
     if (plain(url.pathname) === plain(home.pathname) && url.search === home.search) continue;
     const group = ORDER.exec(`${url.pathname} ${pageText(says)}`);
     const rank = /<frame/i.test(tag) ? 0 : group ? group.slice(1).findIndex(Boolean) + 1 : 9;

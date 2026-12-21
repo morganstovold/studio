@@ -12,6 +12,24 @@ import { load } from "~/lib/queries.ts";
 
 export const Route = createFileRoute("/app/money")({ component: MoneyPage });
 
+const who = (id: string | null, name: string | null) => (
+  <span className="flex min-w-0 flex-1 items-center gap-2">
+    <Avatar name={name ?? "?"} />
+    {id ? (
+      <Link
+        to="/app/companies/$id"
+        params={{ id }}
+        search={{ tab: "billing" }}
+        className="truncate font-medium hover:underline"
+      >
+        {name}
+      </Link>
+    ) : (
+      <span className="truncate">{name ?? "Deleted company"}</span>
+    )}
+  </span>
+);
+
 function MoneyPage() {
   const q = useQuery(load.money);
   const m = q.data;
@@ -21,23 +39,6 @@ function MoneyPage() {
     .filter((i) => i.status === "paid" && i.createdAt > Date.now() - 30 * DAY)
     .reduce((sum, i) => sum + i.cents, 0);
   const owed = (m?.invoices ?? []).filter((i) => i.status === "open").reduce((sum, i) => sum + i.cents, 0);
-  const who = (id: string | null, name: string | null) => (
-    <span className="flex min-w-0 flex-1 items-center gap-2">
-      <Avatar name={name ?? "?"} />
-      {id ? (
-        <Link
-          to="/app/companies/$id"
-          params={{ id }}
-          search={{ tab: "billing" }}
-          className="truncate font-medium hover:underline"
-        >
-          {name}
-        </Link>
-      ) : (
-        <span className="truncate">{name ?? "Deleted company"}</span>
-      )}
-    </span>
-  );
   return (
     <>
       <Top icon={<CircleDollarSign />} title="Money" />

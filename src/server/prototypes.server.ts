@@ -95,13 +95,16 @@ const GALLERY = /gallery|photo|picture|project|portfolio|before|work|album/i;
 /** Sites read before this moment had their tables flattened, so a class time lost its day. */
 const TABLES_KEPT = Date.UTC(2026, 11, 18, 9);
 
+const open = (urls: readonly string[]) =>
+  Promise.all(urls.map((url) => (async () => visit(publicUrl(url)))().catch(() => undefined)));
+const named = (p: { url: string; html: string }) =>
+  pageText(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(p.html)?.[1] ?? "").slice(0, 80) || new URL(p.url).pathname;
+
 async function studySite(website: string | null, note: (note: Note) => void) {
   const study: Study = { at: Date.now(), url: null, pages: [], colors: [] };
   if (!website) return { study, pictures: [] };
   const home = await frontPage(website).catch(() => undefined);
   if (!home || home.status !== 200) return { study, pictures: [] };
-  const open = (urls: readonly string[]) =>
-    Promise.all(urls.map((url) => (async () => visit(publicUrl(url)))().catch(() => undefined)));
   const reading = pagesWorthReading(home.html, home.url);
   // Their best photos are often on gallery pages the words do not need. Those are opened for the pictures alone.
   const showing = pagesWorthReading(home.html, home.url, 40)
@@ -109,8 +112,6 @@ async function studySite(website: string | null, note: (note: Note) => void) {
     .toSorted((a, b) => Number(GALLERY.test(b)) - Number(GALLERY.test(a)))
     .slice(0, 7);
   const [inner, galleries] = await Promise.all([open(reading), open(showing)]);
-  const named = (p: { url: string; html: string }) =>
-    pageText(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(p.html)?.[1] ?? "").slice(0, 80) || new URL(p.url).pathname;
   const pages = [home, ...inner.filter((p) => p?.status === 200).map((p) => p!)];
   for (const p of pages) note({ text: `Read "${named(p)}"` });
   const sheets = await Promise.all(
@@ -497,6 +498,7 @@ export async function build({ id, request, fresh, resume, began }: BuildJob): Pr
       pictures = [...pictures, ...more];
       return d.update(prototypes).set({ pictures }).where(eq(prototypes.id, id));
     };
+    const allowed = () => pictures.filter((p) => !p.off);
     /** Set when the final check could not be done, so the page can say so and offer to carry on. */
     let stopped: string | undefined;
     /**
@@ -505,11 +507,11 @@ export async function build({ id, request, fresh, resume, began }: BuildJob): Pr
      * round of small replacements here, and came out needing three or four paid revisions.
      */
     const finish = async (
-      start: { html: string; summary: string; missing: string[] },
+      first: { html: string; summary: string; missing: string[] },
       usable: readonly Omit<Picture, "base64">[],
       from: { site?: unknown; brief?: Brief } = {},
     ) => {
-      let page = start;
+      let page = first;
       tell({ step: STEPS.check });
       let seen = await drawn(page.html, true);
       const faultsOf = async (html: string, view: typeof seen) => [
@@ -524,10 +526,10 @@ export async function build({ id, request, fresh, resume, began }: BuildJob): Pr
           : "The page could not be drawn on this computer, so nobody has seen it yet. Look at it on a phone too.",
       );
       // The rest of each one says how to fix it.
-      const list = (faults: readonly string[]) => {
+      const noteEach = (faults: readonly string[]) => {
         for (const one of faults) note(one.split(/[.:](?:\s|$)/)[0]!);
       };
-      list(weak);
+      noteEach(weak);
       if (seen && !weak.length) note("Nothing measured is wrong. Now the designer looks at it as the judges would.");
       tell({ step: STEPS.fix });
       let working = page.html;
@@ -551,7 +553,7 @@ export async function build({ id, request, fresh, resume, began }: BuildJob): Pr
               note(what);
               const view = await drawn(working, true);
               const faults = await faultsOf(working, view);
-              list(faults);
+              noteEach(faults);
               if (view && !faults.length) note("Drawn again. Nothing measured is wrong, so it looks it over");
               seen = view;
               weak = faults;
@@ -579,7 +581,7 @@ export async function build({ id, request, fresh, resume, began }: BuildJob): Pr
       }
       if (weak.length) {
         note(`${weak.length} ${weak.length === 1 ? "thing is" : "things are"} still not right:`);
-        list(weak);
+        noteEach(weak);
         page.summary = `${page.summary} Still to fix: ${weak.map((one) => one.split(/[.:](?:\s|$)/)[0]!).join("; ")}.`;
       } else if (seen) note("Holds up on all six sizes");
       return page;
@@ -600,7 +602,6 @@ export async function build({ id, request, fresh, resume, began }: BuildJob): Pr
       let working = o.start?.html ?? "";
       let weak: string[] = [];
       let draws = 0;
-      const allowed = () => pictures.filter((p) => !p.off);
       const show = async (html: string) => {
         working = html;
         draws++;
@@ -740,7 +741,7 @@ export async function build({ id, request, fresh, resume, began }: BuildJob): Pr
       const liked = new Set(prototype.study?.brief?.useOwn ?? []);
       const others = kept
         .filter((p) => p.kind === "photo" && !onPage(p))
-        .sort((a, b) => Number(liked.has(b.n)) - Number(liked.has(a.n)) || b.width * b.height - a.width * a.height)
+        .toSorted((a, b) => Number(liked.has(b.n)) - Number(liked.has(a.n)) || b.width * b.height - a.width * a.height)
         .slice(0, 14);
       const shownNow = new Set([...kept.filter(onPage), ...others].map((p) => p.n));
       const toChoose = [

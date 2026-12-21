@@ -28,6 +28,7 @@ import { load } from "~/lib/queries.ts";
 const NEXT = [
   { value: "todo", label: "To do", tone: "amber" },
   { value: "waiting", label: "Waiting", tone: "gray" },
+  { value: "aside", label: "Set aside", tone: "gray" },
 ] as const;
 
 export const Route = createFileRoute("/app/companies/")({ component: CompaniesPage });
@@ -110,7 +111,7 @@ function CompaniesPage() {
               label: "Next step",
               icon: <ListTodo />,
               width: 250,
-              sort: (c) => (c.next?.kind === "todo" ? 0 : c.next ? 1 : 2),
+              sort: (c) => (c.next ? { todo: 0, waiting: 1, aside: 2 }[c.next.kind] : 3),
               cell: (c) =>
                 !c.next ? (
                   <None />

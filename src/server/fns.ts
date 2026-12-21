@@ -229,6 +229,12 @@ export const updateRecord = createServerFn({ method: "POST" })
     if (!companyId) return;
     if (data.table === "companies" && "knownAs" in values && values.knownAs !== before!.knownAs)
       await renameAddress(companyId);
+    // A company has one email. Its lead keeps a copy, which is where outreach is sent, so the two move together.
+    if (data.table === "companies" && "email" in values && values.email !== before!.email)
+      await db()
+        .update(t.prospects)
+        .set({ email: (values.email as string | null) ?? null })
+        .where(eq(t.prospects.companyId, companyId));
     if (data.table === "deals" && values.stage && values.stage !== before!.stage) {
       await log(
         companyId,
@@ -429,7 +435,7 @@ export const searchAll = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     const q = `%${data.q.trim().replace(/[%_]/g, "")}%`;
     const d = db();
-    const [companies, people, deals] = await Promise.all([
+    const [companies, people, dealRows] = await Promise.all([
       d
         .select({ id: t.companies.id, name: t.companies.name, sub: t.companies.city })
         .from(t.companies)
@@ -447,7 +453,7 @@ export const searchAll = createServerFn({ method: "GET" })
         .where(like(t.deals.name, q))
         .limit(4),
     ]);
-    return { companies, people, deals };
+    return { companies, people, deals: dealRows };
   });
 
 /** Gives every company that has none its readable name for addresses. Two with the same name get -2, -3. */
@@ -499,15 +505,16 @@ async function renameAddress(companyId: string) {
   if (slug !== company.slug) await d.update(t.companies).set({ slug }).where(eq(t.companies.id, companyId));
 }
 
+const slugs = () => db().select({ id: t.companies.id, slug: t.companies.slug }).from(t.companies);
+
 /** Every company's readable address name, so links across Studio can use it. */
 export const listCompanyNames = createServerFn({ method: "GET" })
   .middleware([owner])
   .handler(async () => {
-    const rows = () => db().select({ id: t.companies.id, slug: t.companies.slug }).from(t.companies);
-    const first = await rows();
+    const first = await slugs();
     if (first.every((one) => one.slug)) return first;
     await nameCompanies();
-    return rows();
+    return slugs();
   });
 
 // ── One company ──────────────────────────────────────────────────────────────────────────────────
@@ -535,7 +542,7 @@ export const getCompany = createServerFn({ method: "GET" })
     }
     const [
       people,
-      deals,
+      dealRows,
       tasks,
       notes,
       sites,
@@ -578,7 +585,7 @@ export const getCompany = createServerFn({ method: "GET" })
       sender: (await profile()).sender,
       phone: (await profile()).phone ?? null,
       people,
-      deals,
+      deals: dealRows,
       tasks,
       notes,
       sites,
@@ -1025,6 +1032,18 @@ export const updateProspect = createServerFn({ method: "POST" })
     if (values.status === "queued" && before.email && (await gmail.isSuppressed(before.email)))
       throw new Problem("This address asked not to be contacted, or it bounced.");
     await db().update(t.prospects).set(values).where(eq(t.prospects.id, data.id));
+    // The other half of the same rule: changing where outreach goes changes the company's email with it.
+    if (values.email !== undefined && values.email !== before.email && before.companyId)
+      await db()
+        .update(t.companies)
+        .set({ email: values.email ?? null, updatedAt: Date.now() })
+        .where(eq(t.companies.id, before.companyId));
+    // Setting a company aside, or putting it back, goes on its timeline, so the page says why nothing is due.
+    if (before.companyId && values.status && values.status !== before.status) {
+      if (values.status === "not_now")
+        await log(before.companyId, "blocked", "Set aside", "No outreach is due until you put it back.");
+      else if (before.status === "not_now") await log(before.companyId, "reopened", "Put back in outreach");
+    }
     await find.rescore(data.id);
   });
 
@@ -1275,7 +1294,7 @@ export const getPrototype = createServerFn({ method: "GET" })
       description: company?.description ?? "",
       pagesRead: saved.study?.pages.length ?? null,
       idea: saved.study?.brief?.idea ?? saved.study?.concept ?? "",
-      direction: DIRECTIONS.find((one) => one.key === saved.study?.brief?.direction)?.name ?? "",
+      direction: DIRECTIONS.find((each) => each.key === saved.study?.brief?.direction)?.name ?? "",
       sitePages: saved.study?.brief?.pages ?? [],
       spent: saved.study?.spent ?? [],
       unfinished: saved.study?.unfinished ?? null,

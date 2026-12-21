@@ -1,7 +1,7 @@
-import Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { AuthenticationError } from "@anthropic-ai/sdk";
 import { env } from "cloudflare:workers";
 import { isNull } from "drizzle-orm";
-import Stripe from "stripe";
+import { Stripe } from "stripe";
 
 import { companies } from "../db/schema.ts";
 import { APP_URL, db, decrypt, encrypt, Problem, readSetting, writeSetting } from "./core.server.ts";
@@ -77,7 +77,7 @@ export async function connectClaude(key: string): Promise<void> {
   try {
     await new Anthropic({ apiKey: key, maxRetries: 1 }).models.list({ limit: 1 });
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError)
+    if (error instanceof AuthenticationError)
       throw new Problem("Claude did not accept this key. Copy it again, or make a new one.");
     console.error("claude key check", error instanceof Error ? error.name : "failed");
     throw new Problem("Claude could not be reached to check the key. Try again in a minute.");

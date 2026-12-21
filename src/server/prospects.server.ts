@@ -166,6 +166,8 @@ export async function fetchPublic(
     const reader = response.body?.getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
+    // The size grows on every turn, and the loop also ends when the reader has nothing more.
+    // oxlint-disable-next-line no-unmodified-loop-condition
     while (reader && size < most) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -220,8 +222,8 @@ async function addressSince(host: string | null): Promise<number | undefined> {
 async function contactPage(page: Page): Promise<string | undefined> {
   const next = pagesWorthReading(page.html, page.url, 20).find((url) => /contact/i.test(url));
   if (!next) return undefined;
-  const found = await visit(publicUrl(next)).catch(() => undefined);
-  return found?.status === 200 ? contactsIn(found.html).email : undefined;
+  const contact = await visit(publicUrl(next)).catch(() => undefined);
+  return contact?.status === 200 ? contactsIn(contact.html).email : undefined;
 }
 
 /** Opens a lead's website and grades it. Adds Claude's reading of it when asked. */
@@ -555,6 +557,7 @@ export async function draft(id: string, useClaude: boolean): Promise<{ subject: 
   const shared = {
     name: company?.knownAs ?? p.name,
     contactName: p.contactName,
+    charity: p.kind === "charity",
     introducedBy: p.introducedBy,
     websiteStatus: p.websiteStatus,
     audit: p.audit,

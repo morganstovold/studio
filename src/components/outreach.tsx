@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { ExternalLink, Footprints, Mail, Phone, Share } from "lucide-react";
-import { useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { type ReactNode, useState } from "react";
 
 import { ago, day, mid } from "~/lib/format.ts";
 import { load } from "~/lib/queries.ts";
@@ -9,7 +9,7 @@ import { logTouch, setPrototype, updateProspect } from "~/server/fns.ts";
 
 import { type Lead, LeadFacts, Score } from "./lead.tsx";
 import { MakePrototype, type Prototype, PrototypeJudged, PrototypeState } from "./prototype.tsx";
-import { Button, ButtonLink, Field, Modal, Tag, Textarea, toast, useAct } from "./ui.tsx";
+import { Button, Field, Modal, Tag, Textarea, toast, useAct } from "./ui.tsx";
 
 /** Whether a lead is yours to act on today, rather than waiting for a reply. */
 export const isDue = (lead: { status: string; touches: number; nextTouchAt: number | null }) =>
@@ -20,69 +20,29 @@ export const isDue = (lead: { status: string; touches: number; nextTouchAt: numb
 export const inOutreach = (lead: { status: string } | null | undefined): lead is { status: string } =>
   !!lead && (lead.status === "queued" || lead.status === "contacted");
 
+/** Whether you set this company aside: nothing is due, and it stays that way until you put it back. */
+export const setAside = (lead: { status: string } | null | undefined): boolean => lead?.status === "not_now";
+
 /**
- * Where winning this company stands, for the side of its page: what is due, the design to show them, and the calls
- * and visits you log. The email itself is written under Emails, like any other.
+ * Logging a call or a visit, and setting a lead aside. The company page offers these from its own menu, so this
+ * hands back the actions and the one dialog they need.
  */
-export function OutreachSide({
-  lead,
-  designs,
-  onWrite,
-}: {
-  lead: Lead;
-  designs: readonly Prototype[];
-  onWrite: () => void;
-}) {
+export function useTouches(lead: Lead | null) {
   const [logging, setLogging] = useState<"call" | "visit">();
   const [note, setNote] = useState("");
-  const aside = useAct(() => updateProspect({ data: { id: lead.id, values: { status: "not_now" } } }), {
-    done: "Set aside",
-  });
-  const touch = useAct(() => logTouch({ data: { id: lead.id, how: logging!, note } }), {
+  const id = lead?.id ?? "";
+  const aside = useAct(() => updateProspect({ data: { id, values: { status: "not_now" } } }), { done: "Set aside" });
+  const touch = useAct(() => logTouch({ data: { id, how: logging!, note } }), {
     done: "Saved. A follow-up comes up in 5 days.",
     after: () => {
       setLogging(undefined);
       setNote("");
     },
   });
-  const due = isDue(lead);
-  // The one being shown to them, or failing that the newest.
-  const design = designs.find((p) => p.sharedVersion !== null && p.expiresAt > Date.now()) ?? designs[0];
-  return (
-    <div className="space-y-3 text-sm">
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <Tag tone={due ? "amber" : "blue"}>
-          {due
-            ? lead.touches === 0
-              ? "First email to send"
-              : `Follow-up ${lead.touches} is due`
-            : "Waiting for a reply"}
-        </Tag>
-        <span className="text-muted">
-          {!due && lead.nextTouchAt
-            ? `${lead.touches >= 3 ? "Set aside" : "Comes back up"} ${mid(day(lead.nextTouchAt))}`
-            : lead.touches > 0 && lead.lastTouchAt
-              ? `Last contact ${ago(lead.lastTouchAt)}`
-              : ""}
-        </span>
-      </p>
-      {lead.companyId && <Design design={design} companyId={lead.companyId} />}
-      <div className="flex flex-wrap gap-2">
-        {due && (
-          <Button look="primary" icon={<Mail />} onClick={onWrite}>
-            {lead.touches === 0 ? "Write the first email" : "Write a follow-up"}
-          </Button>
-        )}
-        <Button icon={<Phone />} onClick={() => setLogging("call")}>
-          Log a call
-        </Button>
-        <Button icon={<Footprints />} onClick={() => setLogging("visit")}>
-          Log a visit
-        </Button>
-        <Button look="ghost" busy={aside.isPending} onClick={() => aside.mutate(undefined)}>
-          Set aside
-        </Button>
-      </div>
+  return {
+    log: setLogging,
+    setAside: () => aside.mutate(undefined),
+    modal: (
       <Modal
         open={!!logging}
         onClose={() => setLogging(undefined)}
@@ -94,7 +54,7 @@ export function OutreachSide({
         }
       >
         <div className="space-y-4">
-          {lead.phone && logging === "call" && (
+          {lead?.phone && logging === "call" && (
             <p className="text-sm">
               Phone:{" "}
               <a className="text-accent" href={`tel:${lead.phone}`}>
@@ -107,56 +67,111 @@ export function OutreachSide({
           </Field>
         </div>
       </Modal>
-    </div>
-  );
+    ),
+  };
 }
 
-/** The design to show them, and the one step that lets the email link to it. */
-function Design({ design: p, companyId }: { design: Prototype | undefined; companyId: string }) {
+const Row = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="grid min-h-9 grid-cols-[7.5rem_1fr] items-center gap-2 text-sm">
+    <span className="text-muted">{label}</span>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">{children}</div>
+  </div>
+);
+const ACTION = "text-accent hover:underline disabled:opacity-50";
+
+/**
+ * Where winning this company stands, as a few quiet rows beside its details: what is due, the design, and whether
+ * they can open it. The email is written under Emails; calls and visits are logged from the page's menu.
+ */
+export function OutreachSide({ lead, designs }: { lead: Lead; designs: readonly Prototype[] }) {
+  const aside = setAside(lead);
+  const due = !aside && isDue(lead);
+  const back = useAct(() => updateProspect({ data: { id: lead.id, values: { status: "queued" } } }), {
+    done: "Back in outreach",
+  });
+  // The one being shown to them, or failing that the newest.
+  const p = designs.find((one) => one.sharedVersion !== null && one.expiresAt > Date.now()) ?? designs[0];
   const share = useAct((version: number) => setPrototype({ data: { id: p!.id, action: "share", version } }), {
     after: () => toast("Shared. The email now links to it."),
   });
-  if (!p?.newest)
-    return (
-      <div className="space-y-2.5 rounded-lg p-3 shadow-card">
-        <p className="text-muted">
-          {p ? "Their design is not finished yet." : "No design yet. The first email offers to make one."}
-        </p>
-        {p ? (
-          <ButtonLink to={`/app/prototypes/${p.id}`}>Open the design</ButtonLink>
-        ) : (
-          <MakePrototype from={{ companyId }}>Make a design</MakePrototype>
-        )}
-      </div>
-    );
-  const live = p.sharedVersion !== null && p.expiresAt > Date.now();
-  const current = live && p.sharedVersion === p.newest;
+  const live = !!p && p.sharedVersion !== null && p.expiresAt > Date.now();
+  const when =
+    !due && lead.nextTouchAt
+      ? `${lead.touches >= 3 ? "Set aside" : "Comes back up"} ${mid(day(lead.nextTouchAt))}`
+      : lead.touches > 0 && lead.lastTouchAt
+        ? ago(lead.lastTouchAt)
+        : null;
   return (
-    <div className="space-y-2.5 rounded-lg p-3 shadow-card">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <span className="font-medium">Design, version {p.newest}</span>
-        <PrototypeState p={p} />
-      </div>
-      <PrototypeJudged p={p} />
-      <p className="text-muted">
-        {current
-          ? "They can open it, and the email links to it."
-          : live
-            ? `They can open version ${p.sharedVersion}. Share version ${p.newest} to show the newer one.`
-            : "Only you can see it. Share it and the email links to it."}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {!current && (
-          <Button look="primary" icon={<Share />} busy={share.isPending} onClick={() => share.mutate(p.newest!)}>
-            Share version {p.newest}
-          </Button>
+    <>
+      <Row label="Next step">
+        {aside ? (
+          <>
+            <Tag>Set aside</Tag>
+            <button type="button" className={ACTION} disabled={back.isPending} onClick={() => back.mutate(undefined)}>
+              Put back
+            </button>
+          </>
+        ) : (
+          <Tag tone={due ? "amber" : "blue"}>
+            {due
+              ? lead.touches === 0
+                ? "Send the first email"
+                : `Send follow-up ${lead.touches}`
+              : "Waiting for a reply"}
+          </Tag>
         )}
-        <ButtonLink newTab href={`/c/${p.token}?v=${p.newest}`} icon={<ExternalLink />}>
-          Look
-        </ButtonLink>
-        <ButtonLink to={`/app/prototypes/${p.id}`}>Open</ButtonLink>
-      </div>
-    </div>
+      </Row>
+      {when && <Row label={due ? "Last contact" : "Until"}>{when}</Row>}
+      <Row label="Design">
+        {p?.newest ? (
+          <>
+            <Link to="/app/prototypes/$id" params={{ id: p.id }} className="hover:underline">
+              Version {p.newest}
+            </Link>
+            <PrototypeState p={p} />
+          </>
+        ) : p ? (
+          <Link to="/app/prototypes/$id" params={{ id: p.id }} className={ACTION}>
+            Not finished, open it
+          </Link>
+        ) : (
+          <>
+            <span className="text-muted">None yet</span>
+            {lead.companyId && (
+              <MakePrototype look="ghost" from={{ companyId: lead.companyId }}>
+                Make one
+              </MakePrototype>
+            )}
+          </>
+        )}
+      </Row>
+      {p?.newest && (
+        <>
+          <Row label="Judging">
+            <PrototypeJudged p={p} />
+          </Row>
+          <Row label="Preview">
+            {live ? (
+              <a href={`/c/${p.token}`} target="_blank" rel="noreferrer" className="hover:underline">
+                They can open version {p.sharedVersion}
+              </a>
+            ) : (
+              <span className="text-muted">Only you can see it</span>
+            )}
+            {(!live || p.sharedVersion !== p.newest) && (
+              <button
+                type="button"
+                className={ACTION}
+                disabled={share.isPending}
+                onClick={() => share.mutate(p.newest!)}
+              >
+                Share version {p.newest}
+              </button>
+            )}
+          </Row>
+        </>
+      )}
+    </>
   );
 }
 
