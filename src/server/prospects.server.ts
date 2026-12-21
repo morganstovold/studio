@@ -674,7 +674,7 @@ export async function sendOutreach(companyId: string, subject: string, body: str
   await send({
     to: c.email,
     subject,
-    body: body.trim() + footer(me.sender, me.address, [me.phone, me.website]),
+    body: body.trim() + footer(me.address, [me.phone, me.website]),
     fromName: me.sender,
   });
   await touched(

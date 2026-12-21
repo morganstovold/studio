@@ -320,6 +320,17 @@ export function Composer({
               </Tag>
             </span>
           )}
+          {outreach && (saved || body !== written) && (
+            <button
+              type="button"
+              className="shrink-0 py-1.5 text-sm whitespace-nowrap text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-50"
+              title="Throws this one away and writes the standard email again."
+              disabled={draft.isPending}
+              onClick={() => writeDraft(false)}
+            >
+              Start over
+            </button>
+          )}
         </div>
       )}
       <div className={cx(ROW, outreach && "hidden")}>
@@ -358,7 +369,7 @@ export function Composer({
           className="shrink-0 border-t border-line px-5 py-3 text-sm whitespace-pre-line text-muted md:px-6"
           title="Added to every outreach email"
         >
-          {footer(q.sender, q.address || "Your postal address", q.signature).trim()}
+          {footer(q.address || "Your postal address", q.signature).trim()}
         </p>
       )}
       {blocked && (
@@ -378,7 +389,7 @@ export function Composer({
               icon={<Copy />}
               onClick={() =>
                 void navigator.clipboard
-                  .writeText(`${body}${q ? footer(q.sender, q.address, q.signature) : ""}`)
+                  .writeText(`${body}${q ? footer(q.address, q.signature) : ""}`)
                   .then(() => toast("Copied"))
               }
             >

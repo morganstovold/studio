@@ -205,9 +205,12 @@ const SAYS_TRADE = /\bweb ?sites?\b/i;
 export const askOf = (hasPreview: boolean) =>
   hasPreview ? "If you like it, reply and we can talk about making it yours." : "Would you like me to make one?";
 
-/** Required on every first-contact email: who sent it, where they are, and how to stop. */
-export const footer = (sender: string, address: string, more: readonly (string | undefined)[] = []) =>
-  `\n\n--\n${[sender, ...more.map((one) => one?.trim()).filter(Boolean), address].join("\n")}\nNot interested? Reply “no thanks” and I won't write again.`;
+/**
+ * Required on every first-contact email: where the sender is and how to stop. It sits straight under the name the
+ * message is signed with, so the two read as one signature.
+ */
+export const footer = (address: string, more: readonly (string | undefined)[] = []) =>
+  `\n${[...more.map((one) => one?.trim()).filter(Boolean), address].join("\n")}\n\nNot interested? Reply “no thanks” and I won't write again.`;
 
 /** Someone asking us to stop, in the new part of their reply. */
 export function asksToStop(body: string): boolean {

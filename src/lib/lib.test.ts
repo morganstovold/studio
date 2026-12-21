@@ -256,10 +256,8 @@ describe("outreach", () => {
     ).toBe(false);
   });
   test("signs with a phone and website only when they are set", () => {
-    expect(footer("Morgan", "PO Box 1")).toContain("--\nMorgan\nPO Box 1\n");
-    expect(footer("Morgan", "PO Box 1", ["(707) 555-0123", " ", "x.com"])).toContain(
-      "--\nMorgan\n(707) 555-0123\nx.com\nPO Box 1\n",
-    );
+    expect(footer("PO Box 1")).toMatch(/^\nPO Box 1\n\nNot interested/);
+    expect(footer("PO Box 1", ["(707) 555-0123", " ", "x.com"])).toContain("\n(707) 555-0123\nx.com\nPO Box 1\n");
   });
   test("mentions a design only if there is one", () => {
     const d = {
