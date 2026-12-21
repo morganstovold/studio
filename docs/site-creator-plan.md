@@ -1,5 +1,7 @@
 # Site creator: the plan
 
+**Read `site-builder-spec.md` first (21 December 2026).** It is the current spec and wins where the two differ: source in one monorepo, builds on GitHub Actions, deploys with Alchemy, code handed over as an export. The sections here on what "passes", search, ads and tracking, and prompting still stand.
+
 Written 19 December 2026. This is the plan for the part of Studio that turns a signed, paying client into a real website. Nothing here is built yet.
 
 ## The short version

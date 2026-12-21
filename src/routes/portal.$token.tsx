@@ -24,8 +24,9 @@ import { day, money } from "~/lib/format.ts";
 import { dueToday, isPlan, PLANS, standard, type Terms } from "~/lib/plans.ts";
 import { canDecline, HEADLINE, ROAD, type Stage, stepsDone, type Want, WANTS } from "~/lib/portal.ts";
 import {
-  approveDesign,
   acceptQuote,
+  approveDesign,
+  confirmPayment,
   declineDeal,
   getPortal,
   payPlan,
@@ -69,6 +70,16 @@ function PortalPage() {
     queryFn: () => getPortal({ data: { token } }),
     refetchInterval: (query) => (paid && !query.state.data?.paying ? 3000 : false),
   });
+  const paying = q.data?.paying;
+  const refetch = q.refetch;
+  // Back from paying: ask Stripe once, so the page does not depend on Stripe's own message reaching us.
+  useEffect(() => {
+    if (!paid || paying !== false) return;
+    void confirmPayment({ data: { token } }).then(
+      () => refetch(),
+      () => undefined,
+    );
+  }, [paid, paying, token, refetch]);
   if (q.isError) return <Empty title="This page is not available">{problemText(q.error)}</Empty>;
   if (!q.data) return <Loading />;
   const p = q.data;

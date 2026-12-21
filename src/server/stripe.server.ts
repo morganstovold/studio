@@ -1,4 +1,4 @@
-import { and, eq, inArray, notInArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, notInArray, or } from "drizzle-orm";
 import { Stripe } from "stripe";
 
 import { companies, deals, invoices, quotes } from "../db/schema.ts";
@@ -141,13 +141,34 @@ export async function webhook(request: Request): Promise<Response> {
 }
 
 export async function handle(event: Stripe.Event): Promise<void> {
-  const d = db();
   if (
     event.type === "customer.subscription.created" ||
     event.type === "customer.subscription.updated" ||
     event.type === "customer.subscription.deleted"
   ) {
-    const sent = event.data.object;
+    await subscribed(event.data.object);
+    return;
+  }
+  await invoiced(event);
+}
+
+/**
+ * Asks Stripe itself whether this client's plan has started. The client page calls it when they come back from
+ * paying, so a webhook that is late, or never arrives, does not leave them staring at "confirming".
+ */
+export async function confirm(company: Company): Promise<void> {
+  if (!company.stripeCustomerId || company.subscriptionStatus === "active") return;
+  const { data } = await (await client()).subscriptions.list({ customer: company.stripeCustomerId, limit: 5 });
+  const mine = data.find(
+    (one) => one.metadata.companyId === company.id && (one.status === "active" || one.status === "trialing"),
+  );
+  if (mine) await subscribed(mine);
+}
+
+/** Brings a company in step with one of its subscriptions, as Stripe has it now. */
+async function subscribed(sent: Pick<Stripe.Subscription, "id" | "metadata">): Promise<void> {
+  const d = db();
+  {
     const { companyId, plan } = sent.metadata;
     if (!companyId) return;
     // Stripe may deliver events out of order, so ask for the state as it is now.
@@ -155,7 +176,8 @@ export async function handle(event: Stripe.Event): Promise<void> {
     const [before] = await d.select().from(companies).where(eq(companies.id, companyId));
     if (!before || (before.subscriptionId && before.subscriptionId !== now.id && now.status !== "active")) return;
     const active = now.status === "active" || now.status === "trialing";
-    await d
+    // Two messages about the same change can arrive together, so only the one that changes something goes on.
+    const moved = await d
       .update(companies)
       .set({
         subscriptionId: now.id,
@@ -164,7 +186,19 @@ export async function handle(event: Stripe.Event): Promise<void> {
         ...(active ? { status: "client" } : now.status === "canceled" ? { status: "past" } : {}),
         updatedAt: Date.now(),
       })
-      .where(eq(companies.id, companyId));
+      .where(
+        and(
+          eq(companies.id, companyId),
+          or(
+            isNull(companies.subscriptionStatus),
+            ne(companies.subscriptionStatus, now.status),
+            isNull(companies.subscriptionId),
+            ne(companies.subscriptionId, now.id),
+          ),
+        ),
+      )
+      .returning({ id: companies.id });
+    if (moved.length === 0) return;
     if (active && before.subscriptionStatus !== now.status) {
       await firstDeal(companyId, "won");
       await d
@@ -180,8 +214,11 @@ export async function handle(event: Stripe.Event): Promise<void> {
     } else if (before.subscriptionStatus !== now.status) {
       await log(companyId, "billing", `Subscription is ${now.status.replace("_", " ")}`, null, "Stripe");
     }
-    return;
   }
+}
+
+async function invoiced(event: Stripe.Event): Promise<void> {
+  const d = db();
   if (
     event.type === "invoice.finalized" ||
     event.type === "invoice.paid" ||

@@ -11,7 +11,7 @@ import { db, firstDeal, log, Problem, profile, readSetting, sha256 } from "./cor
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { visitor } from "./guard.ts";
-import { checkout, invoiceQuote, stripeReady } from "./stripe.server.ts";
+import { checkout, confirm, invoiceQuote, stripeReady } from "./stripe.server.ts";
 import { madeOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
 
 /**
@@ -231,6 +231,14 @@ export const signAgreement = createServerFn({ method: "POST" })
       .returning({ id: t.agreements.id });
     if (signed.length === 0) throw new Problem("This agreement was just signed or withdrawn. Please reload the page.");
     await log(c.id, "agreement", `${data.name} signed the agreement`, agreement.version, data.name);
+  });
+
+/** They are back from Stripe's payment page: check with Stripe now instead of waiting to be told. */
+export const confirmPayment = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token }))
+  .handler(async ({ data }) => {
+    await confirm(await companyOf(data.token));
   });
 
 export const payPlan = createServerFn({ method: "POST" })
