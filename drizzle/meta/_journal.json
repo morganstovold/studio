@@ -43,6 +43,13 @@
       "when": 1797819509706,
       "tag": "0005_company_slug",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797823641604,
+      "tag": "0006_company_known_as",
+      "breakpoints": true
     }
   ]
 }

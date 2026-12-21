@@ -7,7 +7,6 @@ import { DAY, onlyHere, titleCase } from "../lib/format.ts";
 import { irsReader, irsUrl } from "../lib/irs.ts";
 import { FOLLOW_UP_DAYS, footer, MAX_TOUCHES, plainDraft } from "../lib/outreach.ts";
 import { hostName } from "../lib/places.ts";
-import { PLANS } from "../lib/plans.ts";
 import { pagesWorthReading } from "../lib/prototype.ts";
 import { assess, categoryOf, datedFrom, REVENUE_FLOOR } from "../lib/score.ts";
 import { registeredIn, registryUrl, signalsOf } from "../lib/signals.ts";
@@ -513,14 +512,6 @@ export async function promote(id: string): Promise<string> {
       revenue: p.revenue,
       introducedBy: p.introducedBy,
     }),
-    d.insert(deals).values({
-      name: `${p.name} website`,
-      companyId,
-      stage: "lead",
-      monthly: PLANS.managed.monthly,
-      setup: PLANS.managed.setup,
-      position: Date.now(),
-    }),
     d.insert(events).values({
       companyId,
       kind: "created",
@@ -557,8 +548,12 @@ export async function draft(id: string, useClaude: boolean): Promise<{ subject: 
   const p = await getProspect(id);
   const me = await profile();
   const url = await prototypeUrl(p.companyId);
+  // An email uses the name people call them by, when you have given one.
+  const [company] = p.companyId
+    ? await db().select({ knownAs: companies.knownAs }).from(companies).where(eq(companies.id, p.companyId))
+    : [];
   const shared = {
-    name: p.name,
+    name: company?.knownAs ?? p.name,
     contactName: p.contactName,
     introducedBy: p.introducedBy,
     websiteStatus: p.websiteStatus,

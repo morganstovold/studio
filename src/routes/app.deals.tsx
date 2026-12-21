@@ -209,7 +209,7 @@ function Face({ deal, className, children }: { deal: Deal; className?: string; c
         </span>
         {children}
       </div>
-      <p className="mt-2 text-ink-2 tabular-nums">{money(deal.monthly)} a month</p>
+      <p className="mt-2 text-ink-2 tabular-nums">{deal.monthly ? `${money(deal.monthly)} a month` : "No price yet"}</p>
       {OPEN_STAGES.includes(deal.stage) && (
         <p className={cx("mt-1.5 flex items-center gap-1.5 text-xs", late ? "text-red-fg" : "text-muted")}>
           <CalendarClock className="size-3 shrink-0" />

@@ -4,7 +4,7 @@ import Stripe from "stripe";
 import { companies, deals, invoices, prospects, quotes } from "../db/schema.ts";
 import { PLANS, type Terms } from "../lib/plans.ts";
 import { credential, has, isLive } from "./connections.server.ts";
-import { APP_URL, db, found, log, Problem } from "./core.server.ts";
+import { APP_URL, db, firstDeal, found, log, Problem } from "./core.server.ts";
 
 export const stripeReady = () => has("stripe");
 export const stripeLive = async () => isLive(await credential("stripe"));
@@ -166,6 +166,7 @@ export async function handle(event: Stripe.Event): Promise<void> {
       })
       .where(eq(companies.id, companyId));
     if (active && before.subscriptionStatus !== now.status) {
+      await firstDeal(companyId, "won");
       await d
         .update(deals)
         .set({ stage: "won", nextStep: null, nextStepAt: null, updatedAt: Date.now() })

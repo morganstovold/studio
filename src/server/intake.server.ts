@@ -3,7 +3,6 @@ import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 
 import { companies, deals, events, intakes, notes, people, tasks } from "../db/schema.ts";
 import { INTAKE_LIMITS, intakeKey, intakeNote, pictureType, readIntake } from "../lib/intake.ts";
-import { PLANS } from "../lib/plans.ts";
 import { credential } from "./connections.server.ts";
 import { DASH_URL, db, found, Problem, profile } from "./core.server.ts";
 import * as gmail from "./gmail.server.ts";
@@ -155,8 +154,6 @@ export async function addIntake(id: string): Promise<{ companyId: string }> {
       name: `${row.business} website`,
       companyId,
       stage: "lead",
-      monthly: PLANS.managed.monthly,
-      setup: PLANS.managed.setup,
       nextStep: `Reply to ${row.contact}`,
       nextStepAt: Date.now(),
       position: Date.now(),

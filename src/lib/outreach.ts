@@ -137,6 +137,38 @@ export const slugOf = (name: string): string =>
     .replace(/-+$/, "") || "company";
 
 /** Why a new site is worth having, said once and without pointing at what is wrong with theirs. */
+/** What to do next to win a company, for the Companies list. */
+export interface NextStep {
+  /** `todo` is yours today. `waiting` is theirs: a reply, or the day it comes back up. */
+  readonly kind: "todo" | "waiting";
+  readonly label: string;
+  /** When a waiting one comes back up. */
+  readonly at?: number;
+}
+
+export function nextStep(
+  lead: {
+    status: string | null;
+    touches: number;
+    nextTouchAt: number | null;
+    email: string | null;
+    /** 2: a design they can open. 1: one only you can see. */
+    design: number | null;
+  },
+  now = Date.now(),
+): NextStep | null {
+  if (lead.status === "contacted" && (lead.touches >= 3 || (lead.nextTouchAt ?? 0) > now))
+    return lead.nextTouchAt
+      ? { kind: "waiting", label: "Waiting for a reply", at: lead.nextTouchAt }
+      : { kind: "waiting", label: "Waiting for a reply" };
+  if (lead.status !== "queued" && lead.status !== "contacted") return null;
+  if (lead.touches > 0) return { kind: "todo", label: "Follow up" };
+  if (!lead.email) return { kind: "todo", label: "Find an email, or call" };
+  if (lead.design === 2) return { kind: "todo", label: "Send the first email" };
+  if (lead.design === 1) return { kind: "todo", label: "Share the design" };
+  return { kind: "todo", label: "Send the first email, or make a design" };
+}
+
 export const WHY =
   "A clean, modern site makes you easier to find, and helps people feel comfortable choosing you over the next name in the search results.";
 

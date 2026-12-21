@@ -1,5 +1,22 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, lte, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  lt,
+  lte,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 
 import * as t from "../db/schema.ts";
@@ -8,7 +25,7 @@ import { fillAgreement, STARTER, type Template, valuesFor } from "../lib/agreeme
 import { DIRECTIONS } from "../lib/directions.ts";
 import { DAY, titleCase } from "../lib/format.ts";
 import { dashUrl } from "../lib/hosts.ts";
-import { slugOf } from "../lib/outreach.ts";
+import { nextStep, slugOf } from "../lib/outreach.ts";
 import { packOf } from "../lib/pack.ts";
 import { BUSINESS_CATEGORIES, hostName } from "../lib/places.ts";
 import {
@@ -62,6 +79,7 @@ const time = z.number().int().nullable();
 const FIELDS = {
   companies: z.object({
     name: short.min(1),
+    knownAs: optional,
     kind: z.enum(["charity", "business"]),
     status: z.enum(["lead", "client", "past"]),
     website: optional,
@@ -128,6 +146,7 @@ const NICE: Record<string, string> = {
   nextStep: "next step",
   nextStepAt: "next step date",
   introducedBy: "introduced by",
+  knownAs: "everyday name",
   notifyEmail: "form email",
   byHand: "working by hand",
 };
@@ -208,6 +227,8 @@ export const updateRecord = createServerFn({ method: "POST" })
 
     const companyId = data.table === "companies" ? data.id : ((before!.companyId as string | null) ?? null);
     if (!companyId) return;
+    if (data.table === "companies" && "knownAs" in values && values.knownAs !== before!.knownAs)
+      await renameAddress(companyId);
     if (data.table === "deals" && values.stage && values.stage !== before!.stage) {
       await log(
         companyId,
@@ -266,10 +287,28 @@ export const listCompanies = createServerFn({ method: "GET" })
           string | null
         >`(select stage from deals where deals.companyId = companies.id order by deals.updatedAt desc limit 1)`,
         lastAt: sql<number | null>`(select max(createdAt) from events where events.companyId = companies.id)`,
+        // The lead this company came from, for what to do next to win it.
+        leadStatus: sql<string | null>`(select status from prospects where prospects.companyId = companies.id limit 1)`,
+        touches: sql<number | null>`(select touches from prospects where prospects.companyId = companies.id limit 1)`,
+        nextTouchAt: sql<
+          number | null
+        >`(select nextTouchAt from prospects where prospects.companyId = companies.id limit 1)`,
+        leadEmail: sql<string | null>`(select email from prospects where prospects.companyId = companies.id limit 1)`,
+        // 2: a design they can open. 1: a design only you can see. Nothing: none yet.
+        design: sql<
+          number | null
+        >`(select max(case when p.sharedVersion is not null and p.expiresAt > ${Date.now()} then 2 else 1 end)
+          from prototypes p where p.companyId = companies.id
+          and exists (select 1 from prototype_versions v where v.prototypeId = p.id))`,
       })
       .from(t.companies)
       .orderBy(desc(t.companies.updatedAt));
-    return rows.map(({ company, ...more }) => ({ ...company, portalToken: undefined, ...more }));
+    return rows.map(({ company, leadStatus, touches, nextTouchAt, leadEmail, design, ...more }) => ({
+      ...company,
+      portalToken: undefined,
+      ...more,
+      next: nextStep({ status: leadStatus, touches: touches ?? 0, nextTouchAt, email: leadEmail, design }),
+    }));
   });
 
 export const listPeople = createServerFn({ method: "GET" })
@@ -414,11 +453,13 @@ export const searchAll = createServerFn({ method: "GET" })
 /** Gives every company that has none its readable name for addresses. Two with the same name get -2, -3. */
 async function nameCompanies() {
   const d = db();
-  const all = await d.select({ id: t.companies.id, name: t.companies.name, slug: t.companies.slug }).from(t.companies);
+  const all = await d
+    .select({ id: t.companies.id, name: t.companies.name, knownAs: t.companies.knownAs, slug: t.companies.slug })
+    .from(t.companies);
   const taken = new Set(all.map((one) => one.slug).filter(Boolean));
   for (const one of all) {
     if (one.slug) continue;
-    const base = slugOf(one.name);
+    const base = slugOf(one.knownAs ?? one.name);
     let slug = base;
     for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`;
     taken.add(slug);
@@ -427,6 +468,35 @@ async function nameCompanies() {
       .set({ slug })
       .where(and(eq(t.companies.id, one.id), isNull(t.companies.slug)));
   }
+}
+
+/**
+ * Gives a company the address that matches its everyday name. Only before anything has been sent to them: after
+ * that a link with the old address may be sitting in their inbox, so the address stays as it is.
+ */
+async function renameAddress(companyId: string) {
+  const d = db();
+  const [company] = await d.select().from(t.companies).where(eq(t.companies.id, companyId));
+  if (!company) return;
+  const [lead] = await d
+    .select({ touches: t.prospects.touches })
+    .from(t.prospects)
+    .where(eq(t.prospects.companyId, companyId));
+  const [thread] = await d
+    .select({ id: t.threads.id })
+    .from(t.threads)
+    .where(eq(t.threads.companyId, companyId))
+    .limit(1);
+  if (thread || (lead?.touches ?? 0) > 0) return;
+  const base = slugOf(company.knownAs ?? company.name);
+  const others = await d
+    .select({ slug: t.companies.slug })
+    .from(t.companies)
+    .where(and(like(t.companies.slug, `${base}%`), ne(t.companies.id, companyId)));
+  const taken = new Set(others.map((one) => one.slug));
+  let slug = base;
+  for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`;
+  if (slug !== company.slug) await d.update(t.companies).set({ slug }).where(eq(t.companies.id, companyId));
 }
 
 /** Every company's readable address name, so links across Studio can use it. */

@@ -20,7 +20,6 @@ import { Route as AppInboxRouteImport } from './routes/app.inbox'
 import { Route as AppIntakeRouteImport } from './routes/app.intake'
 import { Route as AppLeadsRouteImport } from './routes/app.leads'
 import { Route as AppMoneyRouteImport } from './routes/app.money'
-import { Route as AppOutreachRouteImport } from './routes/app.outreach'
 import { Route as AppPeopleRouteImport } from './routes/app.people'
 import { Route as AppSettingsRouteImport } from './routes/app.settings'
 import { Route as AppSitesRouteImport } from './routes/app.sites'
@@ -86,11 +85,6 @@ const AppMoneyRoute = AppMoneyRouteImport.update({
   path: '/money',
   getParentRoute: () => AppRoute,
 } as any)
-const AppOutreachRoute = AppOutreachRouteImport.update({
-  id: '/outreach',
-  path: '/outreach',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppPeopleRoute = AppPeopleRouteImport.update({
   id: '/people',
   path: '/people',
@@ -148,7 +142,6 @@ export interface FileRoutesByFullPath {
   '/app/intake': typeof AppIntakeRoute
   '/app/leads': typeof AppLeadsRoute
   '/app/money': typeof AppMoneyRoute
-  '/app/outreach': typeof AppOutreachRoute
   '/app/people': typeof AppPeopleRoute
   '/app/settings': typeof AppSettingsRoute
   '/app/sites': typeof AppSitesRoute
@@ -170,7 +163,6 @@ export interface FileRoutesByTo {
   '/app/intake': typeof AppIntakeRoute
   '/app/leads': typeof AppLeadsRoute
   '/app/money': typeof AppMoneyRoute
-  '/app/outreach': typeof AppOutreachRoute
   '/app/people': typeof AppPeopleRoute
   '/app/settings': typeof AppSettingsRoute
   '/app/sites': typeof AppSitesRoute
@@ -194,7 +186,6 @@ export interface FileRoutesById {
   '/app/intake': typeof AppIntakeRoute
   '/app/leads': typeof AppLeadsRoute
   '/app/money': typeof AppMoneyRoute
-  '/app/outreach': typeof AppOutreachRoute
   '/app/people': typeof AppPeopleRoute
   '/app/settings': typeof AppSettingsRoute
   '/app/sites': typeof AppSitesRoute
@@ -219,7 +210,6 @@ export interface FileRouteTypes {
     | '/app/intake'
     | '/app/leads'
     | '/app/money'
-    | '/app/outreach'
     | '/app/people'
     | '/app/settings'
     | '/app/sites'
@@ -241,7 +231,6 @@ export interface FileRouteTypes {
     | '/app/intake'
     | '/app/leads'
     | '/app/money'
-    | '/app/outreach'
     | '/app/people'
     | '/app/settings'
     | '/app/sites'
@@ -264,7 +253,6 @@ export interface FileRouteTypes {
     | '/app/intake'
     | '/app/leads'
     | '/app/money'
-    | '/app/outreach'
     | '/app/people'
     | '/app/settings'
     | '/app/sites'
@@ -363,13 +351,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMoneyRouteImport
       parentRoute: typeof AppRoute
     }
-    '/app/outreach': {
-      id: '/app/outreach'
-      path: '/outreach'
-      fullPath: '/app/outreach'
-      preLoaderRoute: typeof AppOutreachRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/app/people': {
       id: '/app/people'
       path: '/people'
@@ -444,7 +425,6 @@ interface AppRouteChildren {
   AppIntakeRoute: typeof AppIntakeRoute
   AppLeadsRoute: typeof AppLeadsRoute
   AppMoneyRoute: typeof AppMoneyRoute
-  AppOutreachRoute: typeof AppOutreachRoute
   AppPeopleRoute: typeof AppPeopleRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppSitesRoute: typeof AppSitesRoute
@@ -464,7 +444,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppIntakeRoute: AppIntakeRoute,
   AppLeadsRoute: AppLeadsRoute,
   AppMoneyRoute: AppMoneyRoute,
-  AppOutreachRoute: AppOutreachRoute,
   AppPeopleRoute: AppPeopleRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppSitesRoute: AppSitesRoute,

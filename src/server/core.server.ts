@@ -97,6 +97,27 @@ export async function log(
     .values({ companyId: companyId ?? null, kind, title, detail: detail ?? null, actor });
 }
 
+/**
+ * Puts a company on the Deals board the first time something real happens: they reply, approve a design or pay.
+ * Before that there is no deal, and it starts with no price, because every price is agreed with the client.
+ * Does nothing for a company that already has one.
+ */
+export async function firstDeal(companyId: string, stage: "talking" | "won") {
+  const d = db();
+  const [has] = await d
+    .select({ id: schema.deals.id })
+    .from(schema.deals)
+    .where(eq(schema.deals.companyId, companyId))
+    .limit(1);
+  if (has) return;
+  const [company] = await d
+    .select({ name: schema.companies.name })
+    .from(schema.companies)
+    .where(eq(schema.companies.id, companyId));
+  if (!company) return;
+  await d.insert(schema.deals).values({ name: `${company.name} website`, companyId, stage, position: Date.now() });
+}
+
 /** An unguessable address part: 32 random bytes. */
 export function secretToken(): string {
   return base64url(crypto.getRandomValues(new Uint8Array(32)));

@@ -7,6 +7,7 @@ import {
   Clock,
   Globe,
   Layers,
+  ListTodo,
   MapPin,
   Plus,
   SquareKanban,
@@ -20,9 +21,14 @@ import { useDelete, useSave } from "~/components/records.ts";
 import { Top, useShell } from "~/components/shell.tsx";
 import { None, Table } from "~/components/table.tsx";
 import { Avatar, Button, Confirm, Empty, Failed, Loading, Pick, Tag } from "~/components/ui.tsx";
-import { ago, compactDollars, hostOf } from "~/lib/format.ts";
+import { ago, compactDollars, day, hostOf, mid } from "~/lib/format.ts";
 import { COMPANY_KIND, COMPANY_STATUS, optionOf, STAGES } from "~/lib/plans.ts";
 import { load } from "~/lib/queries.ts";
+
+const NEXT = [
+  { value: "todo", label: "To do", tone: "amber" },
+  { value: "waiting", label: "Waiting", tone: "gray" },
+] as const;
 
 export const Route = createFileRoute("/app/companies/")({ component: CompaniesPage });
 
@@ -58,7 +64,10 @@ function CompaniesPage() {
             </Button>
           }
           onOpen={(c) => void navigate({ to: "/app/companies/$id", params: { id: c.id } })}
+          // What is yours to do comes first, then who you are waiting on.
+          start={{ key: "next", down: false }}
           filters={[
+            { label: "Next step", options: NEXT, of: (c) => c.next?.kind ?? null },
             { label: "Status", options: COMPANY_STATUS, of: (c) => c.status },
             { label: "Type", options: COMPANY_KIND, of: (c) => c.kind },
             { label: "Stage", options: STAGES, of: (c) => c.stage },
@@ -95,6 +104,26 @@ function CompaniesPage() {
                   </span>
                 </Link>
               ),
+            },
+            {
+              key: "next",
+              label: "Next step",
+              icon: <ListTodo />,
+              width: 250,
+              sort: (c) => (c.next?.kind === "todo" ? 0 : c.next ? 1 : 2),
+              cell: (c) =>
+                !c.next ? (
+                  <None />
+                ) : c.next.kind === "todo" ? (
+                  <Link to="/app/companies/$id" params={{ id: c.id }}>
+                    <Tag tone="amber">{c.next.label}</Tag>
+                  </Link>
+                ) : (
+                  <span className="text-muted">
+                    {c.next.label}
+                    {c.next.at ? `, until ${mid(day(c.next.at))}` : ""}
+                  </span>
+                ),
             },
             {
               key: "status",

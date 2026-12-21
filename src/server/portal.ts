@@ -7,7 +7,7 @@ import * as t from "../db/schema.ts";
 import { DAY } from "../lib/format.ts";
 import type { Terms } from "../lib/plans.ts";
 import { isWant, stageOf, WANTS } from "../lib/portal.ts";
-import { db, log, Problem, profile, readSetting, sha256 } from "./core.server.ts";
+import { db, firstDeal, log, Problem, profile, readSetting, sha256 } from "./core.server.ts";
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { visitor } from "./guard.ts";
@@ -171,6 +171,7 @@ export const approveDesign = createServerFn({ method: "POST" })
     const wants = WANTS.filter((want) => data.wants.includes(want.key)).map((want) => want.label);
     await log(c.id, "approved", `${c.name} said the design looks good`, wants.join(", ") || null, c.name);
     // They have answered, so this is a conversation now.
+    await firstDeal(c.id, "talking");
     await db()
       .update(t.deals)
       .set({ stage: "talking", updatedAt: Date.now() })

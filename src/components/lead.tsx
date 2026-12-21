@@ -42,7 +42,16 @@ export function Score({ value }: { value: number }) {
 export const websiteUrl = (url: string) => (/^https?:/i.test(url) ? url : `https://${url}`);
 
 /** What we know about one lead: contact details, the score and its reasons, and the website check. */
-export function LeadFacts({ lead, claude }: { lead: Lead; claude: boolean }) {
+export function LeadFacts({
+  lead,
+  claude,
+  inCompany,
+}: {
+  lead: Lead;
+  claude: boolean;
+  /** Shown on the company's own page, where a link to it would lead nowhere. */
+  inCompany?: boolean;
+}) {
   const s = score(lead);
   const queries = useQueryClient();
   const save = useAct((values: Record<string, unknown>) => updateProspect({ data: { id: lead.id, values } }));
@@ -71,7 +80,7 @@ export function LeadFacts({ lead, claude }: { lead: Lead; claude: boolean }) {
   const google = `https://www.google.com/search?q=${encodeURIComponent(`${lead.name} ${lead.city ?? ""} ${lead.state ?? ""}`)}`;
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap gap-2">
+      <div className={cx("flex flex-wrap gap-2", inCompany && "hidden")}>
         {claude && lead.status !== "not_now" && (
           <MakePrototype from={{ leadId: lead.id }}>{lead.companyId ? "Prototype" : "Make a prototype"}</MakePrototype>
         )}
@@ -90,7 +99,9 @@ export function LeadFacts({ lead, claude }: { lead: Lead; claude: boolean }) {
             Put back
           </Button>
         )}
-        {lead.companyId && <ButtonLink to={`/app/companies/${addressOf(lead.companyId)}`}>Open company</ButtonLink>}
+        {lead.companyId && !inCompany && (
+          <ButtonLink to={`/app/companies/${addressOf(lead.companyId)}`}>Open company</ButtonLink>
+        )}
       </div>
 
       <section>
@@ -161,8 +172,8 @@ export function LeadFacts({ lead, claude }: { lead: Lead; claude: boolean }) {
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           {lead.website && (
-            <Button icon={<ScanSearch />} busy={check.isPending} onClick={() => check.mutate(claude)}>
-              {claude ? "Grade with Claude" : lead.audit ? "Grade again" : "Grade website"}
+            <Button icon={<ScanSearch />} busy={check.isPending} onClick={() => check.mutate(false)}>
+              {lead.audit ? "Grade again" : "Grade website"}
             </Button>
           )}
           {!lead.website && claude && (
@@ -220,7 +231,7 @@ export function LeadFacts({ lead, claude }: { lead: Lead; claude: boolean }) {
       </section>
 
       <section>
-        <h3 className="mb-2 text-sm font-semibold">Contact</h3>
+        <h3 className="mb-2 text-sm font-semibold">{inCompany ? "Outreach goes to" : "Contact"}</h3>
         <dl className="space-y-0.5">
           {text("contactName", "Person")}
           {text("email", "Email")}
@@ -229,7 +240,7 @@ export function LeadFacts({ lead, claude }: { lead: Lead; claude: boolean }) {
         </dl>
       </section>
 
-      <section>
+      <section className={inCompany ? "hidden" : undefined}>
         <h3 className="mb-2 text-sm font-semibold">On file</h3>
         <dl className="grid grid-cols-[7rem_1fr] gap-x-2 gap-y-1.5 text-sm">
           <dt className="text-muted">Category</dt>

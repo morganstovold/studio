@@ -74,10 +74,10 @@ function HomePage() {
                   ],
                   ["Open deals", String(h.open.n), `${money(h.open.monthly)} a month if all are won`, "/app/deals"],
                   [
-                    "Outreach today",
+                    "To contact today",
                     String(h.queue),
-                    h.queue === 1 ? "lead to contact" : "leads to contact",
-                    "/app/outreach",
+                    h.queue === 1 ? "company to contact" : "companies to contact",
+                    "/app/companies",
                   ],
                   [
                     "Live sites",

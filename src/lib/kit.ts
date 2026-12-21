@@ -3,6 +3,14 @@
  * them cannot overlap or fall apart. Claude picks them, fills them and sets the colors, type and shape.
  * They sit in a layer of their own: anything a page says for itself wins.
  */
+/**
+ * The call button on a phone: small, in the bottom corner, floating over the page. It was once a bar across the whole
+ * bottom edge, which took too much of a small screen. Pages saved with the bar are given this when they are shown,
+ * including older ones where the bar is the link itself and carries its own colors.
+ */
+export const CALLBAR = `.callbar{display:none}
+@media(max-width:47.99rem){.callbar{position:fixed;inset:auto .75rem calc(.75rem + env(safe-area-inset-bottom)) auto;z-index:9;display:flex;gap:.5rem}div.callbar{padding:0;background:none;border:0;color:var(--ink)}a.callbar{width:auto;height:2.75rem;padding:0 1.1rem;border-radius:999px;font-size:.9375rem;box-shadow:0 .4rem 1.2rem rgb(0 0 0/.25)}.callbar .button{min-height:2.75rem;padding:.35rem 1.1rem;font-size:.9375rem;box-shadow:0 .4rem 1.2rem rgb(0 0 0/.25)}.callbar .button.quiet{background:var(--background)}body:has(.callbar):not(:has(.foot)){padding-bottom:4rem}body:has(.callbar) .foot{padding-bottom:calc(clamp(1.5rem,3vw,2.5rem) + 4rem)}body:has(.callbar) .foot:has(.foot-big){padding-bottom:4rem}}`;
+
 const CSS = `
 @layer kit{
 :root{--background:#fff;--surface:#f3f4f2;--ink:#171a18;--muted:#565d59;--brand:#24483e;--on-brand:#fff;--accent:#24483e;--on-accent:#fff;--dark:#141816;--on-dark:#fff;--display:Georgia,serif;--text:system-ui,sans-serif;--display-weight:600;--display-case:none;--display-tracking:-.02em;--h1:4.75rem;--h2:3.5rem;--radius:.5rem;--wide:clamp(80rem,86vw,104rem);--edge:clamp(1.25rem,4.5vw,4rem);--section:clamp(3.75rem,7.5vw,7rem);--gap:clamp(1.25rem,2.2vw,2rem);--line:color-mix(in srgb,currentColor 18%,transparent)}
@@ -365,8 +373,7 @@ p{text-wrap:pretty}
 .foot-end{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem 2rem;padding-top:1.5rem;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent);font-size:.875rem;color:var(--muted)}
 @media(min-width:40rem){.foot .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}.foot-name{grid-column:1/-1}}
 @media(min-width:64rem){.foot .wrap{grid-template-columns:minmax(0,2.2fr) repeat(3,minmax(0,1fr))}.foot .wrap:not(:has(.foot-name)){grid-template-columns:2fr 1fr 1fr}.foot-name{grid-column:auto}}
-.callbar{display:none}
-@media(max-width:47.99rem){.callbar{position:fixed;inset:auto 0 0;z-index:9;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:.5rem;padding:.6rem .75rem calc(.6rem + env(safe-area-inset-bottom));background:var(--background);color:var(--ink);border-top:1px solid var(--line)}.callbar .button{min-height:3rem;padding:.4rem .75rem;font-size:1rem}body:has(.callbar):not(:has(.foot)){padding-bottom:4.75rem}body:has(.callbar) .foot{padding-bottom:calc(clamp(1.5rem,3vw,2.5rem) + 4.75rem)}body:has(.callbar) .foot:has(.foot-big){padding-bottom:4.75rem}}
+${CALLBAR}
 @media(prefers-reduced-motion:no-preference){.cards img,.gallery img{transition:scale .5s cubic-bezier(.2,.7,.2,1)}.cards>li:has(a):hover img{scale:1.015}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 }`;

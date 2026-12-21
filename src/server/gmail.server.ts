@@ -7,6 +7,7 @@ import {
   APP_URL,
   base64url,
   db,
+  firstDeal,
   decrypt,
   encrypt,
   fromBase64url,
@@ -288,6 +289,8 @@ async function heard(companyId: string, email: string, subject: string, body: st
   }
   if (waiting) {
     await d.update(prospects).set({ status: "replied", nextTouchAt: null }).where(eq(prospects.id, prospect.id));
+    // A reply is the start of a conversation, which is when a deal first exists.
+    await firstDeal(companyId, "talking");
     await d
       .update(deals)
       .set({ stage: "talking", updatedAt: Date.now() })

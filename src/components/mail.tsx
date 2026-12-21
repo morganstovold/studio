@@ -1,14 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowUpRight, Building2, Download, MailOpen, Paperclip, Send, Sparkles, Wrench, X } from "lucide-react";
+import { ArrowUpRight, Building2, Copy, Download, MailOpen, Paperclip, Send, Sparkles, Wrench, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { MailTemplate } from "~/lib/outreach.ts";
+import { footer, type MailTemplate } from "~/lib/outreach.ts";
 import { load } from "~/lib/queries.ts";
-import { draftReply, getThread, sendEmail, updateThread } from "~/server/fns.ts";
+import { draftOutreach, draftReply, getThread, sendEmail, sendOutreach, updateThread } from "~/server/fns.ts";
 
 import { CompanyPicker, CreateRecord } from "./create.tsx";
-import { Avatar, Button, cx, Failed, Input, Leaving, Loading, Modal, Popover, toast, useAct } from "./ui.tsx";
+import type { Lead } from "./lead.tsx";
+import { Avatar, Button, cx, Failed, Input, Leaving, Loading, Modal, Popover, Tag, toast, useAct } from "./ui.tsx";
 
 /** A file picked to send, already read. */
 interface Picked {
@@ -154,14 +155,23 @@ const ROW = "flex items-start gap-3 border-b border-line px-5 py-2 md:px-6";
 const ROW_LABEL = "w-14 shrink-0 pt-1.5 text-sm text-muted";
 
 /** A new email to someone at a company, written on that company's own page. */
+/** The outreach email, as one of the emails a new message can start from. */
+const OUTREACH = "outreach";
+
 export function Composer({
   company,
   people,
   templates = [],
+  lead,
   onClose,
   onSent,
 }: {
   company: string;
+  /**
+   * The lead this company came from, while an outreach email is due. The composer then starts from that email, which
+   * goes out with your postal address and the way to opt out, counts toward the day's limit and plans the follow-up.
+   */
+  lead?: Lead;
   people: readonly { name: string; email: string | null }[];
   /** Emails to start from. Picking one fills the subject and message, which stay yours to change. */
   templates?: readonly MailTemplate[];
@@ -175,7 +185,55 @@ export function Composer({
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [files, setFiles] = useState<Picked[]>([]);
-  const [from, setFrom] = useState<string>();
+  const [from, setFrom] = useState<string | undefined>(lead ? OUTREACH : undefined);
+  const queue = useQuery({ ...load.queue, enabled: !!lead });
+  const q = queue.data;
+  // What the outreach text started as, and whether that was a draft Claude wrote, which is kept until it is sent.
+  const [written, setWritten] = useState("");
+  const [saved, setSaved] = useState(false);
+  const draft = useAct((claude: boolean) => draftOutreach({ data: { id: lead!.id, claude } }), {
+    after: (made, claude) => {
+      setFrom(OUTREACH);
+      setSubject(made.subject);
+      setBody(made.body);
+      setWritten(made.body);
+      setSaved(claude);
+    },
+  });
+  const { mutate: writeDraft } = draft;
+  const leadId = lead?.id;
+  useEffect(() => {
+    if (!lead) return;
+    // A draft Claude wrote earlier is picked up where it was left. Otherwise the standard email is written fresh.
+    if (lead.draftBody) {
+      setSubject(lead.draftSubject ?? "");
+      setBody(lead.draftBody);
+      setWritten(lead.draftBody);
+      setSaved(true);
+    } else writeDraft(false);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [leadId]);
+  const outreach = !!lead && from === OUTREACH;
+  const first = useAct(() => sendOutreach({ data: { id: lead!.id, subject, body } }), {
+    done: `Sent to ${lead?.email}`,
+    after: onClose,
+  });
+  const blocked =
+    !outreach || !q
+      ? undefined
+      : !q.gmail
+        ? "Connect Gmail in Settings to send from here."
+        : !q.address
+          ? "Add your postal address in Settings. It is required on first-contact email."
+          : !lead.email
+            ? "This lead has no email address. Add one under Lead on this page, or call them."
+            : q.sent >= q.limit
+              ? "You have reached today's limit."
+              : undefined;
+  // Words already typed are only replaced when they came from a template untouched.
+  const untouched =
+    !body.trim() || body === (from === OUTREACH ? written : templates.find((t) => t.key === from)?.body);
+  const keep = () => toast("Clear your message first, so nothing you wrote is lost.", true);
   // One address is who it is to. Any more on that line are copied in, which is what a second "To" amounts to.
   const send = useAct(
     () =>
@@ -198,18 +256,26 @@ export function Composer({
         </button>
         <h2 className="min-w-0 flex-1 truncate text-right font-serif text-lg tracking-tight">New email to {company}</h2>
       </div>
-      {templates.length > 0 && (
+      {(templates.length > 0 || lead) && (
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-2 md:px-6">
           <span className="shrink-0 pr-1 text-sm text-muted">Start from</span>
+          {lead && (
+            <Button
+              aria-pressed={outreach}
+              className={outreach ? "border-accent!" : undefined}
+              busy={draft.isPending}
+              onClick={() => (untouched ? writeDraft(false) : keep())}
+            >
+              {lead.touches === 0 ? "First email" : `Follow-up ${lead.touches}`}
+            </Button>
+          )}
           {templates.map((one) => (
             <Button
               key={one.key}
               aria-pressed={from === one.key}
               className={from === one.key ? "border-accent!" : undefined}
               onClick={() => {
-                // Words already typed are only replaced when they came from a template untouched.
-                if (body.trim() && body !== templates.find((t) => t.key === from)?.body)
-                  return toast("Clear your message first, so nothing you wrote is lost.", true);
+                if (!untouched) return keep();
                 setFrom(one.key);
                 setSubject(one.subject);
                 setBody(one.body);
@@ -218,9 +284,43 @@ export function Composer({
               {one.label}
             </Button>
           ))}
+          {outreach && q?.claude && (
+            <Button
+              icon={<Sparkles />}
+              className="ml-auto"
+              busy={draft.isPending}
+              onClick={() => (untouched ? writeDraft(true) : keep())}
+            >
+              Write with Claude
+            </Button>
+          )}
         </div>
       )}
-      <div className={ROW}>
+      {outreach && (
+        <div className={ROW}>
+          <span className={ROW_LABEL}>To</span>
+          <span className="min-w-0 flex-1 truncate py-1.5 text-sm">
+            {lead.email ?? <span className="text-red-fg">No email address yet</span>}
+          </span>
+          {body && (
+            <span
+              className="pt-1"
+              title={
+                body !== written
+                  ? "Your changes go out when you send. They are not kept if you leave this page."
+                  : saved
+                    ? "Claude wrote this one and it is kept until you send it or start over."
+                    : "Written from your settings each time you open it."
+              }
+            >
+              <Tag tone={body !== written ? "amber" : saved ? "violet" : "gray"}>
+                {body !== written ? "Edited, not saved" : saved ? "Saved draft by Claude" : "Standard email"}
+              </Tag>
+            </span>
+          )}
+        </div>
+      )}
+      <div className={cx(ROW, outreach && "hidden")}>
         <span className={ROW_LABEL}>To</span>
         <Addresses label="To" value={to} onChange={setTo} known={known} />
         {!copying && (
@@ -229,7 +329,7 @@ export function Composer({
           </button>
         )}
       </div>
-      {copying && (
+      {copying && !outreach && (
         <div className={ROW}>
           <span className={ROW_LABEL}>Cc</span>
           <Addresses label="Cc" value={cc} onChange={setCc} known={known} focus />
@@ -251,18 +351,68 @@ export function Composer({
         placeholder="Write your message"
         className="block min-h-56 w-full flex-1 resize-none bg-transparent px-5 py-4 leading-relaxed outline-none md:px-6"
       />
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-5 py-3 md:px-6">
-        <Files files={files} onChange={setFiles} />
-        <Button
-          look="primary"
-          icon={<Send />}
-          className="ml-auto"
-          busy={send.isPending}
-          disabled={!to.length || !subject.trim() || !body.trim()}
-          onClick={() => send.mutate(undefined)}
+      {outreach && q && (
+        <p
+          className="shrink-0 border-t border-line px-5 py-3 text-sm whitespace-pre-line text-muted md:px-6"
+          title="Added to every outreach email"
         >
-          Send
-        </Button>
+          {footer(q.sender, q.address || "Your postal address", q.signature).trim()}
+        </p>
+      )}
+      {blocked && (
+        <p className="shrink-0 bg-amber-bg px-5 py-2.5 text-sm text-amber-fg md:px-6">
+          Sending is off: {blocked}{" "}
+          {q && (!q.gmail || !q.address) && (
+            <Link to="/app/settings" className="font-medium underline">
+              Open Settings
+            </Link>
+          )}
+        </p>
+      )}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-5 py-3 md:px-6">
+        {outreach ? (
+          <>
+            <Button
+              icon={<Copy />}
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(`${body}${q ? footer(q.sender, q.address, q.signature) : ""}`)
+                  .then(() => toast("Copied"))
+              }
+            >
+              Copy
+            </Button>
+            {q && (
+              <span className="text-sm text-muted">
+                {q.sent} of {q.limit} sent in the last 24 hours
+              </span>
+            )}
+            <Button
+              look="primary"
+              icon={<Send />}
+              className="ml-auto"
+              busy={first.isPending}
+              disabled={!!blocked || !q || !subject.trim() || !body.trim()}
+              onClick={() => first.mutate(undefined)}
+            >
+              Send
+            </Button>
+          </>
+        ) : (
+          <>
+            <Files files={files} onChange={setFiles} />
+            <Button
+              look="primary"
+              icon={<Send />}
+              className="ml-auto"
+              busy={send.isPending}
+              disabled={!to.length || !subject.trim() || !body.trim()}
+              onClick={() => send.mutate(undefined)}
+            >
+              Send
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );

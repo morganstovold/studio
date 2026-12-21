@@ -160,7 +160,8 @@ describe("outreach", () => {
     expect(body).toContain("PO Box 1, Benicia");
     expect(body).toContain("no thanks");
     expect(await prospect()).toMatchObject({ status: "contacted", touches: 1 });
-    expect((await deal()).stage).toBe("contacted");
+    // Nothing has come back yet, so there is no deal.
+    expect(await core.db().select().from(t.deals)).toHaveLength(0);
     expect(await core.db().select().from(t.threads)).toMatchObject([{ companyId: company, lastDirection: "out" }]);
   });
   test("stops at the daily limit, and after three emails", async () => {
@@ -209,7 +210,8 @@ describe("incoming mail", () => {
     await outreach();
     await reply("Yes please, call me Thursday.");
     expect(await prospect()).toMatchObject({ status: "replied", nextTouchAt: null });
-    expect((await deal()).stage).toBe("talking");
+    // The reply is what makes the deal, and it starts with no price.
+    expect(await deal()).toMatchObject({ stage: "talking", monthly: 0, setup: 0 });
     expect((await core.db().select().from(t.threads))[0]).toMatchObject({ unread: true, lastDirection: "in" });
     await expect(outreach()).rejects.toThrow("already replied");
   });
@@ -218,7 +220,7 @@ describe("incoming mail", () => {
     await reply("No thanks, we are fine.");
     expect(await gmail.isSuppressed("Dana@harbor.example")).toBe(true);
     expect(await prospect()).toMatchObject({ status: "not_now" });
-    expect((await deal()).stage).toBe("not_now");
+    expect(await core.db().select().from(t.deals)).toHaveLength(0);
   });
   test("our own footer quoted by Outlook is not a no", async () => {
     await outreach();

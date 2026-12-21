@@ -354,6 +354,9 @@ export default {
     // Client pages used to live at /p. Links already sent should still arrive.
     if (site !== "public" && pathname.startsWith("/p/"))
       return Response.redirect(`${url.origin}/portal/${pathname.slice(3)}${url.search}`, 301);
+    // Outreach used to be a page of its own. Its work is on each company's page now.
+    if (site !== "public" && /^(\/app)?\/outreach\/?$/.test(pathname))
+      return Response.redirect(`${url.origin}${site === "studio" ? "" : "/app"}/companies`, 302);
     // An old bookmark from when the dashboard sat under /app.
     if (site === "studio" && (pathname === "/app" || pathname.startsWith("/app/")))
       return Response.redirect(`${url.origin}${pathname.slice(4) || "/"}${url.search}`, 301);

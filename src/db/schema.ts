@@ -21,6 +21,8 @@ export const companies = sqliteTable(
     id: id(),
     workspaceId: workspace(),
     name: text().notNull(),
+    /** What people call them day to day, when the full name is too long or too formal for an email. */
+    knownAs: text(),
     kind: text().notNull().default("charity"),
     status: text().notNull().default("lead"),
     website: text(),

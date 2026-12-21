@@ -22,7 +22,9 @@ import { z } from "zod";
 
 import { BillingTab } from "~/components/billing.tsx";
 import { Timeline } from "~/components/events.tsx";
+import type { Lead } from "~/components/lead.tsx";
 import { Composer, ThreadView } from "~/components/mail.tsx";
+import { inOutreach, isDue, LeadSide, OutreachSide } from "~/components/outreach.tsx";
 import { useDelete, useSave } from "~/components/records.ts";
 import { Top, useShell } from "~/components/shell.tsx";
 import { SiteTab } from "~/components/site.tsx";
@@ -86,6 +88,11 @@ function CompanyPage() {
   const id = record.data?.company.id ?? key;
   const slug = record.data?.company.slug;
   if (record.data) remember([record.data.company]);
+  // On a phone the tabs sit below the details, so starting an email brings them up to where you are looking.
+  const ready = !!record.data;
+  useEffect(() => {
+    if (write && ready) document.getElementById("company-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [write, ready]);
   useEffect(() => {
     if (slug && slug !== key) void navigate({ params: { id: slug }, search: (now) => now, replace: true });
   }, [slug, key, navigate]);
@@ -112,6 +119,9 @@ function CompanyPage() {
       </>
     );
   const c = r.company;
+  // While a company is still being won, the side of its page leads with that work.
+  const lead = r.prospect as Lead | null;
+  const winning = inOutreach(lead);
   const save = (key: string) => (value: string) => company.mutate({ id, values: { [key]: value || null } });
   const contacts = [...r.people, ...(c.email ? [{ name: c.name, email: c.email }] : [])];
   const shared = r.designs.find((p) => p.sharedVersion !== null);
@@ -182,7 +192,19 @@ function CompanyPage() {
               </Menu>
             </div>
           </div>
+          {winning && lead && (
+            <Section title="Outreach">
+              <OutreachSide
+                lead={lead}
+                designs={r.designs}
+                onWrite={() => void navigate({ search: { tab: "email", write: true } })}
+              />
+            </Section>
+          )}
           <Section title="Details">
+            <Row label="Known as">
+              <Editable label="Known as" value={c.knownAs} placeholder="Same as the name" onSave={save("knownAs")} />
+            </Row>
             <Row label="Status">
               <Pick label="Status" value={c.status} options={COMPANY_STATUS} onPick={save("status")} />
             </Row>
@@ -247,7 +269,7 @@ function CompanyPage() {
                     <Pick label="Stage" value={d.stage} options={STAGES} onPick={(stage) => set({ stage })} />
                   </div>
                   <p className="mt-1 text-muted tabular-nums">
-                    {money(d.monthly)} a month, {money(d.setup)} setup
+                    {d.monthly || d.setup ? `${money(d.monthly)} a month, ${money(d.setup)} setup` : "No price yet"}
                   </p>
                   {d.stage !== "won" && d.stage !== "not_now" && (
                     <div className="mt-2 flex items-center gap-2 border-t border-line pt-2">
@@ -266,6 +288,11 @@ function CompanyPage() {
             })}
             {r.deals.length === 0 && <p className="text-sm text-muted">No deals yet.</p>}
           </Section>
+          {lead && (
+            <Section title="Lead">
+              <LeadSide lead={lead} />
+            </Section>
+          )}
         </aside>
         <Tabs
           value={tab}
@@ -274,6 +301,7 @@ function CompanyPage() {
         >
           <TabsList
             aria-label="Company"
+            id="company-tabs"
             className="flex h-12 shrink-0 gap-2 scrollbar-none overflow-x-auto overflow-y-hidden border-b border-line px-4"
           >
             {TABS.map(([key, label, Icon]) => (
@@ -306,8 +334,9 @@ function CompanyPage() {
                 onOpen={(to) => void navigate({ search: { tab: "email", ...(to ? { thread: to } : {}) } })}
                 onCompose={() => void navigate({ search: { tab: "email", write: true } })}
                 writing={write ? contacts : undefined}
+                lead={winning && lead && isDue(lead) ? lead : undefined}
                 templates={mailTemplates({
-                  company: c.name,
+                  company: c.knownAs ?? c.name,
                   contactName: r.people[0]?.name ?? r.prospect?.contactName,
                   senderName: r.sender,
                   phone: r.phone,
@@ -490,8 +519,11 @@ function EmailTab({
   onOpen,
   onCompose,
   writing,
+  lead,
   templates,
 }: {
+  /** The lead an outreach email is due to, which the new email then starts from. */
+  lead: Lead | undefined;
   record: CompanyRecord;
   thread: string | undefined;
   onOpen: (id?: string) => void;
@@ -505,6 +537,7 @@ function EmailTab({
       <Composer
         company={r.company.name}
         people={writing}
+        lead={lead}
         templates={templates}
         onClose={() => onOpen()}
         onSent={(id) => onOpen(id)}

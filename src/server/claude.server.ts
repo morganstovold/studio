@@ -979,7 +979,7 @@ Judge only what the screenshots show: the page on a large screen, a tablet and a
 
 DO NOT MARK DOWN
 - that it is a single page, or that pages, reviews, prices, a license number or other facts are missing. The studio only uses what the organization's current site says, and invents nothing.
-- a bar fixed to the bottom of the phone screen that appears over the page in each piece. On a real phone it sits at the bottom once.
+- a call button fixed to the bottom corner of the phone screen that appears over the page in each piece. On a real phone it sits in the corner once.
 - a photo for being an ordinary snapshot, when it is the organization's own work. Mark it down only when a better use, crop or choice was open to the designer, or when it should not be on the page at all.
 
 - a look for being bold or unusual, when it is carried through and looks well made: strong color, huge type, photos in black and white, square or slanted edges. That you would have chosen otherwise is taste.
