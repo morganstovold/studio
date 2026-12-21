@@ -25,9 +25,16 @@ import { z } from "zod";
 
 import { BillingTab } from "~/components/billing.tsx";
 import { Timeline } from "~/components/events.tsx";
-import type { Lead } from "~/components/lead.tsx";
 import { Composer, ThreadView } from "~/components/mail.tsx";
-import { inOutreach, isDue, LeadSide, OutreachSide, setAside, useTouches } from "~/components/outreach.tsx";
+import {
+  inOutreach,
+  isDue,
+  LeadSide,
+  OutreachSide,
+  setAside,
+  useTouches,
+  type Winning,
+} from "~/components/outreach.tsx";
 import { useDelete, useSave } from "~/components/records.ts";
 import { Top, useShell } from "~/components/shell.tsx";
 import { SiteTab } from "~/components/site.tsx";
@@ -107,7 +114,7 @@ function CompanyPage() {
   useEffect(() => {
     if (slug && slug !== key) void navigate({ params: { id: slug }, search: (now) => now, replace: true });
   }, [slug, key, navigate]);
-  const touches = useTouches((record.data?.prospect as Lead | null | undefined) ?? null);
+  const touches = useTouches(record.data?.company ?? null);
   const company = useSave("companies");
   const deal = useSave("deals");
   const remove = useDelete("companies", "Company deleted", () => void navigate({ to: "/app/companies" }));
@@ -132,9 +139,8 @@ function CompanyPage() {
     );
   const c = r.company;
   // While a company is still being won, the side of its page leads with that work.
-  const lead = r.prospect as Lead | null;
-  const winning = inOutreach(lead);
-  const due = winning && !!lead && isDue(lead);
+  const winning = inOutreach(c);
+  const due = winning && isDue(c);
   const save = (field: string) => (value: string) => company.mutate({ id, values: { [field]: value || null } });
   const contacts = [...r.people, ...(c.email ? [{ name: c.name, email: c.email }] : [])];
   const shared = r.designs.find((p) => p.sharedVersion !== null);
@@ -175,11 +181,11 @@ function CompanyPage() {
               {/* While an outreach email is due, writing it is the one thing to do here. */}
               <Button
                 icon={<Mail />}
-                look={due ? "primary" : "plain"}
+                look={due && c.email ? "primary" : "plain"}
                 className="flex-1"
                 onClick={() => void navigate({ search: { tab: "email", write: true } })}
               >
-                {due ? (lead.touches === 0 ? "Write the first email" : "Write a follow-up") : "Email"}
+                {due && c.email ? (c.touches === 0 ? "Write the first email" : "Write a follow-up") : "Email"}
               </Button>
               <Button aria-label="New task" icon={<CheckSquare />} onClick={() => create("tasks", id)} />
               <Button
@@ -221,14 +227,17 @@ function CompanyPage() {
               </Menu>
             </div>
           </div>
-          {lead && (winning || setAside(lead)) && (
+          {(winning || setAside(c)) && (
             <Section title="Outreach">
-              <OutreachSide lead={lead} designs={r.designs} />
+              <OutreachSide lead={c} designs={r.designs} />
             </Section>
           )}
           <Section title="Details">
             <Row label="Known as">
               <Editable label="Known as" value={c.knownAs} placeholder="Same as the name" onSave={save("knownAs")} />
+            </Row>
+            <Row label="Write to">
+              <Editable label="Write to" value={c.contactName} placeholder="Nobody yet" onSave={save("contactName")} />
             </Row>
             <Row label="Status">
               <Pick label="Status" value={c.status} options={COMPANY_STATUS} onPick={save("status")} />
@@ -313,9 +322,9 @@ function CompanyPage() {
             })}
             {r.deals.length === 0 && <p className="text-sm text-muted">No deals yet.</p>}
           </Section>
-          {lead && (
+          {r.prospect && (
             <Section title="Lead">
-              <LeadSide lead={lead} />
+              <LeadSide lead={r.prospect} />
             </Section>
           )}
         </aside>
@@ -359,10 +368,10 @@ function CompanyPage() {
                 onOpen={(to) => void navigate({ search: { tab: "email", ...(to ? { thread: to } : {}) } })}
                 onCompose={() => void navigate({ search: { tab: "email", write: true } })}
                 writing={write ? contacts : undefined}
-                lead={due && lead ? lead : undefined}
+                lead={due ? c : undefined}
                 templates={mailTemplates({
                   company: c.knownAs ?? c.name,
-                  contactName: r.people[0]?.name ?? r.prospect?.contactName,
+                  contactName: r.people[0]?.name ?? c.contactName,
                   senderName: r.sender,
                   phone: r.phone,
                   portalUrl: r.portalUrl,
@@ -548,8 +557,8 @@ function EmailTab({
   lead,
   templates,
 }: {
-  /** The lead an outreach email is due to, which the new email then starts from. */
-  lead: Lead | undefined;
+  /** The company, while an outreach email is due to it, which the new email then starts from. */
+  lead: Winning | undefined;
   record: CompanyRecord;
   thread: string | undefined;
   onOpen: (id?: string) => void;

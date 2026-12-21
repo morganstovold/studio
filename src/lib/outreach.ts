@@ -170,8 +170,9 @@ export interface NextStep {
 }
 
 export function nextStep(
-  lead: {
-    status: string | null;
+  company: {
+    /** Where its outreach stands. Empty for a company that is not being won that way. */
+    outreach: string | null;
     touches: number;
     nextTouchAt: number | null;
     email: string | null;
@@ -180,16 +181,17 @@ export function nextStep(
   },
   now = Date.now(),
 ): NextStep | null {
-  if (lead.status === "contacted" && (lead.touches >= 3 || (lead.nextTouchAt ?? 0) > now))
-    return lead.nextTouchAt
-      ? { kind: "waiting", label: "Waiting for a reply", at: lead.nextTouchAt }
+  const c = company;
+  if (c.outreach === "contacted" && (c.touches >= 3 || (c.nextTouchAt ?? 0) > now))
+    return c.nextTouchAt
+      ? { kind: "waiting", label: "Waiting for a reply", at: c.nextTouchAt }
       : { kind: "waiting", label: "Waiting for a reply" };
-  if (lead.status === "not_now") return { kind: "aside", label: "Set aside" };
-  if (lead.status !== "queued" && lead.status !== "contacted") return null;
-  if (lead.touches > 0) return { kind: "todo", label: "Follow up" };
-  if (!lead.email) return { kind: "todo", label: "Find an email, or call" };
-  if (lead.design === 2) return { kind: "todo", label: "Send the first email" };
-  if (lead.design === 1) return { kind: "todo", label: "Share the design" };
+  if (c.outreach === "not_now") return { kind: "aside", label: "Set aside" };
+  if (c.outreach !== "queued" && c.outreach !== "contacted") return null;
+  if (c.touches > 0) return { kind: "todo", label: "Follow up" };
+  if (!c.email) return { kind: "todo", label: "Find an email, or call" };
+  if (c.design === 2) return { kind: "todo", label: "Send the first email" };
+  if (c.design === 1) return { kind: "todo", label: "Share the design" };
   return { kind: "todo", label: "Send the first email, or make a design" };
 }
 

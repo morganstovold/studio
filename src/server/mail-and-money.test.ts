@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 
+import { eq } from "drizzle-orm";
 import type Stripe from "stripe";
 
 /** Enough of D1 for Drizzle, on top of a real SQLite database with the real migrations. */
@@ -120,6 +121,8 @@ async function receive(m: Omit<Fake, "id"> & { id?: string }) {
 let lead = "";
 let company = "";
 const prospect = () => find.getProspect(lead);
+/** The company the lead became, which is where its outreach is kept. */
+const won = async () => (await core.db().select().from(t.companies).where(eq(t.companies.id, company)))[0]!;
 const deal = async () => (await core.db().select().from(t.deals))[0]!;
 
 beforeEach(async () => {
@@ -148,7 +151,7 @@ beforeEach(async () => {
   company = await find.promote(lead);
 });
 
-const outreach = () => find.sendOutreach(lead, "A website for Harbor Pantry", "Hi Dana, would a call help?");
+const outreach = () => find.sendOutreach(company, "A website for Harbor Pantry", "Hi Dana, would a call help?");
 const reply = (body: string, more: Partial<Fake> = {}) =>
   receive({ threadId: "t-sent1", from: "Dana Reyes <dana@harbor.example>", to: ME, body, ...more });
 
@@ -160,7 +163,9 @@ describe("outreach", () => {
     );
     expect(body).toContain("PO Box 1, Benicia");
     expect(body).toContain("no thanks");
-    expect(await prospect()).toMatchObject({ status: "contacted", touches: 1 });
+    expect(await won()).toMatchObject({ outreach: "contacted", touches: 1 });
+    // The lead only says that it became a company.
+    expect(await prospect()).toMatchObject({ status: "company", touches: 0, companyId: company });
     // Nothing has come back yet, so there is no deal.
     expect(await core.db().select().from(t.deals)).toHaveLength(0);
     expect(await core.db().select().from(t.threads)).toMatchObject([{ companyId: company, lastDirection: "out" }]);
@@ -206,11 +211,59 @@ describe("outreach", () => {
   });
 });
 
+describe("a lead that became a company", () => {
+  test("starts with the first email to send, greets the lead's contact, and is made once", async () => {
+    expect(await won()).toMatchObject({ outreach: "queued", touches: 0, contactName: "Dana Reyes" });
+    expect(await find.promote(lead)).toBe(company);
+    expect(await core.db().select().from(t.companies)).toHaveLength(1);
+    expect((await find.draft(company, false)).body).toStartWith("Hi Dana,");
+  });
+  test("the email greets whoever the company says to write to", async () => {
+    await core.db().update(t.companies).set({ contactName: "Sam Ortiz", knownAs: "The Pantry" });
+    const made = await find.draft(company, false);
+    expect(made.body).toStartWith("Hi Sam,");
+    expect(made.subject).toContain("The Pantry");
+  });
+  test("a call counts as a touch, and three unanswered set it aside", async () => {
+    await find.logTouch(company, "call", "Left a message");
+    expect(await won()).toMatchObject({ outreach: "contacted", touches: 1 });
+    await outreach();
+    await outreach();
+    await find.retireQuiet();
+    expect((await won()).outreach).toBe("contacted");
+    await core
+      .db()
+      .update(t.companies)
+      .set({ nextTouchAt: Date.now() - 1 });
+    await find.retireQuiet();
+    expect(await won()).toMatchObject({ outreach: "not_now", nextTouchAt: null, touches: 3 });
+    await expect(outreach()).rejects.toThrow("set aside");
+  });
+  test("setting aside and putting back change the company and go on its timeline", async () => {
+    await outreach();
+    await find.setOutreach(company, "not_now");
+    expect(await won()).toMatchObject({ outreach: "not_now", nextTouchAt: null });
+    await find.setOutreach(company, "queued");
+    expect((await won()).outreach).toBe("queued");
+    const events = (await core.db().select().from(t.events)).filter((e) => ["blocked", "reopened"].includes(e.kind));
+    expect(events.map((e) => [e.kind, e.title]).toSorted()).toEqual([
+      ["blocked", "Set aside"],
+      ["reopened", "Put back in outreach"],
+    ]);
+    expect(events.every((e) => e.companyId === company)).toBe(true);
+  });
+  test("deleting the company leaves its lead set aside in the lead finder", async () => {
+    await find.releaseLeads([company]);
+    await core.db().delete(t.companies).where(eq(t.companies.id, company));
+    expect(await prospect()).toMatchObject({ status: "not_now", companyId: null });
+  });
+});
+
 describe("incoming mail", () => {
   test("a reply stops the follow-ups and moves the deal on", async () => {
     await outreach();
     await reply("Yes please, call me Thursday.");
-    expect(await prospect()).toMatchObject({ status: "replied", nextTouchAt: null });
+    expect(await won()).toMatchObject({ outreach: "replied", nextTouchAt: null });
     // The reply is what makes the deal, and it starts with no price.
     expect(await deal()).toMatchObject({ stage: "talking", monthly: 0, setup: 0 });
     expect((await core.db().select().from(t.threads))[0]).toMatchObject({ unread: true, lastDirection: "in" });
@@ -220,8 +273,9 @@ describe("incoming mail", () => {
     await outreach();
     await reply("No thanks, we are fine.");
     expect(await gmail.isSuppressed("Dana@harbor.example")).toBe(true);
-    expect(await prospect()).toMatchObject({ status: "not_now" });
+    expect(await won()).toMatchObject({ outreach: "not_now", nextTouchAt: null });
     expect(await core.db().select().from(t.deals)).toHaveLength(0);
+    await expect(find.setOutreach(company, "queued")).rejects.toThrow("asked not to be contacted");
   });
   test("our own footer quoted by Outlook is not a no", async () => {
     await outreach();
@@ -229,7 +283,7 @@ describe("incoming mail", () => {
       "Sounds good!\n\nFrom: Morgan <morgan@example.com>\nSent: Monday\nTo: Dana\n\nNot interested? Reply “no thanks” and I won't write again.",
     );
     expect(await gmail.isSuppressed("dana@harbor.example")).toBe(false);
-    expect((await prospect()).status).toBe("replied");
+    expect((await won()).outreach).toBe("replied");
     expect((await reply("Great. Not interested? Reply “no thanks” and I won't write again.")).added).toBe(1);
     expect(await gmail.isSuppressed("dana@harbor.example")).toBe(false);
   });
@@ -245,12 +299,13 @@ describe("incoming mail", () => {
       subject: "Delivery Status Notification (Delay)",
     });
     await reply("I am away", { auto: "auto-replied" });
-    expect((await prospect()).status).toBe("contacted");
+    expect((await won()).outreach).toBe("contacted");
     await reply("Address not found", {
       from: "mailer-daemon@googlemail.com",
       subject: "Delivery Status Notification (Failure)",
     });
     expect(await gmail.isSuppressed("dana@harbor.example")).toBe(true);
+    expect((await won()).outreach).toBe("not_now");
   });
   test("personal mail stays out, unless it is labelled CRM", async () => {
     expect((await receive({ threadId: "p", from: "friend@example.net", to: ME, body: "Dinner?" })).added).toBe(0);
@@ -338,6 +393,8 @@ describe("payments", () => {
       subscriptionStatus: "active",
     });
     expect((await deal()).stage).toBe("won");
+    // A paying client is no longer someone to chase.
+    expect((await won()).outreach).toBe("replied");
     expect((await core.db().select().from(t.events)).filter((e) => e.kind === "paid")).toHaveLength(1);
     stripeState.sub_1 = { id: "sub_1", status: "canceled" };
     await handle(

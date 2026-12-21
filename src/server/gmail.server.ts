@@ -263,24 +263,24 @@ async function keep(mail: Mail, me: Connection, labelled: boolean): Promise<bool
 /** What an incoming email changes: a reply stops the follow-ups, a no or a bounce blocks the address. */
 async function heard(companyId: string, email: string, subject: string, body: string, automatic: boolean) {
   const d = db();
-  const [prospect] = await d.select().from(prospects).where(eq(prospects.companyId, companyId));
-  if (!prospect) return;
-  const waiting = prospect.status === "contacted" || prospect.status === "queued";
+  const [company] = await d.select().from(companies).where(eq(companies.id, companyId));
+  // Only a company that came through outreach has follow-ups to stop.
+  if (!company?.outreach) return;
+  const waiting = company.outreach === "contacted" || company.outreach === "queued";
   if (BOUNCE.test(email)) {
     // "Delayed" means the server is still trying.
-    if (waiting && prospect.email && !/delay/i.test(subject)) {
-      await suppress(prospect.email, "Bounced");
-      await log(companyId, "blocked", `${prospect.email} bounced and is now blocked`, null, "Studio");
+    if (waiting && company.email && !/delay/i.test(subject)) {
+      await suppress(company.email, "Bounced");
+      await log(companyId, "blocked", `${company.email} bounced and is now blocked`, null, "Studio");
     }
     return;
   }
   // An out-of-office note is nobody's answer.
   if (automatic) return;
-  const [company] = await d.select({ status: companies.status }).from(companies).where(eq(companies.id, companyId));
   // Only from leads: a client who writes "don't email the old address" is not asking us to go away.
-  if (company?.status === "lead" && asksToStop(body)) {
+  if (company.status === "lead" && asksToStop(body)) {
     await suppress(email, "Asked us to stop");
-    if (prospect.email && waiting) await suppress(prospect.email, "Asked us to stop");
+    if (company.email && waiting) await suppress(company.email, "Asked us to stop");
     await log(companyId, "blocked", `${email} asked not to be contacted`, null, "Studio");
     await d
       .update(deals)
@@ -289,7 +289,7 @@ async function heard(companyId: string, email: string, subject: string, body: st
     return;
   }
   if (waiting) {
-    await d.update(prospects).set({ status: "replied", nextTouchAt: null }).where(eq(prospects.id, prospect.id));
+    await d.update(companies).set({ outreach: "replied", nextTouchAt: null }).where(eq(companies.id, companyId));
     // A reply is the start of a conversation, which is when a deal first exists.
     await firstDeal(companyId, "talking");
     await d
@@ -303,10 +303,15 @@ export async function suppress(email: string, reason: string) {
   const address = email.trim().toLowerCase();
   const d = db();
   await d.insert(suppressions).values({ email: address, reason }).onConflictDoNothing();
+  // A company being written to at that address is set aside, and so is a lead in the lead finder that has it.
+  await d
+    .update(companies)
+    .set({ outreach: "not_now", nextTouchAt: null })
+    .where(and(eq(sql`lower(${companies.email})`, address), inArray(companies.outreach, ["queued", "contacted"])));
   await d
     .update(prospects)
-    .set({ status: "not_now", nextTouchAt: null })
-    .where(and(eq(sql`lower(${prospects.email})`, address), inArray(prospects.status, ["new", "queued", "contacted"])));
+    .set({ status: "not_now" })
+    .where(and(eq(sql`lower(${prospects.email})`, address), eq(prospects.status, "new")));
 }
 
 export async function isSuppressed(email: string): Promise<boolean> {

@@ -36,6 +36,19 @@ export const companies = sqliteTable(
     revenue: integer(),
     description: text(),
     introducedBy: text(),
+    /** Who the first email greets. */
+    contactName: text(),
+    /**
+     * Where winning them by cold outreach stands: queued (first email to send), contacted, replied or not_now
+     * (set aside). Empty when that is not how they came: made by hand, an enquiry, a client.
+     */
+    outreach: text(),
+    touches: integer().notNull().default(0),
+    lastTouchAt: integer(),
+    nextTouchAt: integer(),
+    /** An outreach email Claude wrote, kept until it is sent. */
+    draftSubject: text(),
+    draftBody: text(),
     /** The name as it reads in Studio's own addresses. Given the first time the company is opened. */
     slug: text(),
     /** Unguessable address of the client's private page. Empty when it is switched off. */
@@ -430,9 +443,13 @@ export const prospects = sqliteTable(
     score: integer().notNull().default(0),
     /** good, unsure, small, large, modern or gone. See lib/score.ts. */
     fit: text().notNull().default("unsure"),
-    /** new, queued, contacted, replied, not_now */
+    /**
+     * new, not_now (not a fit, or set aside in the lead finder) or company (it is a company now, and nothing is
+     * left to do here). Outreach is kept on the company.
+     */
     status: text().notNull().default("new"),
     companyId: text().references(() => companies.id, { onDelete: "set null" }),
+    // No longer used: once a lead is a company, the company keeps the draft and the count of touches.
     draftSubject: text(),
     draftBody: text(),
     touches: integer().notNull().default(0),

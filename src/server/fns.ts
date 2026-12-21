@@ -92,6 +92,7 @@ const FIELDS = {
     revenue: z.number().int().nullable(),
     description: z.string().max(5000).nullable(),
     introducedBy: optional,
+    contactName: optional,
   }),
   people: z.object({ name: short.min(1), email: optional, phone: optional, title: optional, companyId: optional }),
   deals: z.object({
@@ -147,6 +148,7 @@ const NICE: Record<string, string> = {
   nextStepAt: "next step date",
   introducedBy: "introduced by",
   knownAs: "everyday name",
+  contactName: "who to write to",
   notifyEmail: "form email",
   byHand: "working by hand",
 };
@@ -229,12 +231,6 @@ export const updateRecord = createServerFn({ method: "POST" })
     if (!companyId) return;
     if (data.table === "companies" && "knownAs" in values && values.knownAs !== before!.knownAs)
       await renameAddress(companyId);
-    // A company has one email. Its lead keeps a copy, which is where outreach is sent, so the two move together.
-    if (data.table === "companies" && "email" in values && values.email !== before!.email)
-      await db()
-        .update(t.prospects)
-        .set({ email: (values.email as string | null) ?? null })
-        .where(eq(t.prospects.companyId, companyId));
     if (data.table === "deals" && values.stage && values.stage !== before!.stage) {
       await log(
         companyId,
@@ -273,6 +269,8 @@ export const deleteRecord = createServerFn({ method: "POST" })
       if (signed)
         throw new Problem("A company with a signed agreement cannot be deleted. Mark it as a past client instead.");
     }
+    // A deleted company's lead goes back to the lead finder as set aside, since it is no longer a company.
+    if (data.table === "companies") await find.releaseLeads(data.ids);
     const table = TABLES[data.table] as typeof t.companies;
     await db().delete(table).where(inArray(table.id, data.ids));
   });
@@ -293,13 +291,6 @@ export const listCompanies = createServerFn({ method: "GET" })
           string | null
         >`(select stage from deals where deals.companyId = companies.id order by deals.updatedAt desc limit 1)`,
         lastAt: sql<number | null>`(select max(createdAt) from events where events.companyId = companies.id)`,
-        // The lead this company came from, for what to do next to win it.
-        leadStatus: sql<string | null>`(select status from prospects where prospects.companyId = companies.id limit 1)`,
-        touches: sql<number | null>`(select touches from prospects where prospects.companyId = companies.id limit 1)`,
-        nextTouchAt: sql<
-          number | null
-        >`(select nextTouchAt from prospects where prospects.companyId = companies.id limit 1)`,
-        leadEmail: sql<string | null>`(select email from prospects where prospects.companyId = companies.id limit 1)`,
         // 2: a design they can open. 1: a design only you can see. Nothing: none yet.
         design: sql<
           number | null
@@ -309,11 +300,12 @@ export const listCompanies = createServerFn({ method: "GET" })
       })
       .from(t.companies)
       .orderBy(desc(t.companies.updatedAt));
-    return rows.map(({ company, leadStatus, touches, nextTouchAt, leadEmail, design, ...more }) => ({
+    return rows.map(({ company, design, ...more }) => ({
       ...company,
       portalToken: undefined,
       ...more,
-      next: nextStep({ status: leadStatus, touches: touches ?? 0, nextTouchAt, email: leadEmail, design }),
+      // What to do next to win it, from where its outreach stands.
+      next: nextStep({ ...company, design }),
     }));
   });
 
@@ -484,16 +476,12 @@ async function renameAddress(companyId: string) {
   const d = db();
   const [company] = await d.select().from(t.companies).where(eq(t.companies.id, companyId));
   if (!company) return;
-  const [lead] = await d
-    .select({ touches: t.prospects.touches })
-    .from(t.prospects)
-    .where(eq(t.prospects.companyId, companyId));
   const [thread] = await d
     .select({ id: t.threads.id })
     .from(t.threads)
     .where(eq(t.threads.companyId, companyId))
     .limit(1);
-  if (thread || (lead?.touches ?? 0) > 0) return;
+  if (thread || company.touches > 0) return;
   const base = slugOf(company.knownAs ?? company.name);
   const others = await d
     .select({ slug: t.companies.slug })
@@ -722,7 +710,7 @@ export const getHome = createServerFn({ method: "GET" })
         .where(inArray(t.deals.stage, OPEN_STAGES)),
       d
         .select({ n: sql<number>`count(*)` })
-        .from(t.prospects)
+        .from(t.companies)
         .where(dueToday()),
       d
         .select({
@@ -768,7 +756,7 @@ export const getCounts = createServerFn({ method: "GET" })
     const n = { n: sql<number>`count(*)` };
     const [[inbox], [queue], [changes], [tasks], [enquiries]] = await Promise.all([
       d.select(n).from(t.threads).where(eq(t.threads.unread, true)),
-      d.select(n).from(t.prospects).where(dueToday()),
+      d.select(n).from(t.companies).where(dueToday()),
       d.select(n).from(t.changeRequests).where(eq(t.changeRequests.status, "new")),
       d
         .select(n)
@@ -822,10 +810,11 @@ export const intakeCheck = createServerFn({ method: "GET" }).handler(async () =>
 // ── Lead finder ──────────────────────────────────────────────────────────────────────────────────
 
 function dueToday(): SQL {
-  // New leads, and ones with no reply after the wait: a reminder to call, visit or write again.
+  // Companies with a first email to send, and ones with no reply after the wait: a reminder to call, visit or
+  // write again.
   return or(
-    eq(t.prospects.status, "queued"),
-    and(eq(t.prospects.status, "contacted"), lt(t.prospects.touches, 3), lte(t.prospects.nextTouchAt, Date.now())),
+    eq(t.companies.outreach, "queued"),
+    and(eq(t.companies.outreach, "contacted"), lt(t.companies.touches, 3), lte(t.companies.nextTouchAt, Date.now())),
   )!;
 }
 
@@ -842,7 +831,8 @@ const filters = z.object({
   kind: z.enum(["any", "charity", "business"]).default("any"),
   /** How big the organization looks from its own website. */
   size: z.enum(["any", "small", "established", "large"]).default("any"),
-  status: z.enum(["new", "not_now", "working"]).default("new"),
+  /** new, not_now (set aside) or company (it is a company now). */
+  status: z.enum(["new", "not_now", "company"]).default("new"),
   page: z.number().int().min(0).max(1000).default(0),
 });
 export type LeadFilters = z.infer<typeof filters>;
@@ -855,7 +845,7 @@ function leadsWhere(f: LeadFilters) {
   const shown = f.size === "large" ? ["good", "large"] : f.size === "small" ? ["good", "small"] : ["good"];
   return and(
     f.kind === "any" ? undefined : eq(p.kind, f.kind),
-    f.status === "working" ? inArray(p.status, ["queued", "contacted", "replied"]) : eq(p.status, f.status),
+    eq(p.status, f.status),
     f.text ? like(p.name, `%${f.text.replace(/[%_]/g, "")}%`) : undefined,
     f.cities.length ? inArray(p.city, f.cities) : undefined,
     f.categories.length
@@ -867,7 +857,7 @@ function leadsWhere(f: LeadFilters) {
     f.website === "unknown" ? and(isNull(p.audit), sql`${p.websiteStatus} <> 'none'`) : undefined,
     f.website === "dated" ? eq(p.fit, "good") : undefined,
     f.size === "any" ? undefined : f.size === "small" ? inArray(size, ["tiny", "small"]) : eq(size, f.size),
-    // Once someone is in outreach or set aside, hiding them by size would only make them hard to find.
+    // Once someone is a company or set aside, hiding them by size would only make them hard to find.
     f.status !== "new" || f.fit === "any"
       ? undefined
       : f.fit === "best"
@@ -984,7 +974,8 @@ const lead = z.object({
   phone: optional,
   contactName: optional,
   introducedBy: optional,
-  status: z.enum(["new", "queued", "not_now"]),
+  /** A lead becomes a company by being added to outreach, never by a change here. */
+  status: z.enum(["new", "not_now"]),
   name: short.min(1),
   city: optional,
   kind: z.enum(["charity", "business"]),
@@ -1029,21 +1020,9 @@ export const updateProspect = createServerFn({ method: "POST" })
     }
     if (values.websiteStatus === "none")
       Object.assign(values, { website: null, host: null, audit: null, checkNote: null });
-    if (values.status === "queued" && before.email && (await gmail.isSuppressed(before.email)))
-      throw new Problem("This address asked not to be contacted, or it bounced.");
+    // A lead that is a company stays one. Setting it aside is done on the company.
+    if (before.companyId) delete values.status;
     await db().update(t.prospects).set(values).where(eq(t.prospects.id, data.id));
-    // The other half of the same rule: changing where outreach goes changes the company's email with it.
-    if (values.email !== undefined && values.email !== before.email && before.companyId)
-      await db()
-        .update(t.companies)
-        .set({ email: values.email ?? null, updatedAt: Date.now() })
-        .where(eq(t.companies.id, before.companyId));
-    // Setting a company aside, or putting it back, goes on its timeline, so the page says why nothing is due.
-    if (before.companyId && values.status && values.status !== before.status) {
-      if (values.status === "not_now")
-        await log(before.companyId, "blocked", "Set aside", "No outreach is due until you put it back.");
-      else if (before.status === "not_now") await log(before.companyId, "reopened", "Put back in outreach");
-    }
     await find.rescore(data.id);
   });
 
@@ -1073,21 +1052,22 @@ export const getQueue = createServerFn({ method: "GET" })
     const [due, waiting, sent, me, google] = await Promise.all([
       d
         .select()
-        .from(t.prospects)
+        .from(t.companies)
         .where(dueToday())
-        .orderBy(sql`${t.prospects.status} = 'queued'`, desc(t.prospects.score))
+        // Follow-ups first, then first emails, each with the one touched longest ago on top.
+        .orderBy(sql`${t.companies.outreach} = 'queued'`, asc(t.companies.updatedAt))
         .limit(100),
       d
         .select()
-        .from(t.prospects)
-        .where(and(eq(t.prospects.status, "contacted"), gt(t.prospects.nextTouchAt, Date.now())))
-        .orderBy(asc(t.prospects.nextTouchAt))
+        .from(t.companies)
+        .where(and(eq(t.companies.outreach, "contacted"), gt(t.companies.nextTouchAt, Date.now())))
+        .orderBy(asc(t.companies.nextTouchAt))
         .limit(100),
       find.sentToday(),
       profile(),
       gmail.connection(),
     ]);
-    const ids = due.map((p) => p.companyId).filter((c) => c !== null);
+    const ids = due.map((c) => c.id);
     const ready = ids.length
       ? await d
           .select({
@@ -1105,8 +1085,9 @@ export const getQueue = createServerFn({ method: "GET" })
           .orderBy(asc(t.prototypes.createdAt))
       : [];
     return {
-      due,
-      waiting,
+      // Without the key to their private page, which no list needs.
+      due: due.map((c) => ({ ...c, portalToken: undefined })),
+      waiting: waiting.map((c) => ({ ...c, portalToken: undefined })),
       sent,
       limit: me.dailyLimit,
       address: me.address,
@@ -1121,6 +1102,13 @@ export const getQueue = createServerFn({ method: "GET" })
     };
   });
 
+/** Sets a company aside, or puts it back to be written to. */
+export const setOutreach = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(z.object({ companyId: z.string(), state: z.enum(["queued", "not_now"]) }))
+  .handler(({ data }) => find.setOutreach(data.companyId, data.state));
+
+// These three take the company's id.
 export const draftOutreach = createServerFn({ method: "POST" })
   .middleware([owner])
   .validator(z.object({ id: z.string(), claude: z.boolean() }))

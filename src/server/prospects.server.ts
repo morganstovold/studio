@@ -492,7 +492,10 @@ export async function discover(id: string): Promise<{ note: string }> {
   return { note: value.note };
 }
 
-/** Moves a lead into the CRM: a company, a person when we know a name, and a deal. Safe to repeat. */
+/**
+ * Moves a lead into the CRM: a company, and a person when we know a name. From here on the company keeps
+ * everything about winning it, and the lead is only what the lead finder found. Safe to repeat.
+ */
 export async function promote(id: string): Promise<string> {
   const p = await getProspect(id);
   if (p.companyId) return p.companyId;
@@ -513,6 +516,8 @@ export async function promote(id: string): Promise<string> {
       category: categoryOf(p) ?? null,
       revenue: p.revenue,
       introducedBy: p.introducedBy,
+      contactName: p.contactName,
+      outreach: "queued",
     }),
     d.insert(events).values({
       companyId,
@@ -520,16 +525,47 @@ export async function promote(id: string): Promise<string> {
       title: "Added from the lead finder",
       detail: `Score ${p.score} out of 100`,
     }),
-    d.update(prospects).set({ companyId, status: "queued" }).where(eq(prospects.id, id)),
+    d.update(prospects).set({ companyId, status: "company" }).where(eq(prospects.id, id)),
   ]);
   if (p.contactName) await d.insert(people).values({ name: p.contactName, email: p.email, phone: p.phone, companyId });
   return companyId;
 }
 
+/**
+ * Deleted companies leave their leads behind in the lead finder, set aside. Call it before the delete, while
+ * the leads still say which company they became.
+ */
+export async function releaseLeads(companyIds: readonly string[]): Promise<void> {
+  await db()
+    .update(prospects)
+    .set({ status: "not_now" })
+    .where(inArray(prospects.companyId, [...companyIds]));
+}
+
+type Company = typeof companies.$inferSelect;
+
+async function getCompany(id: string): Promise<Company> {
+  const [row] = await db().select().from(companies).where(eq(companies.id, id));
+  return found(row, "That company");
+}
+
+/** Sets a company aside, or puts it back to be written to. Either way it goes on the timeline, so the page says why. */
+export async function setOutreach(companyId: string, state: "queued" | "not_now"): Promise<void> {
+  const c = await getCompany(companyId);
+  if (state === "queued" && c.email && (await isSuppressed(c.email)))
+    throw new Problem("This address asked not to be contacted, or it bounced.");
+  await db()
+    .update(companies)
+    .set(state === "not_now" ? { outreach: state, nextTouchAt: null } : { outreach: state })
+    .where(eq(companies.id, companyId));
+  if (state === "not_now") await log(companyId, "blocked", "Set aside", "No outreach is due until you put it back.");
+  else await log(companyId, "reopened", "Put back in outreach");
+}
+
 /** The address to send, once a version has been approved to share. */
-async function prototypeUrl(companyId: string | null): Promise<string | null> {
+async function prototypeUrl(companyId: string): Promise<string | null> {
   // Before Studio is online its links open on this computer only, so never put one in an email.
-  if (!companyId || onlyHere(APP_URL())) return null;
+  if (onlyHere(APP_URL())) return null;
   const [one] = await db()
     .select({ token: prototypes.token, slug: companies.slug })
     .from(prototypes)
@@ -546,37 +582,41 @@ async function prototypeUrl(companyId: string | null): Promise<string | null> {
   return one ? previewUrl(one.slug, one.token) : null;
 }
 
-export async function draft(id: string, useClaude: boolean): Promise<{ subject: string; body: string }> {
-  const p = await getProspect(id);
+/** Writes the outreach email for a company. */
+export async function draft(companyId: string, useClaude: boolean): Promise<{ subject: string; body: string }> {
+  const c = await getCompany(companyId);
   const me = await profile();
-  const url = await prototypeUrl(p.companyId);
-  // An email uses the name people call them by, when you have given one.
-  const [company] = p.companyId
-    ? await db().select({ knownAs: companies.knownAs }).from(companies).where(eq(companies.id, p.companyId))
-    : [];
+  const url = await prototypeUrl(c.id);
+  // What the lead finder learned about their website, when that is where they came from.
+  const [lead] = await db()
+    .select({ websiteStatus: prospects.websiteStatus, audit: prospects.audit })
+    .from(prospects)
+    .where(eq(prospects.companyId, c.id))
+    .limit(1);
   const shared = {
-    name: company?.knownAs ?? p.name,
-    contactName: p.contactName,
-    charity: p.kind === "charity",
-    introducedBy: p.introducedBy,
-    websiteStatus: p.websiteStatus,
-    audit: p.audit,
+    // An email uses the name people call them by, when you have given one.
+    name: c.knownAs ?? c.name,
+    contactName: c.contactName,
+    charity: c.kind === "charity",
+    introducedBy: c.introducedBy,
+    websiteStatus: lead?.websiteStatus ?? (c.website ? "found" : "none"),
+    audit: lead?.audit ?? null,
     conceptUrl: url,
     senderName: me.sender,
     studio: me.studio,
     about: me.about ?? "",
-    touch: p.touches,
+    touch: c.touches,
   };
   const made =
     useClaude && (await claudeReady())
-      ? (await writeOutreach({ ...shared, category: categoryOf(p), city: p.city, website: p.website })).value
+      ? (await writeOutreach({ ...shared, category: c.category ?? undefined, city: c.city, website: c.website })).value
       : plainDraft(shared);
   // Only a draft Claude wrote is kept. The plain one is free, so it is written fresh from the current settings each time.
   const keep = useClaude && (await claudeReady());
   await db()
-    .update(prospects)
+    .update(companies)
     .set({ draftSubject: keep ? made.subject : null, draftBody: keep ? made.body : null })
-    .where(eq(prospects.id, id));
+    .where(eq(companies.id, c.id));
   return made;
 }
 
@@ -588,21 +628,21 @@ export async function sentToday(): Promise<number> {
   return row?.n ?? 0;
 }
 
-async function touched(p: Prospect, companyId: string, kind: string, title: string, detail: string) {
+async function touched(c: Company, kind: string, title: string, detail: string) {
   const d = db();
-  const touches = p.touches + 1;
+  const touches = c.touches + 1;
   await d
-    .update(prospects)
+    .update(companies)
     .set({
-      status: "contacted",
+      outreach: "contacted",
       touches,
       lastTouchAt: Date.now(),
-      // After the last follow-up, one more wait gives them time to answer before the lead is set aside.
+      // After the last follow-up, one more wait gives them time to answer before the company is set aside.
       nextTouchAt: Date.now() + FOLLOW_UP_DAYS * DAY,
       draftSubject: null,
       draftBody: null,
     })
-    .where(eq(prospects.id, p.id));
+    .where(eq(companies.id, c.id));
   await d
     .update(deals)
     .set({
@@ -611,66 +651,63 @@ async function touched(p: Prospect, companyId: string, kind: string, title: stri
       nextStep: touches >= MAX_TOUCHES ? "Wait for a reply" : "Follow up",
       nextStepAt: Date.now() + FOLLOW_UP_DAYS * DAY,
     })
-    .where(and(eq(deals.companyId, companyId), inArray(deals.stage, ["lead", "concept", "contacted"])));
-  await log(companyId, kind, title, detail);
+    .where(and(eq(deals.companyId, c.id), inArray(deals.stage, ["lead", "concept", "contacted"])));
+  await log(c.id, kind, title, detail);
 }
 
-/** One email to one lead, sent because the owner pressed Send. */
-export async function sendOutreach(id: string, subject: string, body: string): Promise<void> {
-  const p = await getProspect(id);
+/** One email to one company, sent because the owner pressed Send. */
+export async function sendOutreach(companyId: string, subject: string, body: string): Promise<void> {
+  const c = await getCompany(companyId);
   const me = await profile();
-  if (!p.email) throw new Problem("This lead has no email address. Call or visit instead.");
-  if (p.status === "replied") throw new Problem("They already replied. Carry on from the inbox.");
-  if (p.status === "not_now") throw new Problem("This lead is set aside. Put it back in the queue first.");
-  if (p.touches >= MAX_TOUCHES) throw new Problem("You have written three times. Leave it there.");
+  if (!c.email) throw new Problem("This company has no email address. Call or visit instead.");
+  // A company made by hand, or one that already pays, was never in outreach, so nothing here is due to it.
+  if (!c.outreach) throw new Problem("This company is not in outreach. Write to it from Emails instead.");
+  if (c.outreach === "replied") throw new Problem("They already replied. Carry on from the inbox.");
+  if (c.outreach === "not_now") throw new Problem("This company is set aside. Put it back in outreach first.");
+  if (c.touches >= MAX_TOUCHES) throw new Problem("You have written three times. Leave it there.");
   if (!me.address.trim())
     throw new Problem("Add your postal address in Settings. The law requires it on first-contact email.");
-  if (await isSuppressed(p.email)) throw new Problem("This address asked not to be contacted, or it bounced.");
+  if (await isSuppressed(c.email)) throw new Problem("This address asked not to be contacted, or it bounced.");
   if ((await sentToday()) >= me.dailyLimit)
     throw new Problem(`You have reached your limit of ${me.dailyLimit} outreach emails in 24 hours.`);
   if (/\[[^\]]+\]/.test(`${subject} ${body}`)) throw new Problem("There is still a note in [brackets] to fill in.");
-  const companyId = await promote(id);
   await send({
-    to: p.email,
+    to: c.email,
     subject,
     body: body.trim() + footer(me.sender, me.address, [me.phone, me.website]),
     fromName: me.sender,
   });
   await touched(
-    p,
-    companyId,
+    c,
     "outreach_email",
-    `Sent ${p.touches === 0 ? "the first email" : `follow-up ${p.touches}`} to ${p.email}`,
+    `Sent ${c.touches === 0 ? "the first email" : `follow-up ${c.touches}`} to ${c.email}`,
     subject,
   );
 }
 
-export async function logTouch(id: string, how: "call" | "visit", note: string): Promise<void> {
-  const p = await getProspect(id);
-  const companyId = await promote(id);
-  await touched(p, companyId, how, how === "call" ? "Called" : "Visited", note);
+export async function logTouch(companyId: string, how: "call" | "visit", note: string): Promise<void> {
+  await touched(await getCompany(companyId), how, how === "call" ? "Called" : "Visited", note);
 }
 
-/** Sets aside leads that never answered. Runs with the mail check. */
+/** Sets aside companies that never answered. Runs with the mail check. */
 export async function retireQuiet(): Promise<void> {
   const d = db();
   const quiet = await d
-    .select()
-    .from(prospects)
+    .select({ id: companies.id })
+    .from(companies)
     .where(
       and(
-        eq(prospects.status, "contacted"),
-        sql`${prospects.touches} >= ${MAX_TOUCHES}`,
-        lte(prospects.nextTouchAt, Date.now()),
+        eq(companies.outreach, "contacted"),
+        sql`${companies.touches} >= ${MAX_TOUCHES}`,
+        lte(companies.nextTouchAt, Date.now()),
       ),
     );
-  for (const p of quiet) {
-    await d.update(prospects).set({ status: "not_now", nextTouchAt: null }).where(eq(prospects.id, p.id));
-    if (!p.companyId) continue;
+  for (const c of quiet) {
+    await d.update(companies).set({ outreach: "not_now", nextTouchAt: null }).where(eq(companies.id, c.id));
     await d
       .update(deals)
       .set({ stage: "not_now", nextStep: null, nextStepAt: null })
-      .where(and(eq(deals.companyId, p.companyId), eq(deals.stage, "contacted")));
-    await log(p.companyId, "stage", "Set aside after no reply", null, "Studio");
+      .where(and(eq(deals.companyId, c.id), eq(deals.stage, "contacted")));
+    await log(c.id, "stage", "Set aside after no reply", null, "Studio");
   }
 }

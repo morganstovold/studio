@@ -49,7 +49,10 @@ export function LeadFacts({
 }: {
   lead: Lead;
   claude: boolean;
-  /** Shown on the company's own page, where a link to it would lead nowhere. */
+  /**
+   * Shown on the company's own page: a link to it would lead nowhere, and who to write to is kept on the company,
+   * so only the score, the website grade and where the lead came from are left.
+   */
   inCompany?: boolean;
 }) {
   const s = score(lead);
@@ -94,11 +97,12 @@ export function LeadFacts({
             Not a fit
           </Button>
         )}
-        {lead.status === "not_now" && (
-          <Button icon={<RotateCcw />} onClick={() => save.mutate({ status: lead.companyId ? "queued" : "new" })}>
+        {lead.status === "not_now" && !lead.companyId && (
+          <Button icon={<RotateCcw />} onClick={() => save.mutate({ status: "new" })}>
             Put back
           </Button>
         )}
+        {lead.status === "company" && <Tag tone="green">A company</Tag>}
         {lead.companyId && !inCompany && (
           <ButtonLink to={`/app/companies/${addressOf(lead.companyId)}`}>Open company</ButtonLink>
         )}
@@ -230,8 +234,9 @@ export function LeadFacts({
         )}
       </section>
 
-      <section>
-        <h3 className="mb-2 text-sm font-semibold">{inCompany ? "Outreach goes to" : "Contact"}</h3>
+      {/* Once it is a company, who to write to is kept there, so there is one email address and not two. */}
+      <section className={inCompany || lead.status === "company" ? "hidden" : undefined}>
+        <h3 className="mb-2 text-sm font-semibold">Contact</h3>
         <dl className="space-y-0.5">
           {text("contactName", "Person")}
           {text("email", "Email")}

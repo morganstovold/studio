@@ -8,7 +8,7 @@ import { load } from "~/lib/queries.ts";
 import { draftOutreach, draftReply, getThread, sendEmail, sendOutreach, updateThread } from "~/server/fns.ts";
 
 import { CompanyPicker, CreateRecord } from "./create.tsx";
-import type { Lead } from "./lead.tsx";
+import type { Winning } from "./outreach.tsx";
 import { Avatar, Button, cx, Failed, Input, Leaving, Loading, Modal, Popover, Tag, toast, useAct } from "./ui.tsx";
 
 /** A file picked to send, already read. */
@@ -170,10 +170,11 @@ export function Composer({
 }: {
   company: string;
   /**
-   * The lead this company came from, while an outreach email is due. The composer then starts from that email, which
-   * goes out with your postal address and the way to opt out, counts toward the day's limit and plans the follow-up.
+   * Where winning this company stands, while an outreach email is due. The composer then starts from that email,
+   * which goes out with your postal address and the way to opt out, counts toward the day's limit and plans the
+   * follow-up.
    */
-  lead?: Lead;
+  lead?: Winning;
   people: readonly { name: string; email: string | null }[];
   /** Emails to start from. Picking one fills the subject and message, which stay yours to change. */
   templates?: readonly MailTemplate[];
@@ -228,7 +229,7 @@ export function Composer({
         : !q.address
           ? "Add your postal address in Settings. It is required on first-contact email."
           : !lead.email
-            ? "This lead has no email address. Add one under Lead on this page, or call them."
+            ? "This company has no email address. Add one under Details on this page, or call them."
             : q.sent >= q.limit
               ? "You have reached today's limit."
               : undefined;

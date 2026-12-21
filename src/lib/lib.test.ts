@@ -11,7 +11,7 @@ import { intakeNote, pictureType, readIntake, webAddress } from "./intake.ts";
 import { csvLine, irsReader } from "./irs.ts";
 import { KIT_GUIDE, withKit, withoutKit } from "./kit.ts";
 import { faultsIn } from "./look.ts";
-import { asksToStop, footer, mailTemplates, plainDraft, slugOf } from "./outreach.ts";
+import { asksToStop, footer, mailTemplates, nextStep, plainDraft, slugOf } from "./outreach.ts";
 import { packOf } from "./pack.ts";
 import { BUSINESS, categoryFor, type Place, plainName, sift } from "./places.ts";
 import { dueToday, eachMonth, savedEachMonth, slugFrom, slugProblem, standard, termsOf } from "./plans.ts";
@@ -228,6 +228,26 @@ describe("IRS list", () => {
 });
 
 describe("outreach", () => {
+  test("the next step comes from where the company's outreach stands", () => {
+    const company = { outreach: "queued", touches: 0, nextTouchAt: null, email: "a@b.example", design: null };
+    const at = 1_000;
+    // Not being won by outreach: made by hand, an enquiry, a client.
+    expect(nextStep({ ...company, outreach: null }, at)).toBeNull();
+    expect(nextStep({ ...company, outreach: "replied" }, at)).toBeNull();
+    expect(nextStep(company, at)).toEqual({ kind: "todo", label: "Send the first email, or make a design" });
+    expect(nextStep({ ...company, design: 2 }, at)?.label).toBe("Send the first email");
+    expect(nextStep({ ...company, design: 1 }, at)?.label).toBe("Share the design");
+    expect(nextStep({ ...company, email: null }, at)?.label).toBe("Find an email, or call");
+    const contacted = { ...company, outreach: "contacted", touches: 1 };
+    expect(nextStep({ ...contacted, nextTouchAt: 2_000 }, at)).toEqual({
+      kind: "waiting",
+      label: "Waiting for a reply",
+      at: 2_000,
+    });
+    expect(nextStep({ ...contacted, nextTouchAt: 500 }, at)).toEqual({ kind: "todo", label: "Follow up" });
+    expect(nextStep({ ...contacted, touches: 3, nextTouchAt: 500 }, at)?.kind).toBe("waiting");
+    expect(nextStep({ ...company, outreach: "not_now" }, at)).toEqual({ kind: "aside", label: "Set aside" });
+  });
   test("hears a no, but not in our own quoted text", () => {
     expect(asksToStop("No thanks, we have someone.")).toBe(true);
     expect(asksToStop("Please don’t email us again")).toBe(true);

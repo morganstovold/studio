@@ -80,9 +80,9 @@ const WEBSITE = [
   { value: "unknown", label: "Not graded" },
 ] as const;
 const STATUS = [
-  { value: "new", label: "Not contacted" },
-  { value: "working", label: "In outreach" },
+  { value: "new", label: "New" },
   { value: "not_now", label: "Set aside" },
+  { value: "company", label: "A company" },
 ] as const;
 const REVENUE = [50_000, 100_000, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
 
@@ -407,9 +407,11 @@ function LeadsPage() {
                     {checking ?? `Grade ${checkable.length}${d.claude ? " with Claude" : ""}`}
                   </Button>
                 )}
-                <Button look="primary" busy={queue.isPending} onClick={() => queue.mutate([...selected])}>
-                  Add to outreach
-                </Button>
+                {f.status !== "company" && (
+                  <Button look="primary" busy={queue.isPending} onClick={() => queue.mutate([...selected])}>
+                    Add to outreach
+                  </Button>
+                )}
               </SelectionBar>
             )}
           </div>

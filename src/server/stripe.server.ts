@@ -1,7 +1,7 @@
 import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { Stripe } from "stripe";
 
-import { companies, deals, invoices, prospects, quotes } from "../db/schema.ts";
+import { companies, deals, invoices, quotes } from "../db/schema.ts";
 import { PLANS, type Terms } from "../lib/plans.ts";
 import { credential, has, isLive } from "./connections.server.ts";
 import { APP_URL, db, firstDeal, found, log, Problem } from "./core.server.ts";
@@ -173,9 +173,9 @@ export async function handle(event: Stripe.Event): Promise<void> {
         .where(and(eq(deals.companyId, companyId), notInArray(deals.stage, ["won"])));
       // A paying client is no longer someone to write to or chase, so they leave the outreach queue.
       await d
-        .update(prospects)
-        .set({ status: "replied", nextTouchAt: null })
-        .where(and(eq(prospects.companyId, companyId), inArray(prospects.status, ["queued", "contacted"])));
+        .update(companies)
+        .set({ outreach: "replied", nextTouchAt: null })
+        .where(and(eq(companies.id, companyId), inArray(companies.outreach, ["queued", "contacted"])));
       await log(companyId, "paid", "Subscription started", plan, "Stripe");
     } else if (before.subscriptionStatus !== now.status) {
       await log(companyId, "billing", `Subscription is ${now.status.replace("_", " ")}`, null, "Stripe");
