@@ -271,14 +271,14 @@ describe("outreach", () => {
     };
     const without = plainDraft({ ...d, conceptUrl: null });
     expect(without.body).not.toContain("made a preview");
-    expect(without.body).toContain("easier for people to find you");
+    expect(without.body).toContain("There's no charge, and nothing to decide");
     expect(without.body).toContain("I would like to design a free preview of what one could look like.");
     expect(without.body).toContain("Would you like me to make one?");
     const mail = plainDraft({ ...d, conceptUrl: "https://c", about: "I live in Benicia." }).body;
     expect(mail).toContain(
       "My name is Morgan, and I build websites for local businesses and nonprofits. I live in Benicia.",
     );
-    expect(mail).toContain("If you like it, reply and we can talk about making it yours.");
+    expect(mail).toContain("If you like it, reply and we can talk about making it your real site.");
     // With no website of their own there are no words or photos to have used.
     expect(mail).not.toContain("already on your site");
     const own = plainDraft({ ...d, websiteStatus: "live", conceptUrl: "https://c", about: "Websites pay for school." });
@@ -287,7 +287,7 @@ describe("outreach", () => {
     expect(own.subject).toBe("A preview I made for X");
     expect(mail.startsWith("Hi,")).toBe(true);
     expect(mail).toContain("I went ahead and made a preview");
-    expect(mail).toContain("only a preview, not a finished site");
+    expect(mail).toContain("only a preview, so anything in it can change");
     expect(mail).not.toMatch(/noticed|Not secure|look after/);
     expect(plainDraft({ ...d, conceptUrl: "https://c" }).body).toContain("https://c");
   });

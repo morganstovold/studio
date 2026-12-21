@@ -60,12 +60,12 @@ export function plainDraft(d: DraftInput): { subject: string; body: string } {
     ? `${intro}My name is ${d.senderName}. ${about}`
     : `${intro}My name is ${d.senderName}, and I build websites for local businesses and nonprofits.${about ? ` ${about}` : ""}`;
   const source = d.websiteStatus === "none" ? "" : ", using the words and photos already on your site";
-  // What a new site is for, in their terms. No fault is named: it is not their main concern, and we could be wrong.
+  // No fault of their site is named, and no case is made for a new one: the preview makes it.
   const offer = d.conceptUrl
-    ? `I went ahead and made a preview of what a new website for ${d.name} could look like${source}:\n\n${d.conceptUrl}\n\n${WHY} It is only a preview, not a finished site, so anything in it can change, and it costs nothing to look.`
+    ? `I went ahead and made a preview of what a new website for ${d.name} could look like${source}:\n\n${d.conceptUrl}\n\nIt's only a preview, so anything in it can change, and there's no charge for making it.`
     : d.websiteStatus === "none"
-      ? `I could not find a website for ${d.name}, and I would like to design a free preview of what one could look like. ${WHY} It costs nothing, and there is nothing to decide until you have seen it.`
-      : `I would like to design a free preview of what a new website for ${d.name} could look like. ${WHY} It costs nothing, and there is nothing to decide until you have seen it.`;
+      ? `I could not find a website for ${d.name}, and I would like to design a free preview of what one could look like. There's no charge, and nothing to decide until you've seen it.`
+      : `I would like to design a free preview of what a new website for ${d.name} could look like. There's no charge, and nothing to decide until you've seen it.`;
   return {
     subject: d.conceptUrl ? `A preview I made for ${d.name}` : `A website preview for ${d.name}`,
     body: `${hello}\n\n${who}\n\n${offer}\n\n${askOf(Boolean(d.conceptUrl))}\n\n${passOn(d.charity)}\n\n${first}`,
@@ -195,15 +195,14 @@ export function nextStep(
   return { kind: "todo", label: "Send the first email, or make a design" };
 }
 
-export const WHY =
-  "A clean, modern site makes it easier for people to find you and to feel comfortable getting in touch.";
-
 /** Whether the sender's own words already say they make websites. */
 const SAYS_TRADE = /\bweb ?sites?\b/i;
 
 /** The one line a first email ends on: what to do next, small enough to answer in a line. */
 export const askOf = (hasPreview: boolean) =>
-  hasPreview ? "If you like it, reply and we can talk about making it yours." : "Would you like me to make one?";
+  hasPreview
+    ? "If you like it, reply and we can talk about making it your real site."
+    : "Would you like me to make one?";
 
 /**
  * Required on every first-contact email: where the sender is and how to stop. It sits straight under the name the
