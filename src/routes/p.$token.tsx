@@ -183,6 +183,11 @@ function PortalPage() {
                   Signed by {signed.signerName}
                   {signed.signedAt && `, ${day(signed.signedAt)}`}
                 </p>
+                <p className="mt-2">
+                  <a href={`/p/${token}/agreement/${signed.id}`} className="underline underline-offset-2">
+                    Download your signed copy
+                  </a>
+                </p>
                 <div className="mt-3 leading-relaxed whitespace-pre-wrap">
                   <AgreementText body={signed.body} />
                 </div>
@@ -561,6 +566,13 @@ function Sign({
       >
         <AgreementText body={a.body} />
       </section>
+      <p className="mt-3 text-sm leading-relaxed text-muted">
+        Take your time.{" "}
+        <a href={`/p/${token}/agreement/${a.id}`} className="text-ink underline underline-offset-2">
+          Download a copy (PDF)
+        </a>{" "}
+        to print or go over with anyone you like. You can sign below, or sign the printed copy and send it back.
+      </p>
       <form
         className="mt-5 space-y-4"
         onSubmit={(e) => {

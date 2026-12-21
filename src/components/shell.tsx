@@ -39,6 +39,7 @@ import {
 import { createContext, type ReactNode, use, useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import { load } from "~/lib/queries.ts";
+import { remember } from "~/lib/slugs.ts";
 import { theme } from "~/lib/theme.ts";
 import { checkMail, searchAll } from "~/server/fns.ts";
 
@@ -150,6 +151,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const [nav, setNav] = useState(false);
   const path = useRouterState({ select: (s) => s.location.pathname });
   const counts = useQuery(load.counts);
+  // Learnt once, so every link to a company is written with its readable name.
+  const names = useQuery(load.companyNames);
+  remember(names.data);
   const ahead = useReadyAhead();
   useMailCheck();
 
@@ -250,7 +254,8 @@ export function Shell({ children }: { children: ReactNode }) {
           <Account studio={counts.data?.studio ?? "Your studio"} path={path} />
         </aside>
         <main className="canvas flex min-w-0 flex-1 flex-col overflow-hidden bg-surface md:my-2 md:mr-2 md:rounded-xl md:shadow-[0_0_0_1px_rgb(255_255_255/0.07)]">
-          {children}
+          {/* A page waits a moment for the names, so none of its links is written without them. */}
+          {names.isPending ? null : children}
         </main>
       </div>
       <Palette open={palette} onClose={() => setPalette(false)} />
@@ -321,7 +326,8 @@ export function Top({
   return (
     <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line pr-3 pl-5 max-md:pl-2">
       <Button look="ghost" aria-label="Open menu" icon={<MenuIcon />} className="md:hidden" onClick={openNav} />
-      {icon && <span className="text-muted max-md:hidden [&_svg]:size-4">{icon}</span>}
+      {/* The serif title sits high in its line, so the icon is lifted to meet the middle of the letters. */}
+      {icon && <span className="relative -top-0.5 text-muted max-md:hidden [&_svg]:size-4">{icon}</span>}
       {trail}
       <h1 className="min-w-0 truncate font-serif text-xl tracking-tight">{title}</h1>
       <div className="ml-auto flex shrink-0 items-center gap-2">{children}</div>

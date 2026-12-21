@@ -34,6 +34,8 @@ export const companies = sqliteTable(
     revenue: integer(),
     description: text(),
     introducedBy: text(),
+    /** The name as it reads in Studio's own addresses. Given the first time the company is opened. */
+    slug: text(),
     /** Unguessable address of the client's private page. Empty when it is switched off. */
     portalToken: text(),
     stripeCustomerId: text(),
@@ -43,7 +45,11 @@ export const companies = sqliteTable(
     createdAt: created(),
     updatedAt: created(),
   },
-  (t) => [uniqueIndex("companies_portal").on(t.portalToken), index("companies_ein").on(t.ein)],
+  (t) => [
+    uniqueIndex("companies_portal").on(t.portalToken),
+    uniqueIndex("companies_slug").on(t.slug),
+    index("companies_ein").on(t.ein),
+  ],
 );
 
 export const people = sqliteTable(

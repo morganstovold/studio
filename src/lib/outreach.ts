@@ -37,23 +37,115 @@ export function plainDraft(d: DraftInput): { subject: string; body: string } {
     ? `${intro}My name is ${d.senderName}. ${about}`
     : `${intro}My name is ${d.senderName}, and I build websites for local businesses and nonprofits.${about ? ` ${about}` : ""}`;
   const source = d.websiteStatus === "none" ? "" : ", using the words and photos already on your site";
+  // What a new site is for, in their terms. No fault is named: it is not their main concern, and we could be wrong.
   const offer = d.conceptUrl
-    ? `I made a preview of what a new home page for ${d.name} could look like${source}:\n\n${d.conceptUrl}\n\nIt is only a preview, not a finished site, so anything in it can change, and it costs nothing to look.`
+    ? `I went ahead and made a preview of what a new website for ${d.name} could look like${source}:\n\n${d.conceptUrl}\n\n${WHY} It is only a preview, not a finished site, so anything in it can change, and it costs nothing to look.`
     : d.websiteStatus === "none"
-      ? `I am writing because I could not find a website for ${d.name}, and I would like to design a free preview of one for you. It costs nothing, and there is nothing to decide until you have seen it.`
-      : `I am writing because I would like to design a free preview of a new website for ${d.name}. It costs nothing, and there is nothing to decide until you have seen it.`;
+      ? `I could not find a website for ${d.name}, and I would like to design a free preview of what one could look like. ${WHY} It costs nothing, and there is nothing to decide until you have seen it.`
+      : `I would like to design a free preview of what a new website for ${d.name} could look like. ${WHY} It costs nothing, and there is nothing to decide until you have seen it.`;
   return {
     subject: d.conceptUrl ? `A preview I made for ${d.name}` : `A website preview for ${d.name}`,
     body: `${hello}\n\n${who}\n\n${offer}\n\n${askOf(Boolean(d.conceptUrl))}\n\n${first}`,
   };
 }
 
+/** An email you often send, filled in for one company and still yours to change. */
+export interface MailTemplate {
+  readonly key: string;
+  readonly label: string;
+  readonly subject: string;
+  readonly body: string;
+}
+
+/**
+ * The emails worth starting from for one company. Only those that have something to link to are offered, so a
+ * template never goes out with a hole in it.
+ */
+export function mailTemplates(d: {
+  company: string;
+  contactName?: string | null;
+  senderName: string;
+  /** Goes under your name, so they can call instead of typing. */
+  phone?: string | null;
+  /** Their private page, when it is switched on. */
+  portalUrl: string | null;
+  /** The shared design, when one is shared. */
+  previewUrl: string | null;
+  /** An agreement is on their page, waiting to be signed. */
+  agreementWaiting: boolean;
+}): MailTemplate[] {
+  const hello = d.contactName ? `Hi ${d.contactName.split(" ")[0]},` : "Hi,";
+  const first = d.senderName.split(" ")[0] ?? d.senderName;
+  const mail = (key: string, label: string, subject: string, ...paragraphs: string[]): MailTemplate => ({
+    key,
+    label,
+    subject,
+    body: [hello, ...paragraphs, d.phone?.trim() ? `${first}\n${d.phone.trim()}` : first].join("\n\n"),
+  });
+  return [
+    ...(d.previewUrl
+      ? [
+          mail(
+            "preview",
+            "Share the preview",
+            `The preview for ${d.company}`,
+            `Here is the preview of what a new website for ${d.company} could look like:`,
+            d.previewUrl,
+            "It is only a preview, not a finished site, so anything in it can change. Tell me what you like and what you would do differently.",
+          ),
+        ]
+      : []),
+    ...(d.portalUrl
+      ? [
+          mail(
+            "portal",
+            "Share their private page",
+            `Your page for ${d.company}`,
+            `I set up a private page for ${d.company}. Everything between us is kept there in one place: the design, the agreement, and anything to pay.`,
+            d.portalUrl,
+            "The link is yours alone, so there is no password to remember. If anything on it is unclear, just reply to this email.",
+          ),
+        ]
+      : []),
+    ...(d.portalUrl && d.agreementWaiting
+      ? [
+          mail(
+            "agreement",
+            "Agreement ready to sign",
+            `The agreement for ${d.company}`,
+            `The agreement for ${d.company} is ready on your page:`,
+            d.portalUrl,
+            "You can read it there and download a copy, so take your time and go over it with anyone you like. When you are ready, you sign by typing your name on the page. If you would rather sign on paper, send me the signed copy and I will record it.",
+            "Nothing is owed until it is signed.",
+          ),
+        ]
+      : []),
+  ];
+}
+
+/** A company's name as it reads in an address: "Benjamin's Boxing & Fit" becomes "benjamins-boxing-and-fit". */
+export const slugOf = (name: string): string =>
+  name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/['’.]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/, "") || "company";
+
+/** Why a new site is worth having, said once and without pointing at what is wrong with theirs. */
+export const WHY =
+  "A clean, modern site makes you easier to find, and helps people feel comfortable choosing you over the next name in the search results.";
+
 /** Whether the sender's own words already say they make websites. */
 const SAYS_TRADE = /\bweb ?sites?\b/i;
 
-/** The one question a first email ends on: small enough to answer in a line. */
+/** The one line a first email ends on: what to do next, small enough to answer in a line. */
 export const askOf = (hasPreview: boolean) =>
-  hasPreview ? "Would you take a look and tell me what you think?" : "Would you like me to make one?";
+  hasPreview ? "If you like it, reply and we can talk about making it yours." : "Would you like me to make one?";
 
 /** Required on every first-contact email: who sent it, where they are, and how to stop. */
 export const footer = (sender: string, address: string, more: readonly (string | undefined)[] = []) =>

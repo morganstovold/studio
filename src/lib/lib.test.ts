@@ -11,7 +11,7 @@ import { intakeNote, pictureType, readIntake, webAddress } from "./intake.ts";
 import { csvLine, irsReader } from "./irs.ts";
 import { KIT_GUIDE, withKit, withoutKit } from "./kit.ts";
 import { faultsIn } from "./look.ts";
-import { asksToStop, footer, plainDraft } from "./outreach.ts";
+import { asksToStop, footer, mailTemplates, plainDraft, slugOf } from "./outreach.ts";
 import { packOf } from "./pack.ts";
 import { BUSINESS, categoryFor, type Place, plainName, sift } from "./places.ts";
 import { dueToday, eachMonth, savedEachMonth, slugFrom, slugProblem, standard, termsOf } from "./plans.ts";
@@ -251,14 +251,15 @@ describe("outreach", () => {
       touch: 0,
     };
     const without = plainDraft({ ...d, conceptUrl: null });
-    expect(without.body).not.toContain("I made a preview");
-    expect(without.body).toContain("I would like to design a free preview of one for you.");
+    expect(without.body).not.toContain("made a preview");
+    expect(without.body).toContain("easier to find");
+    expect(without.body).toContain("I would like to design a free preview of what one could look like.");
     expect(without.body).toContain("Would you like me to make one?");
     const mail = plainDraft({ ...d, conceptUrl: "https://c", about: "I live in Benicia." }).body;
     expect(mail).toContain(
       "My name is Morgan, and I build websites for local businesses and nonprofits. I live in Benicia.",
     );
-    expect(mail).toContain("Would you take a look and tell me what you think?");
+    expect(mail).toContain("If you like it, reply and we can talk about making it yours.");
     // With no website of their own there are no words or photos to have used.
     expect(mail).not.toContain("already on your site");
     const own = plainDraft({ ...d, websiteStatus: "live", conceptUrl: "https://c", about: "Websites pay for school." });
@@ -266,6 +267,7 @@ describe("outreach", () => {
     expect(own.body).toContain("using the words and photos already on your site");
     expect(own.subject).toBe("A preview I made for X");
     expect(mail.startsWith("Hi,")).toBe(true);
+    expect(mail).toContain("I went ahead and made a preview");
     expect(mail).toContain("only a preview, not a finished site");
     expect(mail).not.toMatch(/noticed|Not secure|look after/);
     expect(plainDraft({ ...d, conceptUrl: "https://c" }).body).toContain("https://c");
@@ -302,6 +304,26 @@ describe("design checks", () => {
     ).toContain("solid black"));
   test("nobody is asked for photos that do not exist", () =>
     expect(weaknesses("<style>@media print{}</style><body><section>Hi</section></body>", [])).toEqual([]));
+  test("a company's name reads cleanly in an address", () => {
+    expect(slugOf("Benjamin's Boxing & Fit")).toBe("benjamins-boxing-and-fit");
+    expect(slugOf("Bradford A. Heath D.D.S.")).toBe("bradford-a-heath-dds");
+    expect(slugOf("  Café Olé!  ")).toBe("cafe-ole");
+    expect(slugOf("???")).toBe("company");
+  });
+  test("a template is only offered when it has something to link to", () => {
+    const d = { company: "X", senderName: "Morgan Stovold", contactName: "Myk Lee" };
+    expect(mailTemplates({ ...d, portalUrl: null, previewUrl: null, agreementWaiting: true })).toEqual([]);
+    const all = mailTemplates({
+      ...d,
+      portalUrl: "https://s/p/t",
+      previewUrl: "https://s/c/t",
+      agreementWaiting: true,
+    });
+    expect(all.map((one) => one.key)).toEqual(["preview", "portal", "agreement"]);
+    expect(all[2]!.body).toBe(
+      "Hi Myk,\n\nThe agreement for X is ready on your page:\n\nhttps://s/p/t\n\nYou can read it there and download a copy, so take your time and go over it with anyone you like. When you are ready, you sign by typing your name on the page. If you would rather sign on paper, send me the signed copy and I will record it.\n\nNothing is owed until it is signed.\n\nMorgan",
+    );
+  });
   test("sample photos in use are credited by name", () => {
     const one = { type: "image/jpeg", alt: "", width: 1, height: 1, from: "" };
     const all: PictureInfo[] = [
@@ -309,9 +331,17 @@ describe("design checks", () => {
       { ...one, n: 2, kind: "stock", by: "<Ann>", source: "Pexels" },
       { ...one, n: 3, kind: "stock", by: "Bo", source: "Pexels" },
     ];
-    expect(photoCredit('<img src="image-1"><img src="image-2">', all)).toContain("&lt;Ann&gt; on <a");
-    expect(photoCredit('<img src="image-2">', all)).not.toContain("Bo");
-    expect(photoCredit('<img src="image-1">', all)).toBe("");
+    expect(photoCredit(all[1]!)).toBe("Sample photo by <Ann> on Pexels");
+    expect(photoCredit(all[0]!)).toBe("");
+    const page = renderPrototype('<body><img src="image-1"><img class="a" src="image-2"></body>', {
+      by: "M",
+      name: "J",
+      base: "/c/t",
+      pictures: all,
+    });
+    expect(page).toContain('<img title="Sample photo by &lt;Ann&gt; on Pexels" class="a" src="/c/t/i/2">');
+    expect(page).toContain('<img src="/c/t/i/1">');
+    expect(page).not.toMatch(/Bo|may not be copied/);
   });
 });
 
@@ -361,7 +391,7 @@ describe("prototypes", () => {
     const html = renderPrototype(
       '<!doctype html><html><head></head><body class="a"><img src="image-1"><i style="background:url(image-3)"></i></body></html>',
       {
-        studio: "S",
+        by: "S",
         name: "<b>Joe</b>",
         base: "/c/t",
       },

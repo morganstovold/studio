@@ -423,33 +423,26 @@ export const withPictures = (html: string, base: string) =>
     .replace(/(\ssrc\s*=\s*["']?)image-(\d+)/gi, `$1${base}/i/$2`)
     .replace(/url\(\s*(["']?)image-(\d+)\1\s*\)/gi, `url("${base}/i/$2")`);
 
-/** Says which photos are stand-ins, and whose they are. */
-export function photoCredit(html: string, pictures: readonly PictureInfo[]): string {
-  const used = new Set([...html.matchAll(/\bimage-(\d+)\b/g)].map(([, n]) => Number(n)));
-  const stock = pictures.filter((p) => p.kind === "stock" && used.has(p.n));
-  if (!stock.length) return "";
-  const from = [...new Set(stock.map((p) => p.source ?? ""))].filter(Boolean).map((source) => {
-    const by = [...new Set(stock.filter((p) => p.source === source && p.by).map((p) => p.by!))];
-    const home =
-      source === "Pexels"
-        ? "https://www.pexels.com"
-        : source === "Pixabay"
-          ? "https://pixabay.com"
-          : source === "Openverse"
-            ? "https://openverse.org"
-            : "https://stocksnap.io";
-    return `${by.length ? `${h(by.join(", "))} on ` : ""}<a href="${home}" target="_blank" rel="noreferrer" style="color:inherit">${h(source)}</a>`;
+/** Who took a sample photo, as plain words. Empty for the client's own pictures. */
+export const photoCredit = (p: PictureInfo): string =>
+  p.kind === "stock" && (p.by || p.source)
+    ? `Sample photo${p.by ? ` by ${p.by}` : ""}${p.source ? ` on ${p.source}` : ""}`
+    : "";
+
+/** Puts each sample photo's credit on the picture itself, where pointing at it shows it. */
+const credited = (html: string, pictures: readonly PictureInfo[]) =>
+  html.replace(/<img\b[^>]*\bsrc\s*=\s*["']?image-(\d+)\b[^>]*>/gi, (tag, n) => {
+    const credit = photoCredit(pictures.find((p) => p.n === Number(n)) ?? ({} as PictureInfo));
+    return credit && !/\stitle\s*=/i.test(tag) ? tag.replace(/^<img/i, `<img title="${h(credit)}"`) : tag;
   });
-  return ` Sample photos by ${from.join(" and ")}.`;
-}
 
 /** The finished page, marked as a concept in words the design cannot remove. */
 export function renderPrototype(
   html: string,
-  input: { studio: string; name: string; base: string; pictures?: readonly PictureInfo[] },
+  input: { by: string; name: string; base: string; pictures?: readonly PictureInfo[] },
 ): string {
-  const note = `<div style="all:initial;display:block;box-sizing:border-box;width:100%;background:#16201c;color:#fff;font:13px/1.5 system-ui,sans-serif;text-align:center;padding:9px 16px">A website concept by ${h(input.studio)}. This is not the official website of ${h(input.name)}. The design belongs to ${h(input.studio)} and may not be copied or built from.${photoCredit(html, input.pictures ?? [])}</div>`;
-  const page = withPictures(html, input.base)
+  const note = `<div style="all:initial;display:block;box-sizing:border-box;width:100%;background:#16201c;color:#fff;font:13px/1.5 system-ui,sans-serif;text-align:center;padding:9px 16px">A website concept by ${h(input.by)}. This is not the official website of ${h(input.name)}.</div>`;
+  const page = withPictures(credited(html, input.pictures ?? []), input.base)
     .replace(/<head\b[^>]*>/i, (tag) => `${tag}<meta name="robots" content="noindex, nofollow, noarchive">`)
     .replace(/<body\b[^>]*>/i, (tag) => `${tag}${note}`);
   return page.includes(note) ? page : `${note}${page}`;

@@ -4,7 +4,7 @@
  */
 import handler from "@tanstack/react-start/server-entry";
 import { env, WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 
 import { agreements, companies, prototypes, prototypeVersions, sites, submissions } from "./db/schema.ts";
 import { authenticate, authModeFrom } from "./lib/auth.ts";
@@ -64,7 +64,7 @@ async function prototype(url: URL, token: string, request: Request, env: Env): P
     .limit(1);
   if (!version) return gone();
   const html = renderPrototype(version.html, {
-    studio: (await profile()).studio,
+    by: (await profile()).sender,
     name,
     base: `/c/${token}`,
     pictures: p.pictures ?? [],
@@ -279,15 +279,13 @@ async function owned(url: URL, request: Request, env: Env, ctx: ExecutionContext
   if (photo) return intakePhoto(photo[1]!, Number(photo[2]));
   const file = /^\/api\/agreement\/([\w-]+)$/.exec(pathname);
   if (file) {
-    const [agreement] = await db()
-      .select({ key: agreements.fileKey })
+    const [found] = await db()
+      .select({ agreement: agreements, company: companies.name })
       .from(agreements)
+      .innerJoin(companies, eq(agreements.companyId, companies.id))
       .where(eq(agreements.id, file[1]!));
-    const stored = agreement?.key ? await env.FILES.get(agreement.key) : null;
-    if (!stored) return text("Not found", 404);
-    return new Response(stored.body as BodyInit, {
-      headers: { "content-type": "application/pdf", "content-disposition": 'attachment; filename="agreement.pdf"' },
-    });
+    const { agreementFile } = await import("./server/agreements.server.ts");
+    return (found && (await agreementFile(found.agreement, found.company, env.FILES))) ?? text("Not found", 404);
   }
   const attached = /^\/api\/attachment\/([\w-]+)\/([\w-]+)$/.exec(pathname);
   if (attached) {
@@ -348,6 +346,23 @@ export default {
       if (page) return await prototype(url, page[1]!, request, env);
       const image = /^\/c\/([\w-]{43})\/i\/(\d{1,2})$/.exec(pathname);
       if (image) return await picture(image[1]!, Number(image[2]), env);
+      // A client's own copy of their agreement, from their private page. The page's secret link is the key.
+      const copy = /^\/p\/([\w-]{20,64})\/agreement\/([\w-]+)$/.exec(pathname);
+      if (copy) {
+        const [found] = await db()
+          .select({ agreement: agreements, company: companies.name })
+          .from(agreements)
+          .innerJoin(companies, eq(agreements.companyId, companies.id))
+          .where(
+            and(
+              eq(companies.portalToken, copy[1]!),
+              eq(agreements.id, copy[2]!),
+              inArray(agreements.status, ["sent", "signed"]),
+            ),
+          );
+        const { agreementFile } = await import("./server/agreements.server.ts");
+        return (found && (await agreementFile(found.agreement, found.company, env.FILES))) ?? text("Not found", 404);
+      }
       const form = /^\/api\/submissions\/(\w{32})$/.exec(pathname);
       if (form) return await submission(form[1]!, request, ctx);
       if (pathname === "/api/stripe/webhook" && request.method === "POST") return await webhook(request);

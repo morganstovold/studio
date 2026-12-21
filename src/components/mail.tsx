@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, Building2, Download, MailOpen, Paperclip, Send, Sparkles, Wrench, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
+import type { MailTemplate } from "~/lib/outreach.ts";
 import { load } from "~/lib/queries.ts";
 import { draftReply, getThread, sendEmail, updateThread } from "~/server/fns.ts";
 
@@ -156,11 +157,14 @@ const ROW_LABEL = "w-14 shrink-0 pt-1.5 text-sm text-muted";
 export function Composer({
   company,
   people,
+  templates = [],
   onClose,
   onSent,
 }: {
   company: string;
   people: readonly { name: string; email: string | null }[];
+  /** Emails to start from. Picking one fills the subject and message, which stay yours to change. */
+  templates?: readonly MailTemplate[];
   onClose: () => void;
   onSent: (threadId: string) => void;
 }) {
@@ -171,6 +175,7 @@ export function Composer({
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [files, setFiles] = useState<Picked[]>([]);
+  const [from, setFrom] = useState<string>();
   // One address is who it is to. Any more on that line are copied in, which is what a second "To" amounts to.
   const send = useAct(
     () =>
@@ -193,6 +198,28 @@ export function Composer({
         </button>
         <h2 className="min-w-0 flex-1 truncate text-right font-serif text-lg tracking-tight">New email to {company}</h2>
       </div>
+      {templates.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-2 md:px-6">
+          <span className="shrink-0 pr-1 text-sm text-muted">Start from</span>
+          {templates.map((one) => (
+            <Button
+              key={one.key}
+              aria-pressed={from === one.key}
+              className={from === one.key ? "border-accent!" : undefined}
+              onClick={() => {
+                // Words already typed are only replaced when they came from a template untouched.
+                if (body.trim() && body !== templates.find((t) => t.key === from)?.body)
+                  return toast("Clear your message first, so nothing you wrote is lost.", true);
+                setFrom(one.key);
+                setSubject(one.subject);
+                setBody(one.body);
+              }}
+            >
+              {one.label}
+            </Button>
+          ))}
+        </div>
+      )}
       <div className={ROW}>
         <span className={ROW_LABEL}>To</span>
         <Addresses label="To" value={to} onChange={setTo} known={known} />

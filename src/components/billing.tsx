@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Copy, Download, ExternalLink, FileSignature, Plus, Trash2 } from "lucide-react";
+import { Copy, Download, ExternalLink, FileSignature, PenLine, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { fillAgreement, valuesFor } from "~/lib/agreement.ts";
@@ -23,6 +23,7 @@ import {
   getAgreementParts,
   type getCompany,
   getPrice,
+  recordSigned,
   reopenDeal,
   retryInvoice,
   saveAgreementDraft,
@@ -84,6 +85,7 @@ export function BillingTab({ record: r }: { record: Company }) {
   const c = r.company;
   const [agreement, setAgreement] = useState<"new" | Draft>();
   const drop = useAct((id: string) => deleteAgreementDraft({ data: { id } }), { done: "Draft deleted" });
+  const [signing, setSigning] = useState<{ id: string; title: string }>();
   const [quote, setQuote] = useState(false);
   const [pricing, setPricing] = useState(false);
   const price = useQuery({ queryKey: ["price", c.id], queryFn: () => getPrice({ data: { companyId: c.id } }) });
@@ -184,7 +186,7 @@ export function BillingTab({ record: r }: { record: Company }) {
                   <span className="font-medium">{a.title}</span>
                   <span className="block text-xs text-muted">
                     {a.signedAt
-                      ? `Signed by ${a.signerName} (${a.signerEmail}), ${day(a.signedAt)}`
+                      ? `Signed by ${a.signerName}${a.signerEmail ? ` (${a.signerEmail})` : ""}, ${day(a.signedAt)}`
                       : `Added ${mid(day(a.createdAt))}`}
                     , version {a.version}
                   </span>
@@ -201,10 +203,16 @@ export function BillingTab({ record: r }: { record: Company }) {
                     />
                   </>
                 )}
-                {a.status === "signed" && (
+                {a.status === "sent" && (
+                  <Button icon={<PenLine />} onClick={() => setSigning(a)}>
+                    Record signed copy
+                  </Button>
+                )}
+                {(a.status === "signed" || a.status === "sent") && (
                   <a
                     href={`/api/agreement/${a.id}`}
-                    aria-label="Download signed agreement"
+                    aria-label={a.status === "signed" ? "Download signed agreement" : "Download a copy to print"}
+                    title={a.status === "signed" ? "Download signed agreement" : "Download a copy to print"}
                     className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-ink"
                   >
                     <Download className="size-4" />
@@ -289,6 +297,9 @@ export function BillingTab({ record: r }: { record: Company }) {
           </ul>
         )}
       </Block>
+      <Leaving>
+        {signing && <RecordSigned agreement={signing} people={r.people} onClose={() => setSigning(undefined)} />}
+      </Leaving>
       <Leaving>
         {agreement && (
           <AgreementModal
@@ -680,6 +691,93 @@ function Lost({ id, name, onClose }: { id: string; name: string; onClose: () => 
       <Field label="Why was it lost?" hint="Only you see this. Price, timing, went with someone else, no reply.">
         <Textarea rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
+    </Modal>
+  );
+}
+
+/** For an agreement signed on paper or sent back by email: who signed, when, and their copy if you have it. */
+function RecordSigned({
+  agreement,
+  people,
+  onClose,
+}: {
+  agreement: { id: string; title: string };
+  people: readonly { name: string; email: string | null }[];
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(people[0]?.name ?? "");
+  const [email, setEmail] = useState(people[0]?.email ?? "");
+  const [on, setOn] = useState(() =>
+    new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10),
+  );
+  const [file, setFile] = useState<File>();
+  const save = useAct(
+    async () => {
+      if (file && file.size > 10_000_000) throw new Error("Keep the signed copy under 10 MB.");
+      let data = "";
+      if (file) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let binary = "";
+        for (let at = 0; at < bytes.length; at += 0x8000)
+          binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+        data = btoa(binary);
+      }
+      return recordSigned({
+        data: {
+          id: agreement.id,
+          name,
+          email: email.trim(),
+          on,
+          ...(file ? { file: { type: file.type as "application/pdf", data } } : {}),
+        },
+      });
+    },
+    { done: "Recorded as signed", after: onClose },
+  );
+  return (
+    <Modal open onClose={onClose} title="Record a signed copy">
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate(undefined);
+        }}
+      >
+        <p className="text-sm leading-relaxed text-muted">
+          For “{agreement.title}” signed on paper or sent back by email. It counts the same as signing on their page:
+          they can then pay, and the text can no longer change.
+        </p>
+        <Field label="Who signed">
+          <Input required minLength={2} value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Their email (optional)">
+            <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+          <Field label="Date signed">
+            <Input required type="date" value={on} onChange={(e) => setOn(e.target.value)} />
+          </Field>
+        </div>
+        <Field label="Their signed copy (PDF, JPEG or PNG)">
+          <input
+            type="file"
+            accept="application/pdf,image/jpeg,image/png"
+            onChange={(e) => setFile(e.target.files?.[0])}
+            className="block w-full text-sm file:mr-3 file:rounded-lg file:border file:border-line-2 file:bg-raised file:px-3 file:py-1.5 file:text-sm"
+          />
+        </Field>
+        {!file && (
+          <p className="text-sm text-muted">
+            Without a file, Studio writes its own record saying who signed, when, and that you entered it.
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" look="primary" busy={save.isPending}>
+            Record as signed
+          </Button>
+        </div>
+      </form>
     </Modal>
   );
 }

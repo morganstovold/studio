@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import {
   getCompany,
+  listCompanyNames,
   getCounts,
   getHome,
   getMoney,
@@ -66,6 +67,7 @@ export const load = {
       queryFn: () => getPrototype({ data: { id } }),
       refetchInterval: (q) => (q.state.data?.working || q.state.data?.judging !== null ? 5000 : false),
     }),
+  companyNames: queryOptions({ queryKey: ["companyNames"], queryFn: () => listCompanyNames() }),
   company: (id: string) =>
     queryOptions({ queryKey: ["company", id], queryFn: () => getCompany({ data: { id } }), refetchInterval: 60_000 }),
 };

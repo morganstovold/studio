@@ -8,6 +8,7 @@ import { fillAgreement, STARTER, type Template, valuesFor } from "../lib/agreeme
 import { DIRECTIONS } from "../lib/directions.ts";
 import { DAY, titleCase } from "../lib/format.ts";
 import { dashUrl } from "../lib/hosts.ts";
+import { slugOf } from "../lib/outreach.ts";
 import { packOf } from "../lib/pack.ts";
 import { BUSINESS_CATEGORIES, hostName } from "../lib/places.ts";
 import {
@@ -398,6 +399,35 @@ export const searchAll = createServerFn({ method: "GET" })
     return { companies, people, deals };
   });
 
+/** Gives every company that has none its readable name for addresses. Two with the same name get -2, -3. */
+async function nameCompanies() {
+  const d = db();
+  const all = await d.select({ id: t.companies.id, name: t.companies.name, slug: t.companies.slug }).from(t.companies);
+  const taken = new Set(all.map((one) => one.slug).filter(Boolean));
+  for (const one of all) {
+    if (one.slug) continue;
+    const base = slugOf(one.name);
+    let slug = base;
+    for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`;
+    taken.add(slug);
+    await d
+      .update(t.companies)
+      .set({ slug })
+      .where(and(eq(t.companies.id, one.id), isNull(t.companies.slug)));
+  }
+}
+
+/** Every company's readable address name, so links across Studio can use it. */
+export const listCompanyNames = createServerFn({ method: "GET" })
+  .middleware([owner])
+  .handler(async () => {
+    const rows = () => db().select({ id: t.companies.id, slug: t.companies.slug }).from(t.companies);
+    const first = await rows();
+    if (first.every((one) => one.slug)) return first;
+    await nameCompanies();
+    return rows();
+  });
+
 // ── One company ──────────────────────────────────────────────────────────────────────────────────
 
 export const getCompany = createServerFn({ method: "GET" })
@@ -405,9 +435,22 @@ export const getCompany = createServerFn({ method: "GET" })
   .validator(id)
   .handler(async ({ data }) => {
     const d = db();
-    const by = <T extends { companyId: unknown }>(table: T) => eq(table.companyId as typeof t.deals.companyId, data.id);
-    const [row] = await d.select().from(t.companies).where(eq(t.companies.id, data.id));
+    // Opened by its readable name, or by its id from a link made before it had one.
+    const [row] = await d
+      .select()
+      .from(t.companies)
+      .where(or(eq(t.companies.id, data.id), eq(t.companies.slug, data.id)));
     const { portalToken, ...company } = found(row, "That company");
+    const by = <T extends { companyId: unknown }>(table: T) =>
+      eq(table.companyId as typeof t.deals.companyId, company.id);
+    if (!company.slug) {
+      await nameCompanies();
+      const [named] = await d
+        .select({ slug: t.companies.slug })
+        .from(t.companies)
+        .where(eq(t.companies.id, company.id));
+      company.slug = named?.slug ?? null;
+    }
     const [
       people,
       deals,
@@ -445,8 +488,11 @@ export const getCompany = createServerFn({ method: "GET" })
       company,
       portalUrl: portalToken ? `${APP_URL()}/p/${portalToken}` : null,
       /** What you wrote to them, shown at the top of their page. */
-      portalNote: (await readSetting<Record<string, string>>("portalNotes"))?.[data.id] ?? "",
+      portalNote: (await readSetting<Record<string, string>>("portalNotes"))?.[company.id] ?? "",
       appUrl: APP_URL(),
+      /** Your name, for signing the emails you start from a template. */
+      sender: (await profile()).sender,
+      phone: (await profile()).phone ?? null,
       people,
       deals,
       tasks,
@@ -461,7 +507,7 @@ export const getCompany = createServerFn({ method: "GET" })
       events,
       prospect: prospect ?? null,
       /** Photos they sent with an enquiry from the front page. */
-      photos: await intake.intakePhotosOf(data.id).catch(() => []),
+      photos: await intake.intakePhotosOf(company.id).catch(() => []),
     };
   });
 
@@ -1489,6 +1535,71 @@ export const saveQuote = createServerFn({ method: "POST" })
       data.companyId,
       "quote",
       agreed ? `Extra work agreed: ${data.title}` : `Quote ready on the client page: ${data.title}`,
+    );
+  });
+
+/**
+ * Records an agreement signed away from the client page: on paper, or sent back by email. Their copy is kept when
+ * you have one; otherwise a record is written saying who signed, when, and that you entered it.
+ */
+export const recordSigned = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(
+    z.object({
+      id: z.string(),
+      name: z.string().trim().min(2).max(120),
+      email: z.union([z.email().max(200), z.literal("")]),
+      on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      file: z
+        .object({ type: z.enum(["application/pdf", "image/jpeg", "image/png"]), data: z.string().max(14_000_000) })
+        .optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const { env } = await import("cloudflare:workers");
+    const { signedPdf } = await import("./agreements.server.ts");
+    const { sha256 } = await import("./core.server.ts");
+    const d = db();
+    const [agreement] = await d
+      .select()
+      .from(t.agreements)
+      .where(and(eq(t.agreements.id, data.id), eq(t.agreements.status, "sent")));
+    if (!agreement) throw new Problem("Only an agreement that is waiting to be signed can be recorded as signed.");
+    // Noon, so the day reads the same wherever it is looked at.
+    const signedAt = Date.parse(`${data.on}T12:00:00Z`);
+    if (!(signedAt <= Date.now() + 86_400_000)) throw new Problem("The signing date cannot be in the future.");
+    const [company] = await d
+      .select({ name: t.companies.name })
+      .from(t.companies)
+      .where(eq(t.companies.id, agreement.companyId));
+    const me = await profile();
+    const bodyHash = await sha256(agreement.body);
+    const ending = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png" };
+    const fileKey = `agreements/${agreement.companyId}/${agreement.id}.${data.file ? ending[data.file.type] : "pdf"}`;
+    const bytes = data.file
+      ? new Uint8Array(Buffer.from(data.file.data, "base64"))
+      : await signedPdf(agreement.body, [
+          ["Signed for", company?.name ?? ""],
+          ["Name", data.name],
+          ...(data.email ? ([["Email", data.email]] as [string, string][]) : []),
+          ["Signed on", data.on],
+          ["How", `Signed away from the client page and recorded by ${me.sender}`],
+          ["Recorded", new Date().toISOString()],
+          ["Agreement version", agreement.version],
+          ["Text fingerprint (SHA-256)", bodyHash],
+        ]);
+    await env.FILES.put(fileKey, bytes, { httpMetadata: { contentType: data.file?.type ?? "application/pdf" } });
+    const signed = await d
+      .update(t.agreements)
+      .set({ status: "signed", signerName: data.name, signerEmail: data.email || null, signedAt, bodyHash, fileKey })
+      .where(and(eq(t.agreements.id, data.id), eq(t.agreements.status, "sent")))
+      .returning({ id: t.agreements.id });
+    if (signed.length === 0) throw new Problem("This agreement was just signed or withdrawn. Reload the page.");
+    await log(
+      agreement.companyId,
+      "agreement",
+      `${data.name} signed the agreement`,
+      `${agreement.version}. Recorded by hand${data.file ? ", with their signed copy" : ""}.`,
     );
   });
 

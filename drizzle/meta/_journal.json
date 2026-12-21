@@ -36,6 +36,13 @@
       "when": 1797800143416,
       "tag": "0004_intakes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797819509706,
+      "tag": "0005_company_slug",
+      "breakpoints": true
     }
   ]
 }

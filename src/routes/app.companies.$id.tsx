@@ -17,7 +17,7 @@ import {
   StickyNote,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { z } from "zod";
 
 import { BillingTab } from "~/components/billing.tsx";
@@ -45,8 +45,10 @@ import {
   useAct,
 } from "~/components/ui.tsx";
 import { ago, compactDollars, hostOf, money } from "~/lib/format.ts";
+import { type MailTemplate, mailTemplates } from "~/lib/outreach.ts";
 import { COMPANY_KIND, COMPANY_STATUS, STAGES } from "~/lib/plans.ts";
 import { load } from "~/lib/queries.ts";
+import { addressOf, remember } from "~/lib/slugs.ts";
 import { createRecord, type getCompany, importPastMail } from "~/server/fns.ts";
 
 const TABS = [
@@ -59,6 +61,8 @@ const TABS = [
 ] as const;
 
 export const Route = createFileRoute("/app/companies/$id")({
+  // Links are written with the company's id. The address shows its readable name wherever that is known.
+  params: { parse: (params) => params, stringify: ({ id }) => ({ id: addressOf(id) }) },
   validateSearch: z.object({
     // An address with a tab that does not exist opens the first tab instead of failing.
     tab: z.enum(["activity", "email", "notes", "tasks", "site", "billing"]).optional().catch(undefined),
@@ -72,12 +76,19 @@ export const Route = createFileRoute("/app/companies/$id")({
 export type CompanyRecord = Awaited<ReturnType<typeof getCompany>>;
 
 function CompanyPage() {
-  const { id } = Route.useParams();
+  // The address carries the company's readable name. An older link carries its id, and is swapped once it loads.
+  const { id: key } = Route.useParams();
   const { tab = "activity", thread, write } = Route.useSearch();
   const navigate = Route.useNavigate();
   const { create } = useShell();
   const [deleting, setDeleting] = useState(false);
-  const record = useQuery(load.company(id));
+  const record = useQuery(load.company(key));
+  const id = record.data?.company.id ?? key;
+  const slug = record.data?.company.slug;
+  if (record.data) remember([record.data.company]);
+  useEffect(() => {
+    if (slug && slug !== key) void navigate({ params: { id: slug }, search: (now) => now, replace: true });
+  }, [slug, key, navigate]);
   const company = useSave("companies");
   const deal = useSave("deals");
   const remove = useDelete("companies", "Company deleted", () => void navigate({ to: "/app/companies" }));
@@ -103,6 +114,7 @@ function CompanyPage() {
   const c = r.company;
   const save = (key: string) => (value: string) => company.mutate({ id, values: { [key]: value || null } });
   const contacts = [...r.people, ...(c.email ? [{ name: c.name, email: c.email }] : [])];
+  const shared = r.designs.find((p) => p.sharedVersion !== null);
   const count: Record<string, number> = {
     email: r.threads.length,
     notes: r.notes.length,
@@ -221,17 +233,7 @@ function CompanyPage() {
           </Section>
           <Section title="People" onAdd={() => create("people", id)} add="Add a person">
             {r.people.map((p) => (
-              <div key={p.id} className="flex items-center gap-2.5 py-1.5 text-sm">
-                <Avatar name={p.name} round size={26} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium">
-                    {p.name} <span className="font-normal text-muted">{p.title}</span>
-                  </p>
-                  <p className="truncate text-xs text-muted">
-                    {[p.email, p.phone].filter(Boolean).join(", ") || "No contact details"}
-                  </p>
-                </div>
-              </div>
+              <PersonRow key={p.id} person={p} />
             ))}
             {r.people.length === 0 && <p className="text-sm text-muted">No people yet.</p>}
           </Section>
@@ -304,6 +306,15 @@ function CompanyPage() {
                 onOpen={(to) => void navigate({ search: { tab: "email", ...(to ? { thread: to } : {}) } })}
                 onCompose={() => void navigate({ search: { tab: "email", write: true } })}
                 writing={write ? contacts : undefined}
+                templates={mailTemplates({
+                  company: c.name,
+                  contactName: r.people[0]?.name ?? r.prospect?.contactName,
+                  senderName: r.sender,
+                  phone: r.phone,
+                  portalUrl: r.portalUrl,
+                  previewUrl: shared ? `${r.appUrl}/c/${shared.token}` : null,
+                  agreementWaiting: r.agreements.some((a) => a.status === "sent"),
+                })}
               />
             )}
             {tab === "notes" && <NotesTab record={r} />}
@@ -409,12 +420,73 @@ function QuickNote({ companyId }: { companyId: string }) {
   );
 }
 
+/** One person at the company. Every detail is changed where it stands, and they can be taken off here. */
+function PersonRow({ person: p }: { person: CompanyRecord["people"][number] }) {
+  const update = useSave("people");
+  const remove = useDelete("people", "Person removed");
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const save = (key: string) => (value: string) =>
+    update.mutate({ id: p.id, values: { [key]: key === "name" ? value : value || null } });
+  return (
+    <div className="py-1.5 text-sm">
+      <div className="flex items-center gap-2.5">
+        <Avatar name={p.name} round size={26} />
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((on) => !on)}
+          className="min-w-0 flex-1 text-left"
+        >
+          <span className="block truncate font-medium">
+            {p.name} <span className="font-normal text-muted">{p.title}</span>
+          </span>
+          <span className="block truncate text-xs text-muted">
+            {[p.email, p.phone].filter(Boolean).join(", ") || "No contact details"}
+          </span>
+        </button>
+        <Button look="ghost" onClick={() => setOpen((on) => !on)}>
+          {open ? "Done" : "Edit"}
+        </Button>
+      </div>
+      {open && (
+        <div className="mt-1 mb-2 ml-9 space-y-0.5 border-l border-line pl-3">
+          <Row label="Name">
+            <Editable label="Name" value={p.name} onSave={(value) => value.trim() && save("name")(value)} />
+          </Row>
+          <Row label="Role">
+            <Editable label="Role" value={p.title} placeholder="Set role" onSave={save("title")} />
+          </Row>
+          <Row label="Email">
+            <Editable label="Email" value={p.email} placeholder="Set email" onSave={save("email")} />
+          </Row>
+          <Row label="Phone">
+            <Editable label="Phone" value={p.phone} placeholder="Set phone" onSave={save("phone")} />
+          </Row>
+          <Button look="ghost" icon={<Trash2 />} className="text-red-fg!" onClick={() => setConfirm(true)}>
+            Remove from this company
+          </Button>
+        </div>
+      )}
+      <Confirm
+        open={confirm}
+        onClose={() => setConfirm(false)}
+        title={`Remove ${p.name}?`}
+        text="They are deleted from Studio. Emails already filed under this company stay."
+        action="Remove"
+        onConfirm={() => remove.mutate([p.id])}
+      />
+    </div>
+  );
+}
+
 function EmailTab({
   record: r,
   thread,
   onOpen,
   onCompose,
   writing,
+  templates,
 }: {
   record: CompanyRecord;
   thread: string | undefined;
@@ -422,9 +494,18 @@ function EmailTab({
   onCompose: () => void;
   /** The people a new email can go to, while one is being written. */
   writing: readonly { name: string; email: string | null }[] | undefined;
+  templates: readonly MailTemplate[];
 }) {
   if (writing)
-    return <Composer company={r.company.name} people={writing} onClose={() => onOpen()} onSent={(id) => onOpen(id)} />;
+    return (
+      <Composer
+        company={r.company.name}
+        people={writing}
+        templates={templates}
+        onClose={() => onOpen()}
+        onSent={(id) => onOpen(id)}
+      />
+    );
   if (thread) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
