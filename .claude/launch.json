@@ -1,4 +1,18 @@
 {
   "version": "0.0.1",
-  "configurations": [{ "name": "studio", "runtimeExecutable": "bun", "runtimeArgs": ["run", "dev"], "port": 1440 }]
+  "configurations": [
+    { "name": "studio", "runtimeExecutable": "bun", "runtimeArgs": ["run", "dev"], "port": 1440 },
+    {
+      "name": "cyclone-built",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4611",
+        "--directory",
+        "/Users/morganstovold/projects/studio-sites/sites/cyclone-air-systems/dist"
+      ],
+      "port": 4611
+    }
+  ]
 }
