@@ -33,6 +33,7 @@ import {
   release,
   runJudging,
 } from "./server/prototypes.server.ts";
+import { siteDeployed, sitePhoto } from "./server/sites.server.ts";
 import { webhook } from "./server/stripe.server.ts";
 
 const CORS = {
@@ -391,6 +392,11 @@ export default {
       const form = /^\/api\/submissions\/(\w{32})$/.exec(pathname);
       if (form) return await submission(form[1]!, request, ctx);
       if (pathname === "/api/stripe/webhook" && request.method === "POST") return await webhook(request);
+      // The site builder's deploy job: a site's photos, and a note that it was deployed. Locked by SITES_KEY.
+      const sitePicture = /^\/api\/sites\/([a-z0-9-]{1,40})\/photos\/([\w.-]{1,130})$/.exec(pathname);
+      if (sitePicture) return await sitePhoto(sitePicture[1]!, sitePicture[2]!, request, bindings.FILES);
+      const siteNote = /^\/api\/sites\/([a-z0-9-]{1,40})\/deploys$/.exec(pathname);
+      if (siteNote) return await siteDeployed(siteNote[1]!, request);
       // The enquiry form is on the public page only.
       if (pathname === "/api/intake")
         return site === "studio" ? text("Not found", 404) : await takeIntake(request, ctx);

@@ -134,6 +134,19 @@ export const notes = sqliteTable(
   (t) => [index("notes_company").on(t.companyId)],
 );
 
+/** One deploy of a client site, as the site builder's deploy job reported it. */
+export interface SiteDeploy {
+  stage: "preview" | "live";
+  url: string;
+  commit: string;
+  pages: number;
+  /** The lowest Lighthouse score of each kind across the site's pages. */
+  scores: { performance: number; accessibility: number; bestPractices: number; seo: number };
+  /** The job's page on GitHub. */
+  run?: string | undefined;
+  at: number;
+}
+
 export const sites = sqliteTable("sites", {
   id: id(),
   workspaceId: workspace(),
@@ -152,6 +165,9 @@ export const sites = sqliteTable("sites", {
     .notNull()
     .unique()
     .$defaultFn(() => crypto.randomUUID().replaceAll("-", "")),
+  /** The last deploy to each address, as the site builder reported it. Only its deploy job writes these. */
+  previewDeploy: text({ mode: "json" }).$type<SiteDeploy>(),
+  liveDeploy: text({ mode: "json" }).$type<SiteDeploy>(),
   createdAt: created(),
   updatedAt: created(),
 });

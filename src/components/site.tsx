@@ -102,6 +102,34 @@ function Prototypes({ record: r }: { record: Company }) {
   );
 }
 
+/** Where a site is being served and what its last deploy measured, as the site builder reported it. */
+function Deployed({ label, deploy: d }: { label: string; deploy: Site["previewDeploy"] }) {
+  if (!d) return null;
+  const lowest = Math.min(d.scores.performance, d.scores.accessibility, d.scores.bestPractices, d.scores.seo);
+  return (
+    <div className="grid min-h-8 grid-cols-[8rem_1fr] items-center gap-2 text-sm">
+      <span className="text-muted">{label}</span>
+      <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <a href={d.url} target="_blank" rel="noreferrer" className="truncate text-accent hover:underline">
+          {d.url.replace(/^https:\/\//, "").replace(/\/$/, "")}
+        </a>
+        <span className="text-xs text-muted">
+          {d.pages} pages, lowest score {lowest},{" "}
+          {new Date(d.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+          {d.run && (
+            <>
+              {", "}
+              <a href={d.run} target="_blank" rel="noreferrer" className="hover:underline">
+                build log
+              </a>
+            </>
+          )}
+        </span>
+      </span>
+    </div>
+  );
+}
+
 export function SiteCard({ site: s, appUrl }: { site: Site; appUrl: string }) {
   const [deleting, setDeleting] = useState(false);
   const edit = useSave("sites");
@@ -138,6 +166,8 @@ export function SiteCard({ site: s, appUrl }: { site: Site; appUrl: string }) {
             {s.slug && <span className="truncate text-muted">.morgannstovold.com</span>}
           </span>
         </div>
+        <Deployed label="Preview" deploy={s.previewDeploy} />
+        <Deployed label="Live" deploy={s.liveDeploy} />
         <div className={row}>
           <span className="text-muted">Own domain</span>
           <Editable label="Own domain" value={s.domain} placeholder="Add when they go live" onSave={save("domain")} />

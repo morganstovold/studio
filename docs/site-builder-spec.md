@@ -104,6 +104,12 @@ studio-sites/                 private, Bun workspaces
 - **Live stage** at the client's own domain.
   - **Preferred: their domain in your Cloudflare account**, with their nameservers pointed at it. The bare domain and `www` both work and it costs nothing. The risk is their email: every existing record (MX, SPF, DKIM) must be copied before the switch. The launch checklist compares the records before and after and stops if any is missing.
   - **When they cannot move nameservers: Cloudflare for SaaS.** They add one record for `www`, and their registrar forwards the bare domain to `www`. 100 addresses are included, then 10 cents each a month. Their email is untouched.
+- **Connecting a client's domain (decided 21 December, built later).** Most clients have email on their domain and will not want to move DNS, so the default changes: **keep their DNS where it is and add only the records the site needs.** Three routes, in the order Studio offers them:
+  1. **Connect automatically.** The client page shows a "Connect your domain" button. Studio looks up who runs the domain's DNS and, where that company supports [Domain Connect](https://www.domainconnect.org) (the open standard for this: the client signs in at their own DNS company, sees the exact records, and approves), sends them there. Nothing but the site's records is touched, so email is safe. GoDaddy, IONOS and Cloudflare are named as supporting it; the current list and each company's onboarding (they must accept Studio's record template) are _not verified_. Companies outside the standard that have their own sign-in and DNS API (Vercel, for one) can be added one at a time behind the same button. A sign-in screen per company is real work each, so start with whichever the first few clients actually use.
+  2. **Add the records by hand.** For every other DNS company: the client page shows the one or two records to add, with a "check now" button, and Studio keeps checking until they appear. This is the fallback that always works, so it is built first.
+  3. **Move DNS to Cloudflare**, for a client who wants it or whose DNS company cannot do what is needed. Studio copies every existing record first and compares before and after (see the email risk above). **Cloudflare Registrar** is supported for a client who wants to transfer or buy the domain there.
+  - Routes 1 and 2 put the site on `www` through Cloudflare for SaaS, with the bare domain forwarded to `www` by their DNS company. Serving the bare domain itself from DNS held elsewhere needs a Cloudflare Enterprise add-on, so it is not offered.
+  - **Gap in what is built:** `packages/deploy` today gives the live stage a Worker custom domain, which only works for route 3 (domain in your Cloudflare account). Routes 1 and 2 need a custom hostname on a zone of yours pointing at the site's Worker. `site.json` already records `www`; it will also need to record which route the site uses.
 - **Going live is a deploy of the same commit to the live stage.** It is a rebuild of identical source, not a copy of the same files, so the checks run again on the live build.
 - **Going back** is a redeploy of the previous good commit. Alchemy has no rollback command in the installed version (2.0.0-beta.88), and using Cloudflare's own rollback behind Alchemy's back leaves its records out of step.
 
@@ -223,6 +229,54 @@ A change that only edits content files and passes every check is cheap: _estimat
 **Pausing for non-payment.** A switch in Studio that deploys a holding page to the live stage. Switching it back redeploys the last good commit.
 
 **Leaving.** You switch on the export for that client. They download it. When hosting ends, the live stage is removed and the site folder is moved to `archive/`.
+
+## The business workup
+
+Added 21 December, after the first test builds. The builder followed its rules and passed every check, and still produced inner pages with almost nothing on them, because all it had was the home page design and a short list of facts. A site is only as full as what the builder is given, so **gathering everything about the business is its own step, before any page is written.**
+
+- **What it is.** An agent reads the client's whole current site (every page, and documents that hold facts), plus whatever the client told you, and writes four things into the site's folder: `facts.json` (single facts, each with its source), `data/*.json` (lists: services, staff, projects, price lists), `source.md` (notes on what each page of their site explains, in Studio's words) and `plan.json` (the new pages, each with a purpose, an outline of sections and the fewest words it may hold, plus a redirect for every old address). The prompt is `briefs/workup.md` in `studio-sites`.
+- **Where it sits.** Between "client approves and pays" and "build". In Studio it is a button on the site's page, and its result is shown to you for review before a build can start: the facts, the lists, the planned pages, and the agent's own list of what was missing, contradictory or out of date. That list becomes the questions you ask the client.
+- **Why you review it.** It is the one place where a wrong fact can enter. Everything after it is checked against it.
+- **What enforces it.** The checks fail a planned page with fewer words than its plan asks for, and allow a number, price or name on a page only if it is in `facts.json` or a `data/` list.
+
+### What the workup also gathers (added 21 December)
+
+- **Photos beyond the design's.** The workup may add pictures from the client's own current site to `photos.json`. Each must say where it was found (`from`), what and who it shows and how that is known (`shows`), and its kind (`own` or `stock`). `bun run site read` refuses an "own" picture whose page is not on a site the facts were read from, a library picture from anywhere but Pixabay or Openverse, and anything under 800 pixels (400 for a portrait). Library pictures never stand in for the business's own people, place or work. Pictures of children are listed only when the client's site already shows them, and always raised with the client.
+- **The icon and the logo.** Every site has `brand/icon.svg` or `brand/icon.png`: the client's own when it is theirs and large enough, otherwise one made from the design's colour and the business's initial. `brand/logo.*` exists only when the business has a real logo; one is never drawn for them. The frame makes every icon size from the one file.
+- **Where photos live.** Originals stay in Studio's file store. `photos.json` lists them; the build fetches what is missing; the sized copies are served from the site itself. Nothing is kept in git. The client's export includes them.
+
+### Where builds run (decided 21 December)
+
+Workups and builds run in Claude Code on Morgan's machine, on the Max plan, not on API credit. GitHub (Actions or Cloudflare's Workers Builds) only checks and deploys; it runs no model. Cloud sessions are the way to build with the laptop closed, once the repository is on GitHub. Rough API cost if that ever changes, on the strongest model: about $4 to $6 a workup, $10 to $25 a first build, $0.50 to $2 a small change. These are estimates, not measurements.
+
+## The built site is the preview (decided 22 December)
+
+The one-page prototype is no longer what a business is shown. A lead worth the effort gets a workup, three design directions made locally in Claude Code (`briefs/design.md`), and then the real site, built and deployed to its preview address. That address is what the first email links to. Studio's prototype generator and its API spend are retired once the first real preview has gone out.
+
+**How a site reaches its address**
+
+- A push to `main` in `studio-sites` runs one workflow, `.github/workflows/deploy.yml`. It works out which sites the push changed (a change under `sites/<slug>/` rebuilds that site; a change to `packages/`, the lockfile or the workflow rebuilds all) and runs one job per changed site, four at a time.
+- Each job runs every check and deploys only if all pass. Three caches keep it short: installed packages (by lockfile), the site's photos (by `photos.json`), and Astro's sized pictures (kept from the last run of that site).
+- The live address is the same workflow run by hand with the site and `live`.
+- Photos are still not in git. `bun run studio push-photos <slug>` copies a site's photos into Studio's file store under `sites/<slug>/photos/<file>`, and the job fetches the ones it lacks.
+
+**What Studio answers** (all three locked by `SITES_KEY`, a secret held in Studio's `.env` and the repository's secrets; with no key set they answer "not found")
+
+- `GET` and `PUT /api/sites/<slug>/photos/<file>`: a bearer key. A stored file must really be a picture and at most 25 MB. Nothing can be deleted.
+- `POST /api/sites/<slug>/deploys`: the job's note that a site is served at an address, with the commit, the page count and the lowest Lighthouse scores. Signed with the key over the time, the site's name and the exact body; refused after five minutes. It can change only the site's `previewDeploy` or `liveDeploy` and its status, and adds a line to the company's timeline.
+- The site card on a company's page shows both deploys with a link to the build log.
+
+**Not built yet:** domains from Studio (attaching a client's domain, DNS records, the "check now" button). It needs a Cloudflare token in Studio and one site deployed to test against, so it follows the first preview.
+
+**Not verified until the first run:** that Alchemy deploys from a GitHub runner with only a Cloudflare token and account id; that the runner's Chrome satisfies the checks; that Cloudflare Access lets `/api/sites/*` through as it does the Stripe address.
+
+## Room to grow: a CMS and pages made on request
+
+Added 21 December. Nothing here is built beyond the hooks named; it records how later features fit so they do not need a rebuild of the pipeline.
+
+- **Content the client edits (blog, gallery, staff, menus).** The site stays static. Content lives in Astro content collections, and a collection can load from anywhere at build time: files in the repository today, Studio's database or an outside CMS later, by swapping the collection's loader. Saving in the CMS asks Studio to rebuild and redeploy that site, which takes about a minute and keeps every page as fast and as checked as it is now. `plan.json` already supports this: a page with `"collection": "posts"` allows one page per entry beneath it, the sitemap and the checks follow, and the builder's guide says how to build them.
+- **Pages made on request** (search, a signed-in area, stock that changes by the minute). Only when a rebuild is not fast enough. The two hooks exist: `siteConfig(dir, extra)` passes any Astro setting through, so one site can switch on Astro's Cloudflare adapter for chosen pages, and `defineSite(dir, { worker })` puts a Worker with its bindings in front of that site's files. A site using them needs its own checks for the pages no build produces, which are not written.
+- **Rule of thumb:** rebuild-on-save first. It covers what a local business asks for, costs nothing to serve, and cannot be taken down by traffic. Reach for request-time pages when a client's need proves it.
 
 ## Changes inside Studio
 

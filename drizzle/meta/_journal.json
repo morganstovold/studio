@@ -57,6 +57,13 @@
       "when": 1797832462288,
       "tag": "0007_company_outreach",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797916385108,
+      "tag": "0008_site_deploys",
+      "breakpoints": true
     }
   ]
 }

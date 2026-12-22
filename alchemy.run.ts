@@ -32,6 +32,8 @@ const OPEN_PATHS = [
   "/c/*",
   "/api/submissions/*",
   "/api/stripe/*",
+  // The site builder's deploy job. Each address checks SITES_KEY itself.
+  "/api/sites/*",
   "/_serverFn/*",
   "/assets/*",
   "/favicon.svg",
@@ -122,6 +124,8 @@ export const App = Cloudflare.Website.Vite(
         GOOGLE_CLIENT_SECRET: secret("GOOGLE_CLIENT_SECRET"),
         STRIPE_SECRET_KEY: secret("STRIPE_SECRET_KEY"),
         STRIPE_WEBHOOK_SECRET: secret("STRIPE_WEBHOOK_SECRET"),
+        // Shared with the site builder's repository and nowhere else. Empty means its addresses answer "not found".
+        SITES_KEY: secret("SITES_KEY"),
       },
     };
   }).pipe(Effect.orDie),
