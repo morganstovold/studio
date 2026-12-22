@@ -1,10 +1,9 @@
 /**
- * What the site builder's repository may ask of Studio: a site's photos, and a note that a site was deployed.
+ * What the site builder's repository may tell Studio: that a site was deployed.
  *
- * These addresses are open to the internet, because GitHub's machines cannot sign in. So each one is locked with
- * SITES_KEY, a long secret held here and in the repository's secrets and nowhere else. With no key set, every one
- * of them answers "not found". Nothing here can delete anything, and a deploy note can only change the few fields
- * that describe a deploy.
+ * The address is open to the internet, because GitHub's machines cannot sign in. So it is locked with SITES_KEY, a
+ * long secret held here and in the repository's secrets and nowhere else. With no key set it answers "not found".
+ * A deploy note can only change the few fields that describe a deploy.
  */
 import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
@@ -33,45 +32,6 @@ async function sign(secret: string, message: string): Promise<string> {
   ]);
   const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", made, encoder.encode(message)));
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-const PHOTO = /^[a-z0-9][a-z0-9._-]{0,120}\.(jpe?g|png|webp|avif)$/;
-const TYPES: Record<string, string> = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-  avif: "image/avif",
-};
-const LARGEST = 25 * 1024 * 1024;
-export const sitePhotoKey = (slug: string, file: string) => `sites/${slug}/photos/${file}`;
-
-/** One photo of one site, read or stored by its file name. Reading and storing both need the key. */
-export async function sitePhoto(slug: string, file: string, request: Request, files: R2Bucket): Promise<Response> {
-  const secret = key();
-  if (!secret) return text("Not found", 404);
-  const given = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
-  if (!(await same(given, secret))) return text("Not allowed", 401);
-  if (!PHOTO.test(file)) return text("That is not a photo's file name.", 400);
-  if (request.method === "GET") {
-    const stored = await files.get(sitePhotoKey(slug, file));
-    if (!stored) return text("Not found", 404);
-    return new Response(stored.body, { headers: { "content-type": TYPES[file.split(".").pop()!]! } });
-  }
-  if (request.method === "PUT") {
-    const body = await request.arrayBuffer();
-    if (body.byteLength === 0 || body.byteLength > LARGEST) return text("A photo is between 1 byte and 25 MB.", 413);
-    // The first bytes say what a file really is, whatever its name claims.
-    const head = new Uint8Array(body.slice(0, 12));
-    const is = (...bytes: number[]) => bytes.every((byte, at) => head[at] === byte);
-    const riff = is(0x52, 0x49, 0x46, 0x46);
-    const box = head[4] === 0x66 && head[5] === 0x74 && head[6] === 0x79 && head[7] === 0x70;
-    if (!(is(0xff, 0xd8, 0xff) || is(0x89, 0x50, 0x4e, 0x47) || riff || box))
-      return text("That is not a picture.", 415);
-    await files.put(sitePhotoKey(slug, file), body);
-    return text("stored", 200);
-  }
-  return text("Use GET or PUT", 405);
 }
 
 const Deploy = z.object({
