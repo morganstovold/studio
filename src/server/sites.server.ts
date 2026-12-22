@@ -9,7 +9,7 @@ import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 
-import { type SiteDeploy, sites } from "../db/schema.ts";
+import { companies, type SiteDeploy, sites } from "../db/schema.ts";
 import { db, log } from "./core.server.ts";
 
 const text = (body: string, status: number) => new Response(body, { status });
@@ -71,8 +71,14 @@ export async function siteDeployed(slug: string, request: Request): Promise<Resp
   } catch {
     return text("That note is not in the expected form.", 400);
   }
-  const [site] = await db().select().from(sites).where(eq(sites.slug, slug));
-  if (!site) return text(`Studio has no site with the preview name ${slug}. Add it on the company's page first.`, 404);
+  // A site's folder is named after its company, so the first deploy note for a company makes its site record.
+  let [site] = await db().select().from(sites).where(eq(sites.slug, slug));
+  if (!site) {
+    const [company] = await db().select().from(companies).where(eq(companies.slug, slug));
+    if (!company) return text(`Studio has no company called ${slug}.`, 404);
+    [site] = await db().insert(sites).values({ name: company.name, companyId: company.id, slug }).returning();
+    if (!site) return text("The site could not be recorded.", 500);
+  }
 
   const deploy: SiteDeploy = { ...note, at: Date.now() };
   await db()
