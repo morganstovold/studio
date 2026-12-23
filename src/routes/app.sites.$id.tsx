@@ -338,6 +338,32 @@ function SitePage() {
                     </span>
                   </span>
                 </div>
+                <fieldset className="mt-6 text-sm">
+                  <legend className="text-muted">Blog and gallery</legend>
+                  <p className="mt-1 text-xs leading-relaxed text-muted">
+                    The page each is listed on, as in the site's plan. With one filled in, the client's page offers the
+                    editor for it. A deploy of a site that has them fills these in.
+                  </p>
+                  <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                    {(["posts", "albums"] as const).map((kind) => (
+                      <label key={kind} className="block">
+                        <span className="text-xs text-muted">{kind === "posts" ? "Posts" : "Albums"}</span>
+                        <input
+                          key={s.content?.[kind] ?? ""}
+                          defaultValue={s.content?.[kind] ?? ""}
+                          placeholder={kind === "posts" ? "/news/" : "/projects/"}
+                          onBlur={(e) => {
+                            const value = e.target.value.trim();
+                            if (value === (s.content?.[kind] ?? "")) return;
+                            const next = { ...s.content, [kind]: value || undefined };
+                            update({ content: next.posts || next.albums ? next : null });
+                          }}
+                          className="mt-1 block h-8.5 w-full rounded-lg border border-line bg-transparent px-2.5 outline-none focus:border-accent"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
                 <label className="mt-6 block text-sm">
                   <span className="text-muted">Brief</span>
                   <textarea

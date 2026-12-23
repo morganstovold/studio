@@ -27,6 +27,9 @@ import { Route as AppCompaniesIndexRouteImport } from './routes/app.companies.in
 import { Route as AppCompaniesIdRouteImport } from './routes/app.companies.$id'
 import { Route as AppSitesIndexRouteImport } from './routes/app.sites.index'
 import { Route as AppSitesIdRouteImport } from './routes/app.sites.$id'
+import { Route as PortalTokenContentRouteImport } from './routes/portal.$token_.content'
+import { Route as PortalTokenAlbumIdRouteImport } from './routes/portal.$token_.album.$id'
+import { Route as PortalTokenPostIdRouteImport } from './routes/portal.$token_.post.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -118,6 +121,21 @@ const AppSitesIdRoute = AppSitesIdRouteImport.update({
   path: '/sites/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const PortalTokenContentRoute = PortalTokenContentRouteImport.update({
+  id: '/portal/$token_/content',
+  path: '/portal/$token/content',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PortalTokenAlbumIdRoute = PortalTokenAlbumIdRouteImport.update({
+  id: '/portal/$token_/album/$id',
+  path: '/portal/$token/album/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PortalTokenPostIdRoute = PortalTokenPostIdRouteImport.update({
+  id: '/portal/$token_/post/$id',
+  path: '/portal/$token/post/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -136,8 +154,11 @@ export interface FileRoutesByFullPath {
   '/app/': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
   '/app/sites/$id': typeof AppSitesIdRoute
+  '/portal/$token/content': typeof PortalTokenContentRoute
   '/app/companies/': typeof AppCompaniesIndexRoute
   '/app/sites/': typeof AppSitesIndexRoute
+  '/portal/$token/album/$id': typeof PortalTokenAlbumIdRoute
+  '/portal/$token/post/$id': typeof PortalTokenPostIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -155,8 +176,11 @@ export interface FileRoutesByTo {
   '/app': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
   '/app/sites/$id': typeof AppSitesIdRoute
+  '/portal/$token/content': typeof PortalTokenContentRoute
   '/app/companies': typeof AppCompaniesIndexRoute
   '/app/sites': typeof AppSitesIndexRoute
+  '/portal/$token/album/$id': typeof PortalTokenAlbumIdRoute
+  '/portal/$token/post/$id': typeof PortalTokenPostIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -176,8 +200,11 @@ export interface FileRoutesById {
   '/app/': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
   '/app/sites/$id': typeof AppSitesIdRoute
+  '/portal/$token_/content': typeof PortalTokenContentRoute
   '/app/companies/': typeof AppCompaniesIndexRoute
   '/app/sites/': typeof AppSitesIndexRoute
+  '/portal/$token_/album/$id': typeof PortalTokenAlbumIdRoute
+  '/portal/$token_/post/$id': typeof PortalTokenPostIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -198,8 +225,11 @@ export interface FileRouteTypes {
     | '/app/'
     | '/app/companies/$id'
     | '/app/sites/$id'
+    | '/portal/$token/content'
     | '/app/companies/'
     | '/app/sites/'
+    | '/portal/$token/album/$id'
+    | '/portal/$token/post/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -217,8 +247,11 @@ export interface FileRouteTypes {
     | '/app'
     | '/app/companies/$id'
     | '/app/sites/$id'
+    | '/portal/$token/content'
     | '/app/companies'
     | '/app/sites'
+    | '/portal/$token/album/$id'
+    | '/portal/$token/post/$id'
   id:
     | '__root__'
     | '/'
@@ -237,8 +270,11 @@ export interface FileRouteTypes {
     | '/app/'
     | '/app/companies/$id'
     | '/app/sites/$id'
+    | '/portal/$token_/content'
     | '/app/companies/'
     | '/app/sites/'
+    | '/portal/$token_/album/$id'
+    | '/portal/$token_/post/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -246,6 +282,9 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   StartRoute: typeof StartRoute
   PortalTokenRoute: typeof PortalTokenRoute
+  PortalTokenContentRoute: typeof PortalTokenContentRoute
+  PortalTokenAlbumIdRoute: typeof PortalTokenAlbumIdRoute
+  PortalTokenPostIdRoute: typeof PortalTokenPostIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -376,6 +415,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSitesIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/portal/$token_/content': {
+      id: '/portal/$token_/content'
+      path: '/portal/$token/content'
+      fullPath: '/portal/$token/content'
+      preLoaderRoute: typeof PortalTokenContentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/portal/$token_/album/$id': {
+      id: '/portal/$token_/album/$id'
+      path: '/portal/$token/album/$id'
+      fullPath: '/portal/$token/album/$id'
+      preLoaderRoute: typeof PortalTokenAlbumIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/portal/$token_/post/$id': {
+      id: '/portal/$token_/post/$id'
+      path: '/portal/$token/post/$id'
+      fullPath: '/portal/$token/post/$id'
+      preLoaderRoute: typeof PortalTokenPostIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -420,6 +480,9 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   StartRoute: StartRoute,
   PortalTokenRoute: PortalTokenRoute,
+  PortalTokenContentRoute: PortalTokenContentRoute,
+  PortalTokenAlbumIdRoute: PortalTokenAlbumIdRoute,
+  PortalTokenPostIdRoute: PortalTokenPostIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

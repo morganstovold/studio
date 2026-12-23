@@ -7,10 +7,12 @@ import * as t from "../db/schema.ts";
 import { DAY } from "../lib/format.ts";
 import type { Terms } from "../lib/plans.ts";
 import { isWant, stageOf, WANTS } from "../lib/portal.ts";
+import { contentSite } from "./content.server.ts";
 import { db, firstDeal, log, Problem, profile, readSetting, settleTasks, sha256 } from "./core.server.ts";
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { visitor } from "./guard.ts";
+import { actor, companyByToken, firstOwner, locked, SIGN_IN } from "./members.server.ts";
 import { domainState, incidentHistory, visitors } from "./sites.server.ts";
 import { billingPage, checkout, confirm, invoiceQuote, stripeReady } from "./stripe.server.ts";
 import { madeOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
@@ -21,17 +23,25 @@ import { madeOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
  */
 const token = z.string().regex(/^[\w-]{43}$/);
 
-async function companyOf(value: string) {
-  const [company] = await db().select().from(t.companies).where(eq(t.companies.portalToken, value));
-  if (!company) throw new Problem("This link no longer works. Please ask for a new one.");
-  return company;
-}
+/** The company this page is for, once whoever is asking may see it. A client's page asks for sign-in first. */
+const companyOf = async (value: string) => (await actor(value)).company;
+/** For what only an owner decides: the agreement, quotes, payment, billing. An editor is turned away. */
+const accountOf = async (value: string) => (await actor(value, "account")).company;
 
 export const getPortal = createServerFn({ method: "GET" })
   .middleware([visitor])
   .validator(z.object({ token }))
   .handler(async ({ data }) => {
-    const c = await companyOf(data.token);
+    // A client's page asks for sign-in. Until someone has, it says whose page it is and nothing more.
+    const who = await actor(data.token).catch(async (error: unknown) => {
+      if (!(error instanceof Problem) || error.message !== SIGN_IN) throw error;
+      return null;
+    });
+    if (!who) {
+      const company = await companyByToken(data.token);
+      return { locked: true as const, name: company.name, studio: (await profile()).studio };
+    }
+    const c = who.company;
     const d = db();
     const [agreements, quotes, invoices, changes, sites, liked, declined] = await Promise.all([
       d
@@ -128,7 +138,22 @@ export const getPortal = createServerFn({ method: "GET" })
     // The price is shown before an agreement only when you have set one for this company.
     // It waits until they have said the design is right, so the first visit is about the design alone.
     const offer = signed || sent || !liked ? null : await madeOffer(c.id);
+    const withContent = await contentSite(c.id);
+    // An editor writes for the site. The agreement, quotes and invoices are not theirs to read.
+    const editor = who.role === "editor";
+    if (editor) {
+      agreements.length = 0;
+      quotes.length = 0;
+      invoices.length = 0;
+    }
     return {
+      locked: false as const,
+      /** Who is looking: a signed-in person, you, or whoever has the link. */
+      me: { name: who.name, role: who.role },
+      /** Whether this page now asks for sign-in, so the link alone no longer opens it. */
+      signIn: await locked(c),
+      /** The blog and gallery their site has, which decides what the page offers to edit. */
+      content: withContent && { posts: !!withContent.content.posts, albums: !!withContent.content.albums },
       name: c.name,
       studio: me.studio,
       sender: me.sender,
@@ -229,7 +254,7 @@ export const declineDeal = createServerFn({ method: "POST" })
   .middleware([visitor])
   .validator(z.object({ token, reason: z.string().trim().max(1000) }))
   .handler(async ({ data }) => {
-    const c = await companyOf(data.token);
+    const c = await accountOf(data.token);
     await deals.decline(c, data.reason);
   });
 
@@ -241,7 +266,7 @@ export const signAgreement = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { env } = await import("cloudflare:workers");
     const { signedPdf } = await import("./agreements.server.ts");
-    const c = await companyOf(data.token);
+    const c = await accountOf(data.token);
     const d = db();
     const [agreement] = await d
       .select()
@@ -270,6 +295,8 @@ export const signAgreement = createServerFn({ method: "POST" })
       .returning({ id: t.agreements.id });
     if (signed.length === 0) throw new Problem("This agreement was just signed or withdrawn. Please reload the page.");
     await log(c.id, "agreement", `${data.name} signed the agreement`, agreement.version, data.name);
+    // Whoever signs is the account's first owner: the one who can sign in, and give others a place.
+    await firstOwner(c, data.name, data.email);
     await settleTasks(c.id, "Talk plan and price with ");
     await db()
       .insert(t.tasks)
@@ -292,7 +319,7 @@ export const payPlan = createServerFn({ method: "POST" })
   .middleware([visitor])
   .validator(z.object({ token }))
   .handler(async ({ data }) => {
-    const c = await companyOf(data.token);
+    const c = await accountOf(data.token);
     const agreed = await signedTerms(c.id);
     if (!agreed) throw new Problem("Please sign the agreement first.");
     return { url: await checkout(c, agreed) };
@@ -302,7 +329,7 @@ export const acceptQuote = createServerFn({ method: "POST" })
   .middleware([visitor])
   .validator(z.object(signer))
   .handler(async ({ data }) => {
-    const c = await companyOf(data.token);
+    const c = await accountOf(data.token);
     const accepted = await db()
       .update(t.quotes)
       .set({ status: "accepted", acceptedBy: data.name, acceptedAt: Date.now() })
@@ -362,7 +389,7 @@ export const siteVisitors = createServerFn({ method: "GET" })
 export const manageBilling = createServerFn({ method: "POST" })
   .middleware([visitor])
   .validator(z.object({ token }))
-  .handler(async ({ data }) => ({ url: await billingPage(await companyOf(data.token)) }));
+  .handler(async ({ data }) => ({ url: await billingPage(await accountOf(data.token)) }));
 
 /**
  * Whether a client's domain is connected yet: the one record they add for `www`, their site answering there, and

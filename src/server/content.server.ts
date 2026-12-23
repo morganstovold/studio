@@ -1,0 +1,662 @@
+/**
+ * Posts, albums and their pictures.
+ *
+ * Studio's own database holds what editors see: drafts, earlier versions, who did what. The content database holds
+ * only what is published, and each client site reads it directly, so publishing is one write and a visitor sees the
+ * change on their next page view. No site is rebuilt.
+ */
+import { env } from "cloudflare:workers";
+import { and, asc, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
+
+import * as t from "../db/schema.ts";
+import type { Doc, Picture, SiteContent } from "../db/schema.ts";
+import {
+  described,
+  describedDoc,
+  describedPhotos,
+  EMPTY,
+  isPicture,
+  picturesIn,
+  slugOf,
+  summaryOf,
+  toHtml,
+  toText,
+} from "../lib/doc.ts";
+import { APP_URL, base64url, db, Problem } from "./core.server.ts";
+import { type Actor, record } from "./members.server.ts";
+
+type Kind = "post" | "album";
+const tableOf = (kind: Kind) => (kind === "post" ? t.posts : t.albums);
+const wordOf = (kind: Kind) => (kind === "post" ? "post" : "album");
+
+interface Bindings {
+  CONTENT: D1Database;
+  MEDIA: R2Bucket;
+  PHOTOS: ImagesBinding;
+  SECRET_KEY: string;
+}
+const bindings = () => env as unknown as Bindings;
+
+/** Where pictures are read from inside Studio. On a client's site the same files are under /media. */
+export const MEDIA_HERE = () => `${APP_URL()}/api/media`;
+const MEDIA_THERE = "/media";
+
+// ── The site ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface ContentSite {
+  id: string;
+  slug: string;
+  content: SiteContent;
+  /** The address its pages are read at: their own domain once live, the preview before. */
+  origin: string | null;
+}
+
+/** The company's site that has a blog or a gallery, if it has one. */
+export async function contentSite(companyId: string): Promise<ContentSite | null> {
+  const sites = await db()
+    .select()
+    .from(t.sites)
+    .where(eq(t.sites.companyId, companyId))
+    .orderBy(desc(t.sites.createdAt));
+  const site = sites.find((one) => one.slug && one.content && (one.content.posts || one.content.albums));
+  if (!site) return null;
+  const local = (env as unknown as Record<string, string>).SITE_PREVIEW_ORIGIN;
+  const origin =
+    local || (site.status === "live" && site.domain ? `https://www.${site.domain}` : (site.previewDeploy?.url ?? null));
+  return { id: site.id, slug: site.slug!, content: site.content!, origin: origin?.replace(/\/$/, "") ?? null };
+}
+
+async function need(who: Actor, kind: Kind): Promise<ContentSite> {
+  const site = await contentSite(who.company.id);
+  if (!site || !(kind === "post" ? site.content.posts : site.content.albums))
+    throw new Problem(`This site has no ${kind === "post" ? "blog" : "gallery"} yet. Ask us to add one.`);
+  return site;
+}
+
+// ── Reading ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A published entry whose date has not come yet is on their site's database already, and shown from that date on. */
+const waiting = (row: { publishedAt: number | null; liveAt: number | null }) =>
+  row.liveAt && row.publishedAt && row.publishedAt > Date.now() ? row.publishedAt : null;
+const state = (row: { publishedAt: number | null; liveAt: number | null; updatedAt: number }) =>
+  !row.liveAt
+    ? ("draft" as const)
+    : row.updatedAt > row.liveAt
+      ? ("changed" as const)
+      : waiting(row)
+        ? ("scheduled" as const)
+        : ("live" as const);
+
+export async function listEntries(companyId: string) {
+  const [posts, albums] = await Promise.all([
+    db().select().from(t.posts).where(eq(t.posts.companyId, companyId)).orderBy(desc(t.posts.updatedAt)),
+    db().select().from(t.albums).where(eq(t.albums.companyId, companyId)).orderBy(asc(t.albums.position)),
+  ]);
+  return {
+    posts: posts.map((p) => ({
+      id: p.id,
+      slug: p.slug,
+      title: p.title,
+      summary: p.summary,
+      cover: p.cover,
+      state: state(p),
+      scheduledFor: waiting(p),
+      publishedAt: p.publishedAt,
+      updatedAt: p.updatedAt,
+      updatedBy: p.updatedBy,
+    })),
+    albums: albums.map((a) => ({
+      id: a.id,
+      slug: a.slug,
+      title: a.title,
+      cover: a.cover ?? a.photos[0] ?? null,
+      count: a.photos.length,
+      state: state(a),
+      scheduledFor: waiting(a),
+      updatedAt: a.updatedAt,
+      updatedBy: a.updatedBy,
+    })),
+  };
+}
+
+async function entry<K extends Kind>(kind: K, companyId: string, id: string) {
+  const table = tableOf(kind);
+  const [row] = await db()
+    .select()
+    .from(table)
+    .where(and(eq(table.id, id), eq(table.companyId, companyId)));
+  if (!row) throw new Problem(`That ${wordOf(kind)} no longer exists.`);
+  return row as K extends "post" ? typeof t.posts.$inferSelect : typeof t.albums.$inferSelect;
+}
+
+export async function getEntry(who: Actor, kind: Kind, id: string) {
+  const row = await entry(kind, who.company.id, id);
+  const site = await need(who, kind);
+  const path = kind === "post" ? site.content.posts! : site.content.albums!;
+  return {
+    ...row,
+    state: state(row),
+    /** When it goes on their site, for one published ahead of time. */
+    scheduledFor: waiting(row),
+    /** The page on their site, once it is there. */
+    address: site.origin && row.liveAt && !waiting(row) ? `${site.origin}${path}${row.slug}/` : null,
+    /** The same page drawn from the draft, for the preview beside the editor. Good for an hour. */
+    preview: site.origin
+      ? `${site.origin}${path}${row.slug || "draft"}/?draft=${await draftToken(kind, row.id)}`
+      : null,
+  };
+}
+
+// ── Writing ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+async function freeSlug(kind: Kind, site: string, wanted: string, except?: string): Promise<string> {
+  const table = tableOf(kind);
+  const base = wanted || (kind === "post" ? "post" : "album");
+  const taken = new Set(
+    (
+      await db()
+        .select({ slug: table.slug })
+        .from(table)
+        .where(and(eq(table.site, site), except ? ne(table.id, except) : undefined))
+    ).map((row) => row.slug),
+  );
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
+}
+
+export async function createEntry(who: Actor, kind: Kind): Promise<string> {
+  const site = await need(who, kind);
+  const table = tableOf(kind);
+  // A new one starts with an address nobody will see: it takes its title's as soon as it has a title.
+  const slug = await freeSlug(kind, site.slug, `untitled-${crypto.randomUUID().slice(0, 8)}`);
+  // A new album goes first: the newest work is what a visitor should meet.
+  const [first] =
+    kind === "album"
+      ? await db()
+          .select({ n: sql<number>`min(position)` })
+          .from(t.albums)
+          .where(eq(t.albums.companyId, who.company.id))
+      : [];
+  const [row] = await db()
+    .insert(table)
+    .values({
+      companyId: who.company.id,
+      site: site.slug,
+      slug,
+      doc: EMPTY,
+      updatedBy: who.name,
+      ...(kind === "post" ? { author: who.role === "studio" ? null : who.name } : { position: (first?.n ?? 1) - 1 }),
+    } as never)
+    .returning({ id: table.id });
+  return row!.id;
+}
+
+export interface Draft {
+  title: string;
+  summary: string;
+  doc: Doc;
+  cover: Picture | null;
+  author?: string | null;
+  town?: string | null;
+  year?: string | null;
+  kind?: string | null;
+  photos?: Picture[];
+}
+
+const snapshotOf = (row: Record<string, unknown>) => ({
+  title: row.title,
+  summary: row.summary,
+  doc: row.doc,
+  cover: row.cover,
+  author: row.author,
+  town: row.town,
+  year: row.year,
+  kind: row.kind,
+  photos: row.photos,
+});
+
+/** Keeps the state just saved. One sitting by one person is one version, so the list stays readable. */
+async function keep(kind: Kind, entryId: string, snapshot: Record<string, unknown>, who: string, published: boolean) {
+  const [latest] = await db()
+    .select()
+    .from(t.versions)
+    .where(eq(t.versions.entryId, entryId))
+    .orderBy(desc(t.versions.createdAt))
+    .limit(1);
+  const sameSitting =
+    latest && !latest.published && !published && latest.who === who && Date.now() - latest.createdAt < 10 * 60_000;
+  if (sameSitting) await db().update(t.versions).set({ snapshot }).where(eq(t.versions.id, latest.id));
+  else await db().insert(t.versions).values({ of: kind, entryId, snapshot, who, published });
+  // The newest fifty are plenty to undo a mistake.
+  const old = await db()
+    .select({ id: t.versions.id })
+    .from(t.versions)
+    .where(eq(t.versions.entryId, entryId))
+    .orderBy(desc(t.versions.createdAt))
+    .limit(50)
+    .offset(50);
+  if (old.length)
+    await db()
+      .delete(t.versions)
+      .where(
+        inArray(
+          t.versions.id,
+          old.map((one) => one.id),
+        ),
+      );
+}
+
+/** Saves the draft. Nothing on the site changes. */
+export async function saveEntry(who: Actor, kind: Kind, id: string, draft: Draft) {
+  const row = await entry(kind, who.company.id, id);
+  const table = tableOf(kind);
+  const title = draft.title.trim().slice(0, 140);
+  // The address follows the title until the first time it is published. After that it never moves, so links keep working.
+  const slug = row.publishedAt ? row.slug : await freeSlug(kind, row.site, slugOf(title), id);
+  const photos = (draft.photos ?? []).filter(isPicture).slice(0, 300);
+  const values = {
+    title,
+    slug,
+    summary: draft.summary.trim().slice(0, 300),
+    doc: draft.doc,
+    cover: draft.cover && isPicture(draft.cover) ? draft.cover : null,
+    updatedAt: Date.now(),
+    updatedBy: who.name,
+    ...(kind === "post"
+      ? { author: draft.author?.trim().slice(0, 80) || null }
+      : {
+          town: draft.town?.trim().slice(0, 80) || null,
+          year: draft.year?.trim().slice(0, 20) || null,
+          kind: draft.kind?.trim().slice(0, 80) || null,
+          photos,
+        }),
+  };
+  await db()
+    .update(table)
+    .set(values as never)
+    .where(eq(table.id, id));
+  await keep(kind, id, snapshotOf({ ...row, ...values }), who.name, false);
+  // One line a sitting, not one a keystroke.
+  const [said] = await db()
+    .select({ id: t.activity.id })
+    .from(t.activity)
+    .where(
+      and(
+        eq(t.activity.companyId, who.company.id),
+        eq(t.activity.who, who.name),
+        eq(t.activity.kind, `${kind}:${id}`),
+        sql`${t.activity.createdAt} > ${Date.now() - 30 * 60_000}`,
+      ),
+    )
+    .limit(1);
+  if (!said && title) await record(who, `${kind}:${id}`, `edited the ${wordOf(kind)} ${title}`);
+  return { slug, state: state({ ...row, updatedAt: values.updatedAt }) };
+}
+
+/** What stands between a draft and the site, in words for the person writing it. Empty when it is ready. */
+export function missing(
+  kind: Kind,
+  row: { title: string; doc: Doc; photos?: Picture[]; cover: Picture | null },
+): string[] {
+  const gaps: string[] = [];
+  if (row.title.trim().length < 3) gaps.push("Give it a title.");
+  if (kind === "post" && summaryOf(row.doc).length < 20) gaps.push("Write a few sentences first.");
+  if (kind === "album" && (row.photos?.length ?? 0) < 1) gaps.push("Add at least one photo.");
+  // A photo without a description does not hold up publishing: it goes out with its caption or the title as its words.
+  return gaps;
+}
+
+/**
+ * Puts the draft, as it is now, on their site. With `at`, a time still to come, it is written to the site's
+ * database now and the site starts showing it at that time: nothing has to run when the moment arrives.
+ */
+export async function publishEntry(who: Actor, kind: Kind, id: string, at?: number) {
+  const row = await entry(kind, who.company.id, id);
+  const gaps = missing(kind, row as never);
+  if (gaps.length) throw new Problem(gaps.join(" "));
+  const now = Date.now();
+  const shown = !!row.liveAt && !!row.publishedAt && row.publishedAt <= now;
+  if (at !== undefined) {
+    if (shown)
+      throw new Problem(
+        `This ${wordOf(kind)} is already on your site. Take it off the site first to set a later time.`,
+      );
+    if (at < now + 60_000) throw new Problem("Choose a time that is still to come.");
+    if (at > now + 2 * 365 * 86_400_000) throw new Problem("Choose a time within the next two years.");
+  }
+  // The date a visitor sees is the first day it was shown, and stays that through later changes.
+  const publishedAt = at ?? (row.publishedAt && row.publishedAt <= now ? row.publishedAt : now);
+  const body = toHtml(describedDoc(row.doc, row.title), MEDIA_THERE);
+  const summary = row.summary || summaryOf(row.doc);
+  const content = bindings().CONTENT;
+  if (kind === "post") {
+    const post = row as typeof t.posts.$inferSelect;
+    await content
+      .prepare(
+        "insert or replace into posts (site, slug, title, summary, body, cover, author, publishedAt, updatedAt) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        post.site,
+        post.slug,
+        post.title,
+        summary,
+        body,
+        post.cover ? JSON.stringify(described(post.cover, post.title)) : null,
+        post.author,
+        publishedAt,
+        now,
+      )
+      .run();
+  } else {
+    const album = row as typeof t.albums.$inferSelect;
+    const photos = describedPhotos(album.photos, album.title);
+    const cover = photos.find((p) => p.id === album.cover?.id) ?? photos[0] ?? null;
+    await content
+      .prepare(
+        "insert or replace into albums (site, slug, title, summary, body, cover, town, year, kind, position, photos, publishedAt, updatedAt) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        album.site,
+        album.slug,
+        album.title,
+        summary,
+        body,
+        cover ? JSON.stringify(cover) : null,
+        album.town,
+        album.year,
+        album.kind,
+        album.position,
+        JSON.stringify(photos),
+        publishedAt,
+        now,
+      )
+      .run();
+  }
+  const table = tableOf(kind);
+  // liveAt and updatedAt are the same moment, so the page reads "on your site" and not "changes not yet published".
+  await db().update(table).set({ publishedAt, liveAt: now, updatedAt: now }).where(eq(table.id, id));
+  await keep(kind, id, snapshotOf(row), who.name, true);
+  await record(
+    who,
+    kind,
+    at
+      ? `scheduled the ${wordOf(kind)} ${row.title} for ${new Date(at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "America/Los_Angeles" })}`
+      : `${row.liveAt && !waiting(row) ? "published changes to" : "published"} the ${wordOf(kind)} ${row.title}`,
+  );
+}
+
+/** Takes it off the site. The draft stays. */
+export async function unpublishEntry(who: Actor, kind: Kind, id: string) {
+  const row = await entry(kind, who.company.id, id);
+  if (!row.liveAt) return;
+  await bindings()
+    .CONTENT.prepare(`delete from ${kind === "post" ? "posts" : "albums"} where site = ? and slug = ?`)
+    .bind(row.site, row.slug)
+    .run();
+  const table = tableOf(kind);
+  await db().update(table).set({ liveAt: null }).where(eq(table.id, id));
+  await record(who, kind, `took the ${wordOf(kind)} ${row.title} off the site`);
+}
+
+export async function removeEntry(who: Actor, kind: Kind, id: string) {
+  const row = await entry(kind, who.company.id, id);
+  if (row.liveAt)
+    await bindings()
+      .CONTENT.prepare(`delete from ${kind === "post" ? "posts" : "albums"} where site = ? and slug = ?`)
+      .bind(row.site, row.slug)
+      .run();
+  const table = tableOf(kind);
+  await db().delete(table).where(eq(table.id, id));
+  await db().delete(t.versions).where(eq(t.versions.entryId, id));
+  if (row.title) await record(who, kind, `deleted the ${wordOf(kind)} ${row.title}`);
+}
+
+/** The order albums are shown in. Published ones move on the site at once. */
+export async function orderAlbums(who: Actor, ids: string[]) {
+  const mine = await db().select().from(t.albums).where(eq(t.albums.companyId, who.company.id));
+  const byId = new Map(mine.map((album) => [album.id, album]));
+  let position = 0;
+  for (const id of ids) {
+    const album = byId.get(id);
+    if (!album) continue;
+    position++;
+    if (album.position === position) continue;
+    await db().update(t.albums).set({ position }).where(eq(t.albums.id, id));
+    if (album.liveAt)
+      await bindings()
+        .CONTENT.prepare("update albums set position = ? where site = ? and slug = ?")
+        .bind(position, album.site, album.slug)
+        .run();
+  }
+  await record(who, "album", "changed the order of the albums");
+}
+
+export async function listVersions(who: Actor, kind: Kind, id: string) {
+  await entry(kind, who.company.id, id);
+  const rows = await db()
+    .select()
+    .from(t.versions)
+    .where(eq(t.versions.entryId, id))
+    .orderBy(desc(t.versions.createdAt))
+    .limit(50);
+  return rows.map((row) => ({
+    id: row.id,
+    who: row.who,
+    at: row.createdAt,
+    published: row.published,
+    title: String(row.snapshot.title ?? ""),
+    // Enough to tell two versions apart at a glance without opening either.
+    words: toText((row.snapshot.doc as Doc | undefined) ?? EMPTY)
+      .split(/\s+/)
+      .filter(Boolean).length,
+    photos: Array.isArray(row.snapshot.photos)
+      ? row.snapshot.photos.length
+      : picturesIn((row.snapshot.doc as Doc | undefined) ?? EMPTY).length,
+  }));
+}
+
+/** Makes an earlier version the draft again. The site changes only when that draft is published. */
+export async function restoreVersion(who: Actor, kind: Kind, id: string, versionId: string) {
+  const row = await entry(kind, who.company.id, id);
+  const [version] = await db()
+    .select()
+    .from(t.versions)
+    .where(and(eq(t.versions.id, versionId), eq(t.versions.entryId, id)));
+  if (!version) throw new Problem("That version is no longer kept.");
+  const s = version.snapshot as unknown as Draft;
+  await saveEntry(who, kind, id, {
+    title: s.title ?? row.title,
+    summary: s.summary ?? "",
+    doc: s.doc ?? EMPTY,
+    cover: s.cover ?? null,
+    author: s.author,
+    town: s.town,
+    year: s.year,
+    kind: s.kind,
+    photos: s.photos,
+  });
+  await record(who, kind, `brought back an earlier version of the ${wordOf(kind)} ${row.title}`);
+}
+
+// ── Pictures ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The widths a page asks for. A photo is never made larger than it arrived. */
+const WIDTHS = [480, 960, 1600, 2400];
+const MAX_BYTES = 20 * 1024 * 1024;
+const KINDS = /^image\/(jpeg|png|webp|avif|heic|heif|gif)$/;
+
+const streamOf = (bytes: ArrayBuffer) => new Blob([bytes]).stream();
+
+/** Takes one uploaded photo, makes its sizes once, and keeps them. Returns what a post or album stores. */
+export async function addPicture(who: Actor, file: File): Promise<Picture> {
+  const site = await contentSite(who.company.id);
+  if (!site) throw new Problem("This site has no blog or gallery yet.");
+  if (!KINDS.test(file.type) && !/\.(jpe?g|png|webp|avif|heic|heif|gif)$/i.test(file.name))
+    throw new Problem(`${file.name} is not a photo this page can use. Use a JPEG, PNG, HEIC or WebP file.`);
+  if (file.size > MAX_BYTES)
+    throw new Problem(`${file.name} is larger than 20 MB. Export a smaller copy and try again.`);
+  const [count] = await db()
+    .select({ n: sql<number>`count(*)` })
+    .from(t.media)
+    .where(eq(t.media.companyId, who.company.id));
+  if ((count?.n ?? 0) >= 5000)
+    throw new Problem("This account holds 5,000 photos, which is the most it can. Email us.");
+  const bytes = await file.arrayBuffer();
+  const photos = bindings().PHOTOS;
+  let original: { width: number; height: number };
+  try {
+    const info = await photos.info(streamOf(bytes));
+    if (!("width" in info)) throw new Error("no size");
+    original = info;
+  } catch {
+    throw new Problem(`${file.name} could not be read as a photo. It may be damaged.`);
+  }
+  // Phones store some photos sideways with a note to turn them; the longer stored side is what limits the sizes.
+  const widest = Math.max(original.width, original.height);
+  const widths = WIDTHS.filter((width) => width <= widest);
+  if (!widths.length) widths.push(Math.max(original.width, 1));
+  const id = crypto.randomUUID();
+  let size = { width: 0, height: 0 };
+  let total = 0;
+  for (const width of widths) {
+    const made = await photos
+      .input(streamOf(bytes))
+      .transform({ width, fit: "scale-down" })
+      .output({ format: "image/webp", quality: 82 });
+    const out = await made.response().arrayBuffer();
+    total += out.byteLength;
+    await bindings().MEDIA.put(`${site.slug}/${id}/${width}.webp`, out, {
+      httpMetadata: { contentType: "image/webp", cacheControl: "public, max-age=31536000, immutable" },
+    });
+    if (width === widths.at(-1)) {
+      const info = await photos.info(streamOf(out));
+      if ("width" in info) size = { width: info.width, height: info.height };
+    }
+  }
+  if (!size.width)
+    size = { width: widths.at(-1)!, height: Math.round((widths.at(-1)! * original.height) / original.width) };
+  await db()
+    .insert(t.media)
+    .values({
+      id,
+      companyId: who.company.id,
+      site: site.slug,
+      name: file.name.slice(0, 200),
+      ...size,
+      widths,
+      bytes: total,
+      who: who.name,
+    });
+  return { id, ...size, alt: "", widths };
+}
+
+/** One size of one picture, for Studio's own pages. Anyone may read it who has its address, as on the client's site. */
+export async function pictureFile(id: string, width: number): Promise<Response> {
+  const [row] = await db().select({ site: t.media.site }).from(t.media).where(eq(t.media.id, id));
+  const object = row && (await bindings().MEDIA.get(`${row.site}/${id}/${width}.webp`));
+  if (!object) return new Response("Not found", { status: 404 });
+  return new Response(object.body, {
+    headers: {
+      "content-type": "image/webp",
+      "cache-control": "public, max-age=31536000, immutable",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+// ── What a site's pages ask Studio for ───────────────────────────────────────────────────────────────────────────
+
+async function sign(text: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(String(bindings().SECRET_KEY)),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return base64url(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`draft:${text}`))));
+}
+
+/** Lets a site's page read one draft for an hour. It names the draft, so it opens nothing else. */
+export async function draftToken(kind: Kind, id: string): Promise<string> {
+  const payload = `${kind}.${id}.${Date.now() + 60 * 60_000}`;
+  return `${payload}.${await sign(payload)}`;
+}
+
+/** The draft as a site's page expects a published row, for the preview. */
+export async function draftRow(token: string): Promise<{ kind: Kind; row: Record<string, unknown> } | null> {
+  const at = token.lastIndexOf(".");
+  const payload = token.slice(0, at);
+  const [kind, id, until] = payload.split(".");
+  if ((kind !== "post" && kind !== "album") || !id || Number(until) < Date.now()) return null;
+  if (token.slice(at + 1) !== (await sign(payload))) return null;
+  const table = tableOf(kind);
+  const [row] = await db().select().from(table).where(eq(table.id, id));
+  if (!row) return null;
+  const now = Date.now();
+  // Pictures in a draft are read from Studio, where they already are whether or not the site has been deployed since.
+  const base = MEDIA_HERE();
+  const shared = {
+    site: row.site,
+    slug: row.slug,
+    title: row.title || "Untitled",
+    summary: row.summary || summaryOf(row.doc),
+    body: toHtml(describedDoc(row.doc, row.title || "Untitled"), base),
+    publishedAt: row.publishedAt ?? now,
+    updatedAt: now,
+    /** Tells the site's page where this row's pictures are. */
+    media: base,
+  };
+  if (kind === "post") {
+    const post = row as typeof t.posts.$inferSelect;
+    return {
+      kind,
+      row: {
+        ...shared,
+        cover: post.cover ? JSON.stringify(described(post.cover, shared.title)) : null,
+        author: post.author,
+      },
+    };
+  }
+  const album = row as typeof t.albums.$inferSelect;
+  const photos = describedPhotos(album.photos, shared.title);
+  const cover = photos.find((p) => p.id === album.cover?.id) ?? photos[0] ?? null;
+  return {
+    kind,
+    row: {
+      ...shared,
+      cover: cover ? JSON.stringify(cover) : null,
+      town: album.town,
+      year: album.year,
+      kind: album.kind,
+      position: album.position,
+      photos: JSON.stringify(photos),
+    },
+  };
+}
+
+/** Published rows over HTTP, for a site run on this machine. Deployed sites read the database themselves. */
+export async function publishedRows(site: string, what: "posts" | "albums", slug?: string): Promise<unknown> {
+  const content = bindings().CONTENT;
+  const order = what === "posts" ? "publishedAt desc" : "position asc";
+  // One published for a later time is not there until that time.
+  const now = Date.now();
+  if (slug)
+    return content
+      .prepare(`select * from ${what} where site = ? and slug = ? and publishedAt <= ?`)
+      .bind(site, slug, now)
+      .first();
+  return (
+    await content
+      .prepare(`select * from ${what} where site = ? and publishedAt <= ? order by ${order}`)
+      .bind(site, now)
+      .all()
+  ).results;
+}
+
+/** Old sitting-versions of entries nobody has touched in a year. Published ones are kept. */
+export async function prune() {
+  await db()
+    .delete(t.versions)
+    .where(and(eq(t.versions.published, false), lt(t.versions.createdAt, Date.now() - 365 * 86_400_000)));
+}

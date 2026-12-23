@@ -43,7 +43,6 @@ import { TaskList } from "~/components/tasks.tsx";
 import {
   Avatar,
   Button,
-  ButtonLink,
   Confirm,
   cx,
   DatePick,
@@ -55,7 +54,9 @@ import {
   MenuItem,
   MenuLine,
   Pick,
+  Segmented,
   Tag,
+  toast,
   useAct,
 } from "~/components/ui.tsx";
 import { ago, compactDollars, hostOf, money } from "~/lib/format.ts";
@@ -64,6 +65,7 @@ import { COMPANY_KIND, COMPANY_STATUS, STAGES } from "~/lib/plans.ts";
 import { ROAD, type Stage, stepsDone } from "~/lib/portal.ts";
 import { load } from "~/lib/queries.ts";
 import { addressOf, remember } from "~/lib/slugs.ts";
+import { openAsStudio } from "~/server/content.ts";
 import { createRecord, deleteEvents, type getCompany, importPastMail } from "~/server/fns.ts";
 
 const TABS = [
@@ -249,6 +251,7 @@ function CompanyPage() {
                 stage={r.stage}
                 site={r.sites[0]}
                 portalUrl={r.portalUrl}
+                companyId={c.id}
                 go={(to) => void navigate({ search: { tab: to } })}
               />
             </Section>
@@ -557,6 +560,21 @@ function PersonRow({ person: p }: { person: CompanyRecord["people"][number] }) {
           <Row label="Phone">
             <Editable label="Phone" value={p.phone} placeholder="Set phone" onSave={save("phone")} />
           </Row>
+          <Row label="Their page">
+            <Segmented
+              label={`What ${p.name} may do on the client page`}
+              value={p.portalRole ?? "none"}
+              options={[
+                { value: "none", label: "No sign-in" },
+                { value: "editor", label: "Editor" },
+                { value: "owner", label: "Owner" },
+              ]}
+              onPick={(next) => {
+                if (next !== "none" && !p.email) return toast("Set their email first: they sign in with it.", true);
+                update.mutate({ id: p.id, values: { portalRole: next === "none" ? null : next } });
+              }}
+            />
+          </Row>
           <Button look="ghost" icon={<Trash2 />} className="text-red-fg!" onClick={() => setConfirm(true)}>
             Remove from this company
           </Button>
@@ -728,8 +746,10 @@ function Journey({
   stage,
   site,
   portalUrl,
+  companyId,
   go,
 }: {
+  companyId: string;
   stage: Stage;
   site: { id: string; domain: string | null; status: string; downSince: number | null } | undefined;
   portalUrl: string | null;
@@ -739,7 +759,8 @@ function Journey({
   const move: Record<Stage, string> = {
     declined: "They said no. Reopen the deal on the Billing tab if that changes.",
     waiting: "A site exists but it has no preview or client page yet.",
-    design: "The preview is up. Yours: send them the address or their page link, then follow up until they say it looks right.",
+    design:
+      "The preview is up. Yours: send them the address or their page link, then follow up until they say it looks right.",
     price: "They like the site. Yours: set the price and send the agreement.",
     agreement: "The agreement is with them. Waiting for a signature.",
     payment: "Signed. Waiting for them to start the plan on their page.",
@@ -783,9 +804,21 @@ function Journey({
           </Link>
         )}
         {portalUrl ? (
-          <ButtonLink newTab href={portalUrl} icon={<ExternalLink />}>
+          <Button
+            icon={<ExternalLink />}
+            onClick={() => {
+              // The tab is opened at the click, which browsers allow, and pointed at their page once this browser is
+              // marked as you: opened after the wait, it would be stopped as a pop-up.
+              const tab = window.open("", "_blank");
+              if (tab) tab.opener = null;
+              void openAsStudio({ data: { companyId } }).finally(() => {
+                if (tab) tab.location.href = portalUrl;
+                else window.location.href = portalUrl;
+              });
+            }}
+          >
             Their page
-          </ButtonLink>
+          </Button>
         ) : (
           <Button onClick={() => go("billing")}>Switch on their page</Button>
         )}

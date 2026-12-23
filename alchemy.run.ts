@@ -20,7 +20,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
-const APP_DOMAIN = "studio.morgannstovold.com";
+const ZONE = "morgannstovold.com";
+const APP_DOMAIN = `studio.${ZONE}`;
 
 /**
  * The whole studio address asks for sign-in, except what clients and outside services must reach:
@@ -30,6 +31,9 @@ const APP_DOMAIN = "studio.morgannstovold.com";
  */
 const OPEN_PATHS = [
   "/portal/*",
+  // Pictures in posts and galleries, and what a site's pages read while a post is previewed.
+  "/api/media/*",
+  "/api/content/*",
   "/api/submissions/*",
   "/api/stripe/*",
   // The site builder's deploy job. Each address checks SITES_KEY itself.
@@ -46,6 +50,25 @@ export const DB = Cloudflare.D1.Database("DB", { migrations: "./migrations", pri
 
 /** Signed agreements and email attachments. */
 export const Files = Cloudflare.R2.Bucket("Files");
+
+/**
+ * What client sites show their visitors: published posts and albums, nothing else. Studio writes it on publish and
+ * each site's Worker reads it, found by this exact name (see packages/deploy in the sites repository).
+ */
+export const Content = Cloudflare.D1.Database("Content", {
+  name: "studio-content",
+  migrations: "./content-migrations",
+  primaryLocationHint: "wnam",
+});
+
+/** Pictures clients upload for their posts and galleries, already resized. Sites read it by this exact name. */
+export const Media = Cloudflare.R2.Bucket("Media", { name: "studio-media" });
+
+/** Resizes an uploaded photo once, into the few widths a page asks for. */
+export const Photos = Cloudflare.Images.Images("PHOTOS");
+
+/** Sign-in codes for client pages. While developing, messages are files under .alchemy/local/email. */
+export const Mail = Cloudflare.Email.SendEmail("Mail");
 
 /** Hands websites out for grading, one message each. See `gradeBatch` in src/server/prospects.server.ts. */
 export const Grading = Cloudflare.Queues.Queue("Grading");
@@ -123,6 +146,13 @@ export const App = Cloudflare.Website.Vite(
           return { accountId, token: token.value };
         })
       : undefined;
+    // Sign-in codes are sent from an address of their own, so they share nothing with the mail Gmail sends.
+    const zone = isProd ? Cloudflare.Zone.Zone.lookup({ name: ZONE }) : undefined;
+    // The address already exists in Cloudflare (it was set up there by hand), so this takes it over as it is.
+    if (zone)
+      yield* Cloudflare.Email.SendingSubdomain("MailFrom", { zoneId: zone.zoneId, name: `mail.${ZONE}` }).pipe(
+        Alchemy.AdoptPolicy.adopt(true),
+      );
     return {
       main: "src/server.ts",
       // Always the same local address, so the Gmail redirect keeps working.
@@ -138,6 +168,13 @@ export const App = Cloudflare.Website.Vite(
       env: {
         DB,
         FILES: Files,
+        CONTENT: Content,
+        MEDIA: Media,
+        PHOTOS: Photos,
+        MAIL: Mail,
+        MAIL_FROM: `signin@mail.${ZONE}`,
+        // While developing: where a client site is running on this machine, so the editor's preview has a page to show.
+        SITE_PREVIEW_ORIGIN: dev ? text("SITE_PREVIEW_ORIGIN") : "",
         GRADING: Grading,
         SECRET_KEY: SecretKey,
         // Who may use the CRM: the developer locally, Cloudflare Access when deployed, otherwise nobody.

@@ -71,6 +71,7 @@ const cents = z.number().int().min(0).max(100_000_00);
 const time = z.number().int().nullable();
 
 /** What may be written to each table. Anything not listed here cannot be changed from the browser. */
+const pagePath = z.string().regex(/^\/([a-z0-9-]+\/)+$/, "A page path looks like /news/");
 const FIELDS = {
   companies: z.object({
     name: short.min(1),
@@ -89,7 +90,15 @@ const FIELDS = {
     introducedBy: optional,
     contactName: optional,
   }),
-  people: z.object({ name: short.min(1), email: optional, phone: optional, title: optional, companyId: optional }),
+  people: z.object({
+    name: short.min(1),
+    email: optional,
+    phone: optional,
+    title: optional,
+    companyId: optional,
+    /** Their place on the company's client page: owner, editor, or none. */
+    portalRole: z.enum(["owner", "editor"]).nullable(),
+  }),
   deals: z.object({
     name: short.min(1),
     companyId: optional,
@@ -112,6 +121,8 @@ const FIELDS = {
     byHand: z.boolean(),
     brief: z.string().max(50_000).nullable(),
     notifyEmail: optional,
+    /** The page its posts and its albums are listed on, such as "/news/". Empty for a site with neither. */
+    content: z.object({ posts: pagePath.optional(), albums: pagePath.optional() }).nullable(),
   }),
   changeRequests: z.object({
     title: short.min(1),
@@ -239,7 +250,8 @@ export const updateRecord = createServerFn({ method: "POST" })
       await log(companyId, "change", `Change done: ${before!.title}`);
     } else if (data.table === "companies" || data.table === "sites") {
       const changed = Object.keys(values).filter(
-        (k) => values[k] !== before![k] && k !== "description" && k !== "brief",
+        // A site's blog and gallery pages are settings, not something that happened to the company.
+        (k) => values[k] !== before![k] && k !== "description" && k !== "brief" && k !== "content",
       );
       if (changed.length)
         await log(

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   ArrowRight,
   Check,
@@ -15,6 +15,7 @@ import {
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { z } from "zod";
 
+import { SignIn, Whose } from "~/components/content.tsx";
 import {
   Button,
   ButtonLink,
@@ -71,7 +72,8 @@ export const Route = createFileRoute("/portal/$token")({
   component: PortalPage,
 });
 
-type Portal = Awaited<ReturnType<typeof getPortal>>;
+/** The page once it is open. Before sign-in the server sends only whose page it is. */
+type Portal = Extract<Awaited<ReturnType<typeof getPortal>>, { locked: false }>;
 
 /** Inside a folded row a card drops its own box and title: the row already has both. */
 const Folded = createContext(false);
@@ -138,9 +140,12 @@ function PortalPage() {
   const q = useQuery({
     queryKey: ["portal", token],
     queryFn: () => getPortal({ data: { token } }),
-    refetchInterval: (query) => (paid && !query.state.data?.paying ? 3000 : false),
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      return paid && data && !data.locked && !data.paying ? 3000 : false;
+    },
   });
-  const paying = q.data?.paying;
+  const paying = q.data && !q.data.locked ? q.data.paying : undefined;
   const refetch = q.refetch;
   // Back from paying: ask Stripe once, so the page does not depend on Stripe's own message reaching us.
   useEffect(() => {
@@ -152,6 +157,7 @@ function PortalPage() {
   }, [paid, paying, token, refetch]);
   if (q.isError) return <Empty title="This page is not available">{problemText(q.error)}</Empty>;
   if (!q.data) return <PortalLoading />;
+  if (q.data.locked) return <SignIn token={token} name={q.data.name} studio={q.data.studio} />;
   const p = q.data;
   const signed = p.agreements.find((a) => a.status === "signed");
   const waiting = p.agreements.find((a) => a.status === "sent");
@@ -168,7 +174,9 @@ function PortalPage() {
       <main className="mx-auto max-w-2xl px-4 py-6 sm:py-10">
         <div className="flex items-baseline justify-between gap-4 text-sm">
           <p className="font-serif text-lg">{p.studio}</p>
-          <p className="truncate text-muted">Private page for {p.name}</p>
+          <Whose token={token} me={p.me}>
+            Private page for {p.name}
+          </Whose>
         </div>
         <header className="pt-8 pb-6 sm:pt-12">
           {p.stage !== "declined" && (
@@ -213,6 +221,7 @@ function PortalPage() {
               />
             ))}
           {built && <Built url={built} client={client} />}
+          <Writing token={token} p={p} />
           {p.stage === "design" && <Approve token={token} sender={p.sender} />}
           {p.quotes.map((x) => (
             <Quote key={x.id} token={token} quote={x} />
@@ -296,6 +305,33 @@ function PortalPage() {
         <Contact name={p.sender} contact={p.contact} />
       </main>
     </div>
+  );
+}
+
+/** The way in to their blog and photos, for a site that has them. */
+function Writing({ token, p }: { token: string; p: Portal }) {
+  if (!p.content) return null;
+  const both = p.content.posts && p.content.albums;
+  return (
+    <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-raised p-5 shadow-card sm:p-6">
+      <div className="min-w-0">
+        <h2 className="text-base font-semibold">
+          {both ? "Your blog and photos" : p.content.posts ? "Your blog" : "Your photos"}
+        </h2>
+        <p className="mt-1 text-sm leading-relaxed text-ink-2">
+          {p.content.posts ? "Write a post" : "Add an album"}
+          {both ? ", add photos" : ""} and see who changed what. What you publish is on your site at once.
+        </p>
+      </div>
+      <Link
+        to="/portal/$token/content"
+        params={{ token }}
+        className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-2"
+      >
+        <PenLine className="size-4" />
+        {p.me.role === "link" ? "Sign in to edit" : "Open the editor"}
+      </Link>
+    </section>
   );
 }
 
@@ -392,7 +428,9 @@ const Tile = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 function Dashboard({ token, p, paid }: { token: string; p: Portal; paid: boolean }) {
-  const tab: Dash = Route.useSearch().tab ?? "overview";
+  const asked: Dash = Route.useSearch().tab ?? "overview";
+  // Billing is the owners' business: an editor who follows a link to it lands on the overview.
+  const tab: Dash = asked === "billing" && p.me.role === "editor" ? "overview" : asked;
   const navigate = Route.useNavigate();
   const go = (next: Dash) => void navigate({ search: { tab: next }, replace: true });
   const site = p.sites.find((one) => one.status === "live" && one.domain) ?? p.sites[0];
@@ -425,7 +463,9 @@ function Dashboard({ token, p, paid }: { token: string; p: Portal; paid: boolean
       <main className="mx-auto max-w-3xl px-4 py-6 sm:py-10">
         <div className="flex items-baseline justify-between gap-4 text-sm">
           <p className="font-serif text-lg">{p.studio}</p>
-          <p className="truncate text-muted">{p.name}</p>
+          <Whose token={token} me={p.me}>
+            {p.name}
+          </Whose>
         </div>
         <header className="flex flex-wrap items-end justify-between gap-4 pt-8 pb-6 sm:pt-12">
           <div className="min-w-0">
@@ -458,8 +498,11 @@ function Dashboard({ token, p, paid }: { token: string; p: Portal; paid: boolean
             )}
           </div>
         </header>
+        <div className="mb-5 empty:hidden">
+          <Writing token={token} p={p} />
+        </div>
         <nav aria-label="Sections" className="flex gap-1 scrollbar-none overflow-x-auto border-b border-line-2">
-          {DASH.map(([name, label]) => (
+          {DASH.filter(([name]) => name !== "billing" || p.me.role !== "editor").map(([name, label]) => (
             <button
               key={name}
               type="button"

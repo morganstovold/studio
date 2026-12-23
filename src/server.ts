@@ -9,6 +9,7 @@ import { agreements, companies, sites, submissions } from "./db/schema.ts";
 import { authenticate, authModeFrom } from "./lib/auth.ts";
 import { siteOf } from "./lib/hosts.ts";
 import * as keys from "./server/connections.server.ts";
+import * as content from "./server/content.server.ts";
 import { APP_URL, DASH_URL, db, Problem, profile, secretToken, SITE_URL } from "./server/core.server.ts";
 import * as gmail from "./server/gmail.server.ts";
 import { sameOrigin } from "./server/guard.ts";
@@ -31,6 +32,11 @@ const CORS = {
   "access-control-allow-headers": "content-type",
 };
 const text = (body: string, status: number, headers = {}) => new Response(body, { status, headers });
+// Read by client sites, which are other addresses: a published row is public, and a draft needs its own token.
+const json = (body: unknown) =>
+  new Response(JSON.stringify(body ?? null), {
+    headers: { "content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "*" },
+  });
 
 /** A page of words for an address that has nothing behind it. */
 const gone = () => html(plainPage("Page not found", "<h1>This page is no longer available.</h1>"), 404);
@@ -321,6 +327,33 @@ export default {
         const { agreementFile } = await import("./server/agreements.server.ts");
         return (
           (found && (await agreementFile(found.agreement, found.company, bindings.FILES))) ?? text("Not found", 404)
+        );
+      }
+      // Pictures in posts and galleries, as Studio's own pages show them.
+      const pic = /^\/api\/media\/([\w-]{8,64})\/(\d{2,4})\.webp$/.exec(pathname);
+      if (pic) return await content.pictureFile(pic[1]!, Number(pic[2]));
+      // A site's page asking for a draft to preview, or (a site run on this machine) for what is published.
+      if (pathname === "/api/content/draft") {
+        const found = await content.draftRow(url.searchParams.get("token") ?? "");
+        return found ? json(found) : text("Not found", 404);
+      }
+      const rows = /^\/api\/content\/([a-z0-9-]{1,40})\/(posts|albums)(?:\/([a-z0-9-]{1,120}))?$/.exec(pathname);
+      if (rows) {
+        const media = content.MEDIA_HERE();
+        const found = await content.publishedRows(rows[1]!, rows[2] as "posts" | "albums", rows[3]);
+        // A deployed site serves pictures itself, at /media. A site on this machine has none, so the pictures in the
+        // text point here, as the cover and an album's photos do through `media`.
+        const here = (row: Record<string, unknown>) => ({
+          ...row,
+          ...(typeof row.body === "string"
+            ? { body: row.body.replaceAll('"/media/', `"${media}/`).replaceAll(" /media/", ` ${media}/`) }
+            : {}),
+          media,
+        });
+        return json(
+          Array.isArray(found)
+            ? found.map((row) => here(row as Record<string, unknown>))
+            : found && here(found as Record<string, unknown>),
         );
       }
       const form = /^\/api\/submissions\/([\w-]{1,64})$/.exec(pathname);

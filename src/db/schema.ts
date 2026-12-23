@@ -78,6 +78,11 @@ export const people = sqliteTable(
     phone: text(),
     title: text(),
     companyId: text().references(() => companies.id, { onDelete: "set null" }),
+    /**
+     * What this person may do on their company's client page once it asks for sign-in: an owner manages people and
+     * billing as well as content, an editor writes posts and manages photos. Empty means they cannot sign in.
+     */
+    portalRole: text().$type<"owner" | "editor">(),
     createdAt: created(),
     updatedAt: created(),
   },
@@ -173,6 +178,11 @@ export const sites = sqliteTable("sites", {
   health: text({ mode: "json" }).$type<SiteHealth>(),
   /** When a live site stopped answering, until it answers again. */
   downSince: integer(),
+  /**
+   * The blog and gallery this site has, and the page each lives at, as its deploy reported them. Empty for a site
+   * that has neither. The client page offers the editor only for what is here.
+   */
+  content: text({ mode: "json" }).$type<SiteContent>(),
   createdAt: created(),
   updatedAt: created(),
 });
@@ -520,4 +530,173 @@ export const settings = sqliteTable(
   "settings",
   { workspaceId: workspace(), key: text().notNull(), value: text({ mode: "json" }).notNull() },
   (t) => [primaryKey({ columns: [t.workspaceId, t.key] })],
+);
+
+/** Where a site's posts and albums are shown: the path of each list page, such as "/news/". */
+export interface SiteContent {
+  posts?: string;
+  albums?: string;
+}
+
+/** A picture a client uploaded, already resized. Its files are in the media bucket at <site>/<id>/<width>.webp. */
+export interface Picture {
+  id: string;
+  width: number;
+  height: number;
+  alt: string;
+  caption?: string;
+  /** The widths that exist, smallest first. The last is the full size. */
+  widths: number[];
+}
+
+/** A post or album body: the editor's own document. It is turned into HTML when shown or published. */
+export interface Doc {
+  type: "doc";
+  content?: DocNode[];
+}
+/** What a part of the document may carry: plain values, lists and records of them, so it can be saved and sent as it is. */
+export type DocValue = string | number | boolean | null | DocValue[] | { [key: string]: DocValue };
+export type DocAttrs = { [key: string]: DocValue };
+export interface DocNode {
+  type: string;
+  attrs?: DocAttrs;
+  content?: DocNode[];
+  text?: string;
+  marks?: { type: string; attrs?: DocAttrs }[];
+}
+
+/** A six-digit code emailed to someone signing in to a client page. Kept as a fingerprint, used once. */
+export const portalCodes = sqliteTable(
+  "portal_codes",
+  {
+    id: id(),
+    personId: text()
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    codeHash: text().notNull(),
+    tries: integer().notNull().default(0),
+    expiresAt: integer().notNull(),
+    usedAt: integer(),
+    createdAt: created(),
+  },
+  (t) => [index("portal_codes_person").on(t.personId, t.createdAt)],
+);
+
+/** Someone signed in to a client page, on one browser. The cookie holds the secret; this holds its fingerprint. */
+export const portalSessions = sqliteTable(
+  "portal_sessions",
+  {
+    /** SHA-256 of the cookie's value. */
+    id: text().primaryKey(),
+    personId: text()
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    companyId: text()
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    agent: text(),
+    createdAt: created(),
+    lastAt: created(),
+    expiresAt: integer().notNull(),
+  },
+  (t) => [index("portal_sessions_person").on(t.personId)],
+);
+
+/** What people did on a client page: who, what, and to which thing. The client sees this list too. */
+export const activity = sqliteTable(
+  "activity",
+  {
+    id: id(),
+    companyId: text()
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    personId: text().references(() => people.id, { onDelete: "set null" }),
+    /** Their name at the time, so the line still reads right after they leave. */
+    who: text().notNull(),
+    /** signin, post, album, photos, people. */
+    kind: text().notNull(),
+    /** One plain sentence without the name: "published the post Spring tune-ups". */
+    what: text().notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("activity_company").on(t.companyId, t.createdAt)],
+);
+
+const entry = {
+  id: id(),
+  companyId: text()
+    .notNull()
+    .references(() => companies.id, { onDelete: "cascade" }),
+  /** The site's folder name, which is how its pages ask for content. */
+  site: text().notNull(),
+  slug: text().notNull(),
+  title: text().notNull().default(""),
+  summary: text().notNull().default(""),
+  doc: text({ mode: "json" }).$type<Doc>().notNull(),
+  cover: text({ mode: "json" }).$type<Picture>(),
+  /** When it first went on the site. Empty for a draft that never has. */
+  publishedAt: integer(),
+  /** When the copy on the site was last replaced. Later edits make this older than updatedAt. */
+  liveAt: integer(),
+  updatedBy: text(),
+  createdAt: created(),
+  updatedAt: created(),
+};
+
+/** A blog post as its editors see it: the draft. What visitors see is a copy in the content database. */
+export const posts = sqliteTable("posts", { ...entry, author: text() }, (t) => [
+  uniqueIndex("posts_slug").on(t.site, t.slug),
+  index("posts_company").on(t.companyId, t.updatedAt),
+]);
+
+/** A set of photos: a gallery album, or a project with its details. */
+export const albums = sqliteTable(
+  "albums",
+  {
+    ...entry,
+    town: text(),
+    year: text(),
+    kind: text(),
+    position: integer().notNull().default(0),
+    photos: text({ mode: "json" }).$type<Picture[]>().notNull().default([]),
+  },
+  (t) => [uniqueIndex("albums_slug").on(t.site, t.slug), index("albums_company").on(t.companyId, t.position)],
+);
+
+/** An earlier state of a post or album, kept so a mistake can be undone. One per publish, and one per editing sitting. */
+export const versions = sqliteTable(
+  "versions",
+  {
+    id: id(),
+    /** "post" or "album". */
+    of: text().notNull(),
+    entryId: text().notNull(),
+    /** Everything that can be restored, as it was. */
+    snapshot: text({ mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    /** Whether this state went on the site. */
+    published: integer({ mode: "boolean" }).notNull().default(false),
+    who: text().notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("versions_entry").on(t.entryId, t.createdAt)],
+);
+
+/** Every picture a client has uploaded, so it can be found again and removed with its company. */
+export const media = sqliteTable(
+  "media",
+  {
+    id: id(),
+    companyId: text()
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    site: text().notNull(),
+    name: text().notNull(),
+    width: integer().notNull(),
+    height: integer().notNull(),
+    widths: text({ mode: "json" }).$type<number[]>().notNull(),
+    bytes: integer().notNull(),
+    who: text().notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("media_company").on(t.companyId, t.createdAt)],
 );
