@@ -1,0 +1,1 @@
+CREATE INDEX `prospects_waiting` ON `prospects` (`status`,`fit`,`checkedAt`);

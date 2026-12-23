@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc", "import", "jsx-a11y"],
+  "plugins": ["typescript", "unicorn", "oxc", "import", "jsx-a11y", "react"],
   "categories": {
     "correctness": "error",
     "suspicious": "warn",
@@ -17,6 +17,13 @@
     "routeTree.gen.ts"
   ],
   "rules": {
+    "react/rules-of-hooks": "error",
+    "react/react-in-jsx-scope": "off",
+    "react/set-state-in-effect": "warn",
+    "react/refs": "warn",
+    "react/purity": "warn",
+    "react/immutability": "warn",
+    "react-hooks/exhaustive-deps": "warn",
     "import/no-unassigned-import": [
       "warn",
       {

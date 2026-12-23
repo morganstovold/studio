@@ -140,7 +140,8 @@ function sizePart(p: Scorable): ScorePart {
   const says = `${p.audit?.size?.signs.slice(0, 3).join(". ")}.`;
   return {
     ...base,
-    points: { tiny: 4, small: 17, established: 25, large: 5 }[size],
+    // Small firms are where the too-small and word-of-mouth ones sit, so one needs more going for it to show.
+    points: { tiny: 4, small: 13, established: 25, large: 5 }[size],
     why: `${{ tiny: "Looks very small", small: "Small but real", established: "Established", large: "Probably too big" }[size]}. ${says}`,
     known: true,
   };
@@ -235,11 +236,25 @@ export function extrasOf(p: Scorable, now = new Date()): Extra[] {
   return out;
 }
 
-/** A very old website whose newest date is years back. They may have retired. */
+/** A dated website whose newest date is years back. They may have retired, so it is not worth a first email. */
 export function isQuiet(p: Pick<Scorable, "audit">, now = new Date()): boolean {
   const { life, lastYear } = p.audit?.signals ?? {};
-  return !!p.audit?.loads && !life && !!lastYear && now.getFullYear() - lastYear >= 5 && datedFrom(p.audit) >= 7;
+  return !!p.audit?.loads && !life && !!lastYear && now.getFullYear() - lastYear >= 3 && datedFrom(p.audit) >= 4;
 }
+
+/** Work won through bids, relationships or a congregation. A better website rarely brings these a customer. */
+const BY_REFERRAL = new Set(["Industry and supply", "Business services", "Faith and community", "Religion"]);
+
+/** Free addresses on a site builder. Whoever has not bought a name of their own will not pay for a website. */
+const FREE_ADDRESS =
+  /(^|\.)(homestead\.com|wixsite\.com|weebly\.com|godaddysites\.com|business\.site|square\.site|blogspot\.com|wordpress\.com|sites\.google\.com|webnode\.page|site123\.me)$/i;
+const hostOf = (url: string | undefined) => {
+  try {
+    return url ? new URL(url).hostname : "";
+  } catch {
+    return "";
+  }
+};
 
 /** Best potential clients first. Every part says why, so a score can be argued with. */
 export function score(
@@ -259,7 +274,7 @@ export function score(
   };
 }
 
-export type Fit = "good" | "unsure" | "weak" | "none" | "small" | "large" | "modern" | "gone";
+export type Fit = "good" | "unsure" | "weak" | "none" | "small" | "large" | "modern" | "gone" | "referral" | "quiet";
 export const FIT: readonly { value: Exclude<Fit, "good"> | "best" | "any"; label: string }[] = [
   { value: "best", label: "Strong leads" },
   { value: "weak", label: "Not strong enough" },
@@ -267,7 +282,9 @@ export const FIT: readonly { value: Exclude<Fit, "good"> | "best" | "any"; label
   { value: "modern", label: "Website is fine" },
   { value: "none", label: "No website" },
   { value: "small", label: "Too small" },
-  { value: "large", label: "Too big" },
+  { value: "large", label: "Too big, or a chain" },
+  { value: "referral", label: "Works by referral" },
+  { value: "quiet", label: "No recent sign of life" },
   { value: "gone", label: "Website is down" },
   { value: "any", label: "Everyone" },
 ];
@@ -278,10 +295,12 @@ export const BAR = 67;
 const SURE = 0.75;
 
 /** Whether to show a lead at all. Someone you added yourself or were introduced to is never hidden. */
-export function fitOf(p: Scorable, total: number): Fit {
+export function fitOf(p: Scorable, total: number, now = new Date()): Fit {
   if (p.introducedBy || (p.placeId === null && p.ein === null)) return "good";
   const size = p.revenue ? undefined : sizeFrom(p);
-  if (size === "large" || (p.revenue ?? 0) > REVENUE_CEILING) return "large";
+  if (size === "large" || (p.revenue ?? 0) > REVENUE_CEILING || p.audit?.signals?.network) return "large";
+  if (BY_REFERRAL.has(categoryOf(p) ?? "")) return "referral";
+  if (FREE_ADDRESS.test(hostOf(p.audit?.url))) return "small";
   const unfunded = (p.ntee || p.filedThrough) && (p.revenue ?? 0) < REVENUE_FLOOR;
   // A charity without a revenue figure can still show on its website that it is bigger than that.
   if ((unfunded && size !== "established") || size === "tiny" || p.audit?.parked) return "small";
@@ -293,12 +312,13 @@ export function fitOf(p: Scorable, total: number): Fit {
   }
   if (!p.audit.loads) return "gone";
   if (datedFrom(p.audit) < 4) return "modern";
+  if (isQuiet(p, now)) return "quiet";
   return total >= BAR ? "good" : "weak";
 }
 
 export function assess(p: Scorable, now = new Date()): { score: number; fit: Fit } {
   const { total } = score(p, now);
-  return { score: total, fit: fitOf(p, total) };
+  return { score: total, fit: fitOf(p, total, now) };
 }
 
 /** How a lead's website looks, in a word or two, for lists. */

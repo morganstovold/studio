@@ -14,6 +14,8 @@ export interface Signals {
   readonly since?: number;
   /** The service their website runs on, when the code gives it away. */
   readonly platform?: string;
+  /** Words that show a head office runs this website, not the people at this address. */
+  readonly network?: string;
 }
 
 /**
@@ -77,6 +79,20 @@ const SPENDS: readonly [RegExp, string][] = [
   [/callrail\.com|calltrk\.com|calltrackingmetrics/i, "call tracking"],
 ];
 
+/** A chain or franchise decides its website centrally, so the local branch cannot say yes. */
+const NETWORK: readonly [RegExp, string][] = [
+  [/\b(own|buy|open) a franchise\b|\bfranchis(e|ing) (opportunit|information|inquir)/i, "Offers franchises"],
+  [
+    /\bfind (a|your|the nearest) (location|store|shop|branch|office|local \w+)\b|\bstore locator\b/i,
+    "Has a location finder",
+  ],
+  [/\bindependently owned and operated\b/i, "Says each branch is independently owned"],
+  [
+    /\b(\d{2,}|hundreds of|thousands of) locations\b|\blocations (nationwide|across the (country|u\.?s))/i,
+    "Lists many locations",
+  ],
+];
+
 const BUILDERS =
   /^(wix|squarespace|godaddy|wordpress|weebly|shopify|google|duda|webflow|joomla|drupal|you|us|the|our|a|an)\b/i;
 const CREDIT =
@@ -124,7 +140,9 @@ export function signalsOf(page: Page, now = new Date()): Signals {
   const spends = SPENDS.filter(([pattern]) => pattern.test(html)).map(([, name]) => name);
   const by = madeBy(html);
   const platform = PLATFORMS.find((p) => p.sign.test(html))?.name;
+  const network = NETWORK.find(([pattern]) => pattern.test(text))?.[1];
   return {
+    ...(network ? { network } : {}),
     ...(life ? { life } : latest ? { lastYear: latest } : {}),
     ...(spends.length ? { spends } : {}),
     ...(by ? { madeBy: by } : {}),

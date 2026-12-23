@@ -131,6 +131,8 @@ export const App = Cloudflare.Website.Vite(
         ? { domain: siteDomain ? { name: APP_DOMAIN, aliases: [siteDomain, `www.${siteDomain}`] } : APP_DOMAIN }
         : {}),
       compatibility: { flags: ["nodejs_compat"] },
+      // Keeps a week of logs, so a failed job or query can be read after the fact.
+      observability: { enabled: true },
       // Reads new mail. See `scheduled` in src/server.ts.
       crons: ["*/2 * * * *"],
       env: {

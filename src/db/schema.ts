@@ -63,6 +63,8 @@ export const companies = sqliteTable(
     uniqueIndex("companies_portal").on(t.portalToken),
     uniqueIndex("companies_slug").on(t.slug),
     index("companies_ein").on(t.ein),
+    // Finds the companies whose reminder to follow up has come due.
+    index("companies_outreach").on(t.outreach, t.touches, t.nextTouchAt),
   ],
 );
 
@@ -507,6 +509,8 @@ export const prospects = sqliteTable(
   },
   (t) => [
     index("prospects_score").on(t.status, t.fit, t.score),
+    // Finds the websites still waiting for a grade without reading every lead. Asked after each grading batch.
+    index("prospects_waiting").on(t.status, t.fit, t.checkedAt),
     index("prospects_city").on(t.city),
     index("prospects_revenue").on(t.revenue),
   ],

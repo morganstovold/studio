@@ -1,0 +1,1 @@
+CREATE INDEX `companies_outreach` ON `companies` (`outreach`,`touches`,`nextTouchAt`);

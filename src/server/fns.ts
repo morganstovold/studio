@@ -953,7 +953,9 @@ const filters = z.object({
   maxRevenue: z.number().nullable().default(null),
   website: z.enum(["any", "dated", "none", "unknown"]).default("any"),
   /** best = worth a look: graded well, or not graded yet. */
-  fit: z.enum(["best", "weak", "unsure", "modern", "none", "small", "large", "gone", "any"]).default("best"),
+  fit: z
+    .enum(["best", "weak", "unsure", "modern", "none", "small", "large", "gone", "referral", "quiet", "any"])
+    .default("best"),
   kind: z.enum(["any", "charity", "business"]).default("any"),
   /** How big the organization looks from its own website. */
   size: z.enum(["any", "small", "established", "large"]).default("any"),
@@ -995,32 +997,47 @@ function leadsWhere(f: LeadFilters) {
   );
 }
 
+/** Runs a read again, twice at most, when the database was too busy to answer. */
+async function again<T>(read: () => Promise<T>): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await read();
+    } catch (error) {
+      if (tries === 2) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 300 * (tries + 1)));
+    }
+  }
+}
+
 export const listProspects = createServerFn({ method: "GET" })
   .middleware([owner])
   .validator(filters)
   .handler(async ({ data: f }) => {
-    await find.rescoreAll();
     const p = t.prospects;
     const where = leadsWhere(f);
-    const [rows, [count], waiting, me, groups] = await Promise.all([
-      db()
-        .select()
-        .from(p)
-        .where(where)
-        .orderBy(desc(sql`${p.fit} = 'good'`), desc(p.score), asc(p.name))
-        .limit(PAGE)
-        .offset(f.page * PAGE),
-      db()
-        .select({ n: sql<number>`count(*)` })
-        .from(p)
-        .where(where),
-      find.waitingForCheck(),
-      profile(),
-      db()
-        .select({ status: p.status, fit: p.fit, n: sql<number>`count(*)` })
-        .from(p)
-        .groupBy(p.status, p.fit),
-    ]);
+    // While websites are being graded the database is busy with writes, and now and then it turns a read away.
+    // Asking once more a moment later gets the answer, so the list never shows that as an error.
+    const [rows, [count], waiting, me, groups] = await again(() =>
+      Promise.all([
+        db()
+          .select()
+          .from(p)
+          .where(where)
+          .orderBy(desc(sql`${p.fit} = 'good'`), desc(p.score), asc(p.name))
+          .limit(PAGE)
+          .offset(f.page * PAGE),
+        db()
+          .select({ n: sql<number>`count(*)` })
+          .from(p)
+          .where(where),
+        find.waitingForCheck(),
+        profile(),
+        db()
+          .select({ status: p.status, fit: p.fit, n: sql<number>`count(*)` })
+          .from(p)
+          .groupBy(p.status, p.fit),
+      ]),
+    );
     return {
       rows,
       total: count!.n,

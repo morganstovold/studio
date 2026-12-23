@@ -25,7 +25,7 @@ export async function rescore(id: string) {
 }
 
 /** Goes up whenever the way leads are judged changes, so every lead is judged again once. */
-const RULES = 5;
+const RULES = 6;
 export async function rescoreAll(force = false): Promise<void> {
   if (!force && (await readSetting<number>("scoreRules")) === RULES) return;
   const now = new Date();

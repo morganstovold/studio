@@ -150,12 +150,27 @@ describe("score", () => {
       101,
     );
   });
-  test("an old site with nothing recent is flagged, not hidden", () => {
+  test("a dated site with nothing from the last three years counts as quiet", () => {
     expect(isQuiet(old({ lastYear: 2012 }), now)).toBe(true);
-    expect(isQuiet(old({ lastYear: 2023 }), now)).toBe(false);
+    expect(isQuiet(old({ lastYear: 2023 }), now)).toBe(now.getFullYear() - 2023 >= 3);
+    expect(isQuiet(old({ lastYear: now.getFullYear() - 2 }), now)).toBe(false);
     expect(isQuiet(old({ life: "Mentions 2026" }), now)).toBe(false);
     expect(isQuiet(old({}), now)).toBe(false);
-    expect(assess(old({ lastYear: 2012 }), now).fit).toBe("good");
+    expect(assess(old({ lastYear: 2012 }), now).fit).toBe("quiet");
+  });
+  test("chains, referral trades, free addresses and quiet sites are set aside", () => {
+    const found: Scorable = { ...business, placeId: "1", ein: null };
+    const withAudit = (audit: Partial<NonNullable<Scorable["audit"]>>): Scorable => ({
+      ...found,
+      audit: { ...found.audit!, ...audit },
+    });
+    expect(assess(withAudit({ signals: { network: "Offers franchises" } }), now).fit).toBe("large");
+    expect(assess({ ...found, category: "Industry and supply" }, now).fit).toBe("referral");
+    expect(assess({ ...found, category: "Faith and community" }, now).fit).toBe("referral");
+    expect(assess(withAudit({ url: "https://joes-pools.homestead.com/" }), now).fit).toBe("small");
+    expect(assess({ ...old({ lastYear: 2012 }), placeId: "1", ein: null }, now).fit).toBe("quiet");
+    // Someone you added yourself is never hidden, whatever their trade.
+    expect(assess({ ...business, placeId: null, ein: null, category: "Industry and supply" }, now).fit).toBe("good");
   });
   test("only strong, graded leads are shown", () => {
     const listed: Scorable = { ...business, placeId: "1", ein: null };

@@ -18,6 +18,7 @@ import {
   gradeBatch,
   gradeNow,
   gradeTick,
+  rescoreAll,
   retireQuiet,
   setGrading,
 } from "./server/prospects.server.ts";
@@ -267,6 +268,8 @@ export default {
         const jobs: [string, () => Promise<unknown>][] = [
           ["mail check", async () => (await gmail.connection()) && (await gmail.sync())],
           ["retire quiet", retireQuiet],
+          // Judges every lead again once after the scoring rules change. A quick no when they have not.
+          ["rescore", () => rescoreAll()],
           ["grade tick", gradeTick],
           ["domain watch", watchDomains],
         ];
