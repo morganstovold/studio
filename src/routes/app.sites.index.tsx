@@ -220,12 +220,14 @@ function Status({
         <span className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium ${tone}`}>
           <span className="size-2 rounded-full bg-current" aria-hidden />
           {watched.length === 0
-            ? "No site is on its own domain yet"
+            ? "No live sites yet"
             : down
               ? `${down} ${down === 1 ? "site is" : "sites are"} down`
               : issues
                 ? `${issues} ${issues === 1 ? "site has" : "sites have"} a problem`
-                : `All ${watched.length} live ${watched.length === 1 ? "domain is" : "domains are"} answering`}
+                : watched.length === 1
+                  ? "Your live site is up"
+                  : `All ${watched.length} live sites are up`}
         </span>
         <span className="text-sm text-muted">
           {status.data ? (

@@ -417,11 +417,15 @@ export default {
   async scheduled(_controller, _env, ctx) {
     ctx.waitUntil(
       (async () => {
-        if (await gmail.connection()) await gmail.sync();
-        await retireQuiet();
-        await gradeTick();
-        await watchDomains();
-      })().catch((error: unknown) => console.error("mail check", error)),
+        // Each job stands alone: a failed mail check must not stop the sites being watched.
+        const jobs: [string, () => Promise<unknown>][] = [
+          ["mail check", async () => (await gmail.connection()) && (await gmail.sync())],
+          ["retire quiet", retireQuiet],
+          ["grade tick", gradeTick],
+          ["domain watch", watchDomains],
+        ];
+        for (const [name, job] of jobs) await job().catch((error: unknown) => console.error(name, error));
+      })(),
     );
   },
   async fetch(request, bindings, ctx) {

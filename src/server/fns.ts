@@ -39,6 +39,7 @@ import {
   STAGES,
   termsOf,
 } from "../lib/plans.ts";
+import { stageOf } from "../lib/portal.ts";
 import { isJudging } from "../lib/prototype.ts";
 import { claudeReady, readSearch, writeReply } from "./claude.server.ts";
 import * as keys from "./connections.server.ts";
@@ -265,7 +266,13 @@ export const updateRecord = createServerFn({ method: "POST" })
           companyId,
           "edit",
           `Changed ${changed.map((k) => NICE[k] ?? k).join(", ")}`,
-          changed.length === 1 ? String(values[changed[0]!] ?? "Cleared") : null,
+          changed.length !== 1
+            ? null
+            : typeof values[changed[0]!] === "boolean"
+              ? values[changed[0]!]
+                ? "Switched on"
+                : "Switched off"
+              : String(values[changed[0]!] ?? "Cleared"),
         );
     }
   });
@@ -484,7 +491,25 @@ export const setSiteDomain = createServerFn({ method: "POST" })
       .from(t.sites)
       .where(and(eq(t.sites.domain, domain), ne(t.sites.id, data.id)));
     if (taken) throw new Problem(`${domain} is already the domain of ${taken.name}.`);
-    await db().update(t.sites).set({ domain, updatedAt: Date.now() }).where(eq(t.sites.id, data.id));
+    const [was] = await db().select().from(t.sites).where(eq(t.sites.id, data.id));
+    const site = found(was, "That site");
+    // A new domain starts its connection over: nothing known about the old one says anything about this one.
+    if (site.domain !== domain) {
+      await db()
+        .update(t.sites)
+        .set({
+          domain,
+          health: null,
+          downSince: null,
+          status: site.status === "live" ? "review" : site.status,
+          updatedAt: Date.now(),
+        })
+        .where(eq(t.sites.id, data.id));
+      await db()
+        .update(t.siteIncidents)
+        .set({ endedAt: Date.now() })
+        .where(and(eq(t.siteIncidents.siteId, data.id), isNull(t.siteIncidents.endedAt)));
+    }
     return { domain, ...(await startDeploy(data.id, "live")) };
   });
 
@@ -677,6 +702,16 @@ export const getCompany = createServerFn({ method: "GET" })
     return {
       company,
       portalUrl: portalToken ? `${APP_URL()}/portal/${portalToken}` : null,
+      /** Where they stand on the way to a live site: the same reading their own page gives them. */
+      stage: stageOf({
+        prototype: designs.some((p) => p.sharedVersion !== null) || sites.some((site) => site.previewDeploy),
+        approved: events.some((e) => e.kind === "approved"),
+        sent: agreements.some((a) => a.status === "sent"),
+        signed: agreements.some((a) => a.status === "signed"),
+        paying: company.subscriptionStatus === "active" || company.subscriptionStatus === "trialing",
+        sites,
+        declined: await deals.declinedNow(company.id),
+      }),
       /** What you wrote to them, shown at the top of their page. */
       portalNote: (await readSetting<Record<string, string>>("portalNotes"))?.[company.id] ?? "",
       appUrl: APP_URL(),

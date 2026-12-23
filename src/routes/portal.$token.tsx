@@ -161,6 +161,8 @@ function PortalPage() {
   const open = p.changes.filter((c) => c.status !== "done").length;
   const owed = p.invoices.filter((i) => i.status !== "paid").length;
   const done = stepsDone(p.stage);
+  // Their real site, once it is built, takes the place of the early one-page design.
+  const built = p.sites.find((site) => site.preview && site.status !== "paused")?.preview;
   return (
     <div className="portal min-h-dvh bg-sunken">
       <main className="mx-auto max-w-2xl px-4 py-6 sm:py-10">
@@ -194,7 +196,10 @@ function PortalPage() {
           {p.stage === "price" && <Plan terms={p.offer} sender={p.sender} wants={p.approved?.wants ?? null} />}
           {waiting && <Plan terms={agreed(waiting)} sender={p.sender} wants={null} />}
           {waiting && <Sign key={waiting.id} token={token} agreement={waiting} name={p.name} />}
-          {signed && !p.paying && !paid && <Pay token={token} agreed={agreed(signed)} canPay={p.canPay} />}
+          <BillingNotice token={token} p={p} />
+          {signed && !p.paying && !paid && !p.billing && (
+            <Pay token={token} agreed={agreed(signed)} canPay={p.canPay} />
+          )}
           {p.sites
             .filter((site) => site.domain && site.status !== "paused")
             .map((site) => (
@@ -207,7 +212,11 @@ function PortalPage() {
                 kept={site.health}
               />
             ))}
-          {p.prototype && !client && <Preview token={p.prototype.token} changed={p.prototype.updatedAt} />}
+          {built ? (
+            <Built url={built} client={client} />
+          ) : (
+            p.prototype && !client && <Preview token={p.prototype.token} changed={p.prototype.updatedAt} />
+          )}
           {p.stage === "design" && <Approve token={token} sender={p.sender} />}
           {p.quotes.map((x) => (
             <Quote key={x.id} token={token} quote={x} />
@@ -220,7 +229,7 @@ function PortalPage() {
             {p.sites.map((site) => (
               <Site key={site.id} site={site} />
             ))}
-            {(client || p.prototype) && p.stage !== "declined" && (
+            {(client || p.prototype || built) && p.stage !== "declined" && (
               <Fold
                 icon={<PenLine />}
                 label={client ? "Ask for a change" : "Ask a question or request a change"}
@@ -283,7 +292,7 @@ function PortalPage() {
                 </div>
               </Fold>
             )}
-            {p.prototype && client && (
+            {p.prototype && client && !built && (
               <a
                 href={`/c/${p.prototype.token}`}
                 target="_blank"
@@ -301,6 +310,54 @@ function PortalPage() {
         <Contact name={p.sender} contact={p.contact} />
       </main>
     </div>
+  );
+}
+
+/** A payment that failed or a plan that ended, said plainly, with the one place it is fixed. */
+function BillingNotice({ token, p }: { token: string; p: Portal }) {
+  const open = useAct(() => manageBilling({ data: { token } }), {
+    after: ({ url }) => {
+      window.location.href = url;
+    },
+  });
+  if (!p.billing) return null;
+  return (
+    <section role="alert" className="rounded-2xl bg-amber-bg px-5 py-4 text-sm leading-relaxed text-amber-fg">
+      <p className="font-semibold">
+        {p.billing === "late" ? "Your last payment did not go through" : "Your plan has ended"}
+      </p>
+      <p className="mt-1">
+        {p.billing === "late"
+          ? "This is usually an expired card. Your site stays up while it is sorted out."
+          : `If that was not what you meant, reply to ${p.sender} and we will put it right.`}
+      </p>
+      {p.billing === "late" && p.canManageBilling && (
+        <div className="mt-3">
+          <Button disabled={open.isPending} onClick={() => open.mutate(undefined)}>
+            Update your card
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Their real site, built and waiting at its preview address. It cannot be framed, so it opens in its own tab. */
+function Built({ url, client }: { url: string; client: boolean }) {
+  return (
+    <Card title={client ? "Your site, as it stands today" : "Your new website"}>
+      <p className="text-sm leading-relaxed text-ink-2">
+        {client
+          ? "This is the full site at a private address. Look through every page, on your phone too, and tell us anything to change before it goes live."
+          : "Every page is built and working at a private address that search engines cannot see. Look through it on your phone and your computer."}
+      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <ButtonLink look="primary" newTab href={url} icon={<ExternalLink />}>
+          Open your site
+        </ButtonLink>
+        <span className="truncate text-xs text-muted">{new URL(url).hostname}</span>
+      </div>
+    </Card>
   );
 }
 
@@ -366,6 +423,7 @@ function Dashboard({ token, p, paid }: { token: string; p: Portal; paid: boolean
   const open = p.changes.filter((c) => c.status !== "done");
   const owed = p.invoices.filter((i) => i.status !== "paid").length;
   const signed = p.agreements.find((a) => a.status === "signed");
+  const waiting = p.agreements.find((a) => a.status === "sent");
   const terms = signed ? agreed(signed) : null;
   const billing = useAct(() => manageBilling({ data: { token } }), {
     after: ({ url }) => {
@@ -451,18 +509,24 @@ function Dashboard({ token, p, paid }: { token: string; p: Portal; paid: boolean
               </p>
             </section>
           )}
+          <BillingNotice token={token} p={p} />
           {paid && (
             <p className="flex items-center gap-2 rounded-xl bg-green-bg px-4 py-3 text-sm text-green-fg">
               <Check className="size-4" />
-              Thank you. Your plan is active.
+              {p.paying ? "Thank you. Your plan is active." : "Thank you. We are confirming your payment with Stripe."}
             </p>
+          )}
+          {waiting && <Plan terms={agreed(waiting)} sender={p.sender} wants={null} />}
+          {waiting && <Sign key={waiting.id} token={token} agreement={waiting} name={p.name} />}
+          {signed && !p.paying && !paid && !p.billing && (
+            <Pay token={token} agreed={agreed(signed)} canPay={p.canPay} />
           )}
 
           {tab === "overview" && (
             <>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <Tile label="Visits, 30 days">{count(seen.data && total("visits"))}</Tile>
-                <Tile label="Page views, 30 days">{count(seen.data && total("views"))}</Tile>
+                <Tile label={`Visits, ${days} days`}>{count(seen.data && total("visits"))}</Tile>
+                <Tile label={`Page views, ${days} days`}>{count(seen.data && total("views"))}</Tile>
                 <Tile label="Open requests">{open.length}</Tile>
                 <Tile label="Last updated">
                   {p.updates[0]?.at ? day(p.updates[0].at) : site ? day(site.updatedAt) : "—"}
@@ -1054,7 +1118,6 @@ function Domain({
                 </p>
               )}
             </div>
-            x
             <div>
               <div className="flex items-center justify-between gap-3">
                 <h3 className="font-medium">2. Send {domain} to www</h3>
@@ -1261,7 +1324,7 @@ function Site({ site }: { site: Portal["sites"][number] }) {
           {live
             ? `Up and looked after. Last updated ${day(site.updatedAt)}.`
             : site.status === "review"
-              ? "Ready for you to look at. We will send you the address."
+              ? "Ready for you to look at, at the top of this page."
               : site.status === "paused"
                 ? "Paused. Reply to any of our emails to bring it back."
                 : "We are working on it. You will see it before it goes live."}

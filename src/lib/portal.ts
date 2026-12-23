@@ -2,7 +2,7 @@
 export type Stage = "declined" | "waiting" | "design" | "price" | "agreement" | "payment" | "building" | "live";
 
 export interface Standing {
-  /** A design is shared with them and its link still works. */
+  /** There is something for them to look at: the early one-page design, or the preview of their built site. */
   readonly prototype: boolean;
   /** They have said the design looks good. */
   readonly approved: boolean;
@@ -23,7 +23,6 @@ export function stageOf(s: Standing): Stage {
   // A no only counts before they have signed. After that it is a conversation, not a button.
   if (s.declined) return "declined";
   if (s.sent) return "agreement";
-  if (s.sites.length > 0) return "building";
   if (s.prototype) return s.approved ? "price" : "design";
   return "waiting";
 }

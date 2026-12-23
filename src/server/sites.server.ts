@@ -17,6 +17,7 @@ import {
   siteDeploys,
   siteIncidents,
   sites,
+  tasks,
 } from "../db/schema.ts";
 import { guideFor, SITES_TARGET } from "../lib/portal.ts";
 import { db, log, Problem } from "./core.server.ts";
@@ -161,18 +162,20 @@ export async function siteDeployed(slug: string, request: Request): Promise<Resp
             previewDeploy: deploy,
             status: site.status === "planning" || site.status === "building" ? "review" : site.status,
           }
-        : // The site's own files name its domain, so Studio's record follows them: one place to set it. The site is
-          // not called live yet. The client page's domain check does that, once their address really answers.
-          { liveDeploy: deploy, domain: new URL(note.url).hostname.replace(/^www\./, "") },
+        : // The domain is typed in Studio, never taken from a deploy: a late one must not put an old domain back.
+          { liveDeploy: deploy },
     )
     .where(eq(sites.id, site.id));
-  await log(
-    site.companyId,
-    "site",
-    note.stage === "preview" ? `Preview updated: ${site.name}` : `Deployed for its own domain: ${site.name}`,
-    `${note.pages} pages at ${note.url}`,
-    "Site builder",
-  );
+  // Every deploy is in the site's own history. The company's activity keeps the moments that matter to the
+  // relationship: the first preview, and each time their own domain was published.
+  if (note.stage === "live" || !site.previewDeploy)
+    await log(
+      site.companyId,
+      "site",
+      note.stage === "preview" ? `Preview is up: ${site.name}` : `Published to their domain: ${site.name}`,
+      `${note.pages} pages at ${note.url}`,
+      "Site builder",
+    );
   return text("ok", 200);
 }
 
@@ -228,7 +231,8 @@ export async function domainState(siteId: string) {
   // Studio runs on the same Cloudflare zone that serves every client's www address, and a request from here to
   // that zone skips the site and reaches nothing. So when the page does not answer us, Cloudflare's own word
   // decides: the record is right, the address is active and its certificate is issued.
-  let up = page.status === 200;
+  // An answer only counts once the record points at us: before that it is their old website answering.
+  let up = page.status === 200 && ready && pointed;
   let held: Awaited<ReturnType<typeof hostnameState>> | undefined;
   if (!up && ready && pointed) {
     try {
@@ -239,8 +243,16 @@ export async function domainState(siteId: string) {
     }
   }
   const live = up && forwards && site.status !== "live" && site.status !== "paused";
-  if (live)
-    await log(site.companyId, "site", `Site went live: ${site.name}`, `Answering at https://${www}/`, "Domain check");
+  if (live) {
+    // Two checks can finish at once (yours and the client's page). Only the one that changes the record says so.
+    const turned = await db()
+      .update(sites)
+      .set({ status: "live" })
+      .where(and(eq(sites.id, siteId), ne(sites.status, "live")))
+      .returning({ id: sites.id });
+    if (turned.length)
+      await log(site.companyId, "site", `Site went live: ${site.name}`, `Answering at https://${www}/`, "Domain check");
+  }
 
   // Only a site that is live can have a problem: before that, an unfinished connection is just unfinished.
   const hidden = points.length === 0 && addresses.length > 0;
@@ -291,8 +303,10 @@ export async function domainState(siteId: string) {
                     detail: `${site.domain} without www no longer forwards to https://${www}. The site itself is up.`,
                   }
                 : null;
-  const misses = found ? (site.health?.misses ?? 0) + 1 : 0;
-  // Two looks in a row, so one slow answer is not an incident.
+  // Two looks at least a minute apart, so neither one slow answer nor two quick presses of "Check now" is an incident.
+  const before = site.health?.misses ?? 0;
+  const apart = !site.health?.at || Date.now() - site.health.at > 60_000;
+  const misses = found ? (before === 0 ? 1 : before + (apart ? 1 : 0)) : 0;
   let problem = misses >= 2 ? found : null;
   const [open] = await db()
     .select()
@@ -321,6 +335,17 @@ export async function domainState(siteId: string) {
       problem.detail,
       "Domain check",
     );
+    await db()
+      .insert(tasks)
+      .values({
+        companyId: site.companyId,
+        title:
+          `${site.name}: ${problem.severity === "down" ? "site is down" : "site has a problem"}. ${problem.detail}`.slice(
+            0,
+            300,
+          ),
+        dueAt: Date.now(),
+      });
   } else if (problem && open) {
     // The same incident, seen again: keep what was first found unless it has got worse or changed its nature.
     if (open.cause !== problem.cause && open.cause !== "cloudflare")
@@ -355,6 +380,19 @@ export async function domainState(siteId: string) {
 
 /** The schedule's turn: look again at the few domains looked at longest ago. Every domain comes round in minutes. */
 export async function watchDomains(): Promise<void> {
+  // A paused site is not watched, so whatever was wrong when it was paused is closed instead of staying open for good.
+  const paused = await db()
+    .select({ id: sites.id })
+    .from(sites)
+    .innerJoin(siteIncidents, and(eq(siteIncidents.siteId, sites.id), isNull(siteIncidents.endedAt)))
+    .where(eq(sites.status, "paused"));
+  for (const { id } of paused) {
+    await db()
+      .update(siteIncidents)
+      .set({ endedAt: Date.now() })
+      .where(and(eq(siteIncidents.siteId, id), isNull(siteIncidents.endedAt)));
+    await db().update(sites).set({ downSince: null }).where(eq(sites.id, id));
+  }
   const due = await db()
     .select({ id: sites.id })
     .from(sites)
@@ -442,13 +480,6 @@ export async function startDeploy(siteId: string, stage: "preview" | "live"): Pr
     );
   }
   await db().insert(siteDeploys).values({ siteId: site.id, stage, status: "queued", by: "studio" });
-  await log(
-    site.companyId,
-    "site",
-    stage === "preview" ? `Preview deploy started: ${site.name}` : `Deploy started for ${site.domain}: ${site.name}`,
-    null,
-    "Studio",
-  );
   return { runs: `https://github.com/${repo}/actions/workflows/deploy.yml` };
 }
 

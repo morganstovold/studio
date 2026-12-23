@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CircleDollarSign,
   Download,
+  ExternalLink,
   Globe,
   Archive,
   Footprints,
@@ -42,6 +43,7 @@ import { TaskList } from "~/components/tasks.tsx";
 import {
   Avatar,
   Button,
+  ButtonLink,
   Confirm,
   cx,
   DatePick,
@@ -59,6 +61,7 @@ import {
 import { ago, compactDollars, hostOf, money } from "~/lib/format.ts";
 import { type MailTemplate, mailTemplates } from "~/lib/outreach.ts";
 import { COMPANY_KIND, COMPANY_STATUS, STAGES } from "~/lib/plans.ts";
+import { ROAD, type Stage, stepsDone } from "~/lib/portal.ts";
 import { load } from "~/lib/queries.ts";
 import { addressOf, remember } from "~/lib/slugs.ts";
 import { createRecord, type getCompany, importPastMail } from "~/server/fns.ts";
@@ -227,6 +230,16 @@ function CompanyPage() {
               </Menu>
             </div>
           </div>
+          {(r.stage !== "waiting" || r.sites.length > 0) && (
+            <Section title="Where they stand">
+              <Journey
+                stage={r.stage}
+                site={r.sites[0]}
+                portalUrl={r.portalUrl}
+                go={(to) => void navigate({ search: { tab: to } })}
+              />
+            </Section>
+          )}
           {(winning || setAside(c)) && (
             <Section title="Outreach">
               <OutreachSide lead={c} designs={r.designs} />
@@ -692,6 +705,77 @@ function NotesTab({ record: r }: { record: CompanyRecord }) {
             />
           </article>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** The same six steps the client sees on their page, with what is yours to do next. */
+function Journey({
+  stage,
+  site,
+  portalUrl,
+  go,
+}: {
+  stage: Stage;
+  site: { id: string; domain: string | null; status: string; downSince: number | null } | undefined;
+  portalUrl: string | null;
+  go: (tab: "billing" | "site") => void;
+}) {
+  const done = stepsDone(stage);
+  const move: Record<Stage, string> = {
+    declined: "They said no. Reopen the deal on the Billing tab if that changes.",
+    waiting: "A site exists but they have no design or client page yet.",
+    design: "They have the design. Yours: follow up until they say it looks right.",
+    price: "They like the design. Yours: set the price and send the agreement.",
+    agreement: "The agreement is with them. Waiting for a signature.",
+    payment: "Signed. Waiting for them to start the plan on their page.",
+    building: !site
+      ? "They are paying. Yours: build the site and put up the preview."
+      : !site.domain
+        ? "The preview is up. Yours: when they are happy with it, type their domain on the site's page."
+        : "Their domain is set. Waiting for them to add the two records at their domain company.",
+    live: site?.downSince ? "Their site is down. See the site's Domain tab." : "Live. Nothing owed by either side.",
+  };
+  return (
+    <div className="text-sm">
+      <p className="font-medium">
+        {stage === "declined"
+          ? "Declined"
+          : done < ROAD.length
+            ? `Step ${done + 1} of ${ROAD.length}: ${ROAD[done]!.label}`
+            : "Live client"}
+      </p>
+      <div className="mt-2 flex gap-1" aria-hidden>
+        {ROAD.map((step, at) => (
+          <span
+            key={step.key}
+            title={step.label}
+            className={cx("h-1 flex-1 rounded-full", at < done ? "bg-accent" : at === done ? "bg-brass" : "bg-line-2")}
+          />
+        ))}
+      </div>
+      <p className="mt-3 leading-relaxed text-muted">{move[stage]}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {(stage === "price" || stage === "agreement" || stage === "payment" || stage === "design") && (
+          <Button onClick={() => go("billing")}>Price and agreement</Button>
+        )}
+        {site && (
+          <Link
+            to="/app/sites/$id"
+            params={{ id: site.id }}
+            search={site.domain && stage !== "live" ? { tab: "domain" } : {}}
+          >
+            <Button>Open the site</Button>
+          </Link>
+        )}
+        {portalUrl ? (
+          <ButtonLink newTab href={portalUrl} icon={<ExternalLink />}>
+            Their page
+          </ButtonLink>
+        ) : (
+          <Button onClick={() => go("billing")}>Switch on their page</Button>
+        )}
       </div>
     </div>
   );

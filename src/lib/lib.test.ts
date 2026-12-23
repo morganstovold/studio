@@ -863,8 +863,10 @@ describe("the client's page", () => {
   test("a paying client stays a client when a new agreement is sent", () => {
     expect(stageOf({ ...none, sent: true, signed: true, paying: true })).toBe("building");
   });
-  test("a site built without a plan still counts as being built", () => {
-    expect(stageOf({ ...none, sites: [{ status: "planning" }] })).toBe("building");
+  test("a preview put up before they say yes leaves them looking at the design, not being built for", () => {
+    expect(stageOf({ ...none, prototype: true, sites: [{ status: "review" }] })).toBe("design");
+    expect(stageOf({ ...none, prototype: true, approved: true, sites: [{ status: "review" }] })).toBe("price");
+    expect(stageOf({ ...none, sites: [{ status: "planning" }] })).toBe("waiting");
   });
   test("a no closes the page until it is reopened, but never after signing", () => {
     expect(stageOf({ ...none, prototype: true, approved: true, declined: true })).toBe("declined");

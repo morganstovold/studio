@@ -100,6 +100,7 @@ export const getPortal = createServerFn({ method: "GET" })
           name: t.sites.name,
           status: t.sites.status,
           domain: t.sites.domain,
+          previewDeploy: t.sites.previewDeploy,
           health: t.sites.health,
           downSince: t.sites.downSince,
           updatedAt: t.sites.updatedAt,
@@ -147,7 +148,15 @@ export const getPortal = createServerFn({ method: "GET" })
       contact: { phone: me.phone || null, email: google?.email ?? null },
       /** Your own words to this client. */
       note: notes?.[c.id] ?? null,
-      stage: stageOf({ prototype: !!shared[0], approved: !!liked, sent, signed, paying, sites, declined }),
+      stage: stageOf({
+        prototype: !!shared[0] || sites.some((site) => site.previewDeploy),
+        approved: !!liked,
+        sent,
+        signed,
+        paying,
+        sites,
+        declined,
+      }),
       paying,
       canPay: await stripeReady(),
       prototype: shared[0] ?? null,
@@ -158,7 +167,12 @@ export const getPortal = createServerFn({ method: "GET" })
       quotes,
       invoices,
       changes,
-      sites,
+      /** Each site with the address of its preview, and its last check without our own notes on any problem. */
+      sites: sites.map(({ previewDeploy, health, ...site }) => ({
+        ...site,
+        preview: previewDeploy?.url ?? null,
+        health: health && { ...health, problem: health.problem && { ...health.problem, detail: "" } },
+      })),
       updates,
       /** Problems their site has had, without our own notes on them. */
       incidents: (
@@ -168,7 +182,14 @@ export const getPortal = createServerFn({ method: "GET" })
         )
       ).map(({ id, cause, severity, startedAt, endedAt }) => ({ id, cause, severity, startedAt, endedAt })),
       /** Stripe holds a customer for them, so its own billing page can be opened. */
-      canManageBilling: !!c.stripeCustomerId && paying,
+      canManageBilling: !!c.stripeCustomerId,
+      /** A payment that did not go through, or a plan that has ended. Nothing when all is well. */
+      billing:
+        c.subscriptionStatus === "past_due" || c.subscriptionStatus === "unpaid"
+          ? ("late" as const)
+          : c.subscriptionStatus === "canceled"
+            ? ("ended" as const)
+            : null,
     };
   });
 
@@ -262,6 +283,13 @@ export const signAgreement = createServerFn({ method: "POST" })
       .returning({ id: t.agreements.id });
     if (signed.length === 0) throw new Problem("This agreement was just signed or withdrawn. Please reload the page.");
     await log(c.id, "agreement", `${data.name} signed the agreement`, agreement.version, data.name);
+    await db()
+      .insert(t.tasks)
+      .values({
+        companyId: c.id,
+        title: `${c.name} signed. Check they start the plan on their page`,
+        dueAt: Date.now() + 2 * 86_400_000,
+      });
   });
 
 /** They are back from Stripe's payment page: check with Stripe now instead of waiting to be told. */

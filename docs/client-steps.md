@@ -1,65 +1,103 @@
-# Steps for one client
+# Onboarding a client, start to finish
 
-What you do, in order, to take one business from a lead to a live site. Written 22 December. The design reasons are in `site-builder-spec.md`; this page is only the steps.
+What you do, in order, to take one business from a lead to a live, paying client. Written 22 December. The reasons behind the design are in `site-builder-spec.md`; this page is only the steps.
 
-Two folders are involved:
+## The short version
 
-- **Studio** (`~/projects/studio`): the companies, the emails, the agreement, the payment, the client's page.
-- **studio-sites** (`~/projects/studio-sites`): the websites. Every command below runs there.
+| # | Step | Where | Who |
+|---|------|-------|-----|
+| 1 | Build the site and put up its preview | Terminal, `studio-sites` | You |
+| 2 | Email them the preview | Studio, company page | You |
+| 3 | Set the price, send the agreement | Studio, company page, Billing tab | You |
+| 4 | Sign, then pay | Their client page | Client |
+| 5 | Type their domain | Studio, the site's page, Domain tab | You |
+| 6 | Add two records at their domain company | Their client page | Client |
+| 7 | Live. Their page becomes their dashboard | Automatic | Nobody |
 
-One name ties them together: the company's **preview name** in Studio (the last part of `/preview/<name>`) is the site's folder name, its preview address and its form address. Nothing else has to be copied between the two.
+The company page in Studio has a **Where they stand** box that shows which of these steps the client is on and what is yours to do next. When in doubt, open the company and read that box.
 
-## Once, before the first client goes live
+One name ties everything together: the site's **folder name** in `studio-sites` is its preview address (`<name>.morgannstovold.com`) and its form address. It is picked once, in step 1, and never changed.
 
-In `studio-sites`, run `bun run setup`. It gives the deploy job what it needs to put a site on a client's own domain, and reads the shared key from Studio's `.env` by itself. Once in total, never per client. **Not run yet.** Previews do not need it.
+## 1. Build the site and put up its preview
 
-## 1. Build the site
+In `~/projects/studio-sites`:
 
 1. `bun run site new <name>` makes the folder.
-2. In Claude Code, in `studio-sites`, give it `briefs/workup.md` with their website address and anything they told you. It writes the facts, the plan and the photos list, and ends with a report. Read "Urgent for the client" and "Ask the client".
-3. Give it `briefs/design.md`. It makes three home pages. Copy the one you pick to `sites/<name>/design/prototype.html`.
-4. Give it `briefs/first-build.md`. It builds every page.
-5. Contact form: if their current site has one, `site.json` gets `"form": { "endpoint": "https://studio.morgannstovold.com/api/submissions" }`. Otherwise `"form": null`. That is the whole setup; the form works on the preview address and on their own domain without changes.
-6. `bun run site all <name>` until it passes. It writes `checked.json`, the proof the deploy job asks for.
+2. In Claude Code, give it `briefs/workup.md` with their current website address and anything they told you. Read "Urgent for the client" and "Ask the client" in its report.
+3. Give it `briefs/design.md`, pick one of the three home pages, then give it `briefs/first-build.md`. It builds every page.
+4. `bun run site all <name>` until it passes.
+5. Commit and push. The preview deploys by itself, about two minutes.
 
-## 2. Put up the preview
+The site is now at `https://<name>.morgannstovold.com`, hidden from search engines. Studio creates the site's record on the first deploy and attaches it to the company. Look at it on your phone before anyone else does.
 
-1. Commit and push.
-2. `bun run ship <name>`. It starts the deploy and follows it to the end.
-3. The site is at `https://<name>.morgannstovold.com`, hidden from search engines. Studio adds the site to the company's page by itself and notes it on the timeline.
-4. Look at it on your phone. Then email the business that address.
+**Contact form:** if their current site has one, the build sets it up. On the site's page in Studio, Form messages tab, type the address a copy of each message should go to. Until you do, messages are kept in Studio and nobody is emailed.
 
-If you had already sent them the early one-page design, switch on **Replace design** on the site's page. Their old link then opens the new preview.
+## 2. Email them the preview
 
-Later changes: edit, `bun run site all <name>`, commit, push, `bun run ship <name>`.
+On the company's page, write the email and include the preview address. If their client page is not on yet, switch it on (Billing tab, Client page) so the same email can carry their private link. Their page shows an **Open your site** button and a **This looks right** button. When they press it you get a task to talk plan and price.
 
-After a change to the shared frame (anything under `packages/`), run `bun run sites`. It rebuilds every site, keeps the proof of each one whose built files did not change, and runs the full check only on the rest. A full check uses about four of the laptop's ten cores.
+## 3. Price and agreement
 
-## 3. They say yes
+On the company's page, Billing tab:
 
-In Studio, as today: send the agreement, they sign, they pay through their client page.
+1. **Price**: set the plan, the monthly price and any setup fee.
+2. **Agreements**: New agreement, check it, send it.
 
-On the site's own page in Studio (Sites, then the site), set **the email a copy of their form messages goes to**. A new site has none, so messages are kept in Studio but nobody is emailed.
+Their client page now shows the plan, the price and the agreement to sign.
 
-## 4. Put it on their domain
+## 4. They sign and pay
 
-1. In Studio, open the site's page (Sites, then the site) and type their domain in **Own domain**. That is the only place a domain is typed. Studio starts the deploy for it, which registers `www.theirdomain.com` with Cloudflare. It takes about two minutes and the page ticks the first step when it is done.
-2. Send the client their page link (there is a copy button beside the steps). It shows a **Connect your domain** card with the two things to do at their domain company: point `www` at `sites.morgannstovold.com`, and forward the bare domain to `https://www.theirdomain.com`. The card checks every 30 seconds.
-3. When the address answers, Studio marks the site live and notes it on the timeline. Nothing for you to click. The site's page shows the same steps with a "Check now" button.
+Nothing for you to do. On their page they type their name to sign, then pay through Stripe. When the payment lands, Studio marks the company a **Client**, marks the deal won, moves Where they stand to "Build", and adds a task for you to finish and launch the site. Signing and a failed payment add tasks too.
 
-Their email is not touched: only the `www` record changes.
+## 5. Type their domain
 
-Changing the domain later is the same step 1: type the new one.
+Do this when they have seen the preview and are happy with it.
 
-## Deploying without the terminal
+1. Open the site's page (Sites, then the site), **Domain** tab.
+2. Type their domain, for example `cycloneair.com`.
 
-The site's page has **Deploy preview**, and **Deploy again** for the live address. Both deploy what is pushed to the sites repository, so `bun run site all <name>`, commit and push still come first. `bun run ship <name>` does the same from the terminal.
+That starts the production deploy, about two minutes. It is our half of the connection and needs nothing from the client. An amber box on the site's page stays until it has passed; if it fails, the Deploys tab shows which step and the log.
 
-Studio starts these deploys with the GitHub sign-in of the machine that deployed Studio (`gh auth login`). If GitHub ever refuses it, deploy Studio again.
+## 6. They add two records
 
-## What is not proven yet
+Send them their client page link (there is a copy button on the Domain tab). Once our half is done, their page shows **Connect your domain** with click-by-click steps for their domain company, which Studio detects by itself:
 
-- Section 4 has never run against a real domain. The `stovold` domain test is the first run.
-- Removing a domain is not built: clearing the field does not take the old address down.
-- The form's check that a person sent the message (a short "Sending your message" page from Studio, then the thank-you page) has only been tried from an automated browser, which Cloudflare refuses, as it should. Send one message from your own phone to confirm.
-- A client whose domain company cannot forward the bare domain needs the other route (their domain moved to our Cloudflare account). That route is described in the spec and not built.
+- a `www` record pointing at `sites.morgannstovold.com`
+- the bare domain forwarded to `https://www.theirdomain.com`
+
+Their email is not touched. If they would rather not do it, do it together on a call: the same two values are on the site's Domain tab.
+
+## 7. Live
+
+Studio checks every domain every few minutes. When theirs answers, the site is marked **Live** by itself and their client page turns into their dashboard: visitors, change requests, billing, domain health and status.
+
+## After launch
+
+**Making a change**
+
+1. Edit in `studio-sites`, `bun run site all <name>`, commit, push. The **preview** updates by itself.
+2. Look at the preview.
+3. On the site's page, Deploys tab, press **Deploy production**.
+
+Preview and production are separate. Their real site never changes until you press that button. Production publishes whatever is pushed at that moment, so check the preview first.
+
+**A client asks for a change:** it arrives under Change requests and on the company's page. Mark it in progress, make the change as above, mark it done. They see each status on their dashboard.
+
+**Something breaks:** the top of the Sites page says if any site is down and why (their DNS, our hosting, or Cloudflare itself). The site's Domain tab has the detail and the history. The client sees a plain-words notice on their dashboard, including whether they need to do anything.
+
+**A change to the shared frame** (anything under `packages/` in `studio-sites`): run `bun run sites`. It re-checks only the sites whose built files changed.
+
+## Set up once, already done
+
+- `bun run setup` in `studio-sites`: lets deploys put sites on client domains.
+- Cloudflare for SaaS on `morgannstovold.com`.
+- Stripe's customer portal, so "Manage billing" on a client's dashboard works.
+
+Studio starts deploys with the GitHub sign-in of the machine that deployed Studio. If GitHub ever refuses a deploy button, deploy Studio again.
+
+## Not built yet
+
+- Removing a domain: clearing the field does not take the old address down.
+- A client whose domain company cannot forward the bare domain needs their domain moved to our Cloudflare account. Described in the spec, not built.
+- A site going down adds a task and shows on the Sites page, but nothing texts or emails you.
+- The down check reads DNS and Cloudflare's own status for the address. It would not notice a deploy that published broken pages, which is what the checks before every deploy are for.

@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, ne, notInArray, or } from "drizzle-orm";
 import { Stripe } from "stripe";
 
-import { companies, deals, invoices, quotes } from "../db/schema.ts";
+import { companies, deals, invoices, quotes, tasks } from "../db/schema.ts";
 import { PLANS, type Terms } from "../lib/plans.ts";
 import { credential, has, isLive } from "./connections.server.ts";
 import { APP_URL, db, firstDeal, found, log, Problem } from "./core.server.ts";
@@ -44,17 +44,31 @@ async function customer(stripe: Stripe, company: Company): Promise<string> {
 export async function billingPage(company: Company): Promise<string> {
   if (!company.stripeCustomerId) throw new Problem("There is no payment on file to manage yet.");
   const stripe = await client();
-  const session = await stripe.billingPortal.sessions.create({
-    customer: company.stripeCustomerId,
-    return_url: `${APP_URL()}/portal/${company.portalToken}?tab=billing`,
-  });
-  return session.url;
+  try {
+    const session = await stripe.billingPortal.sessions.create({
+      customer: company.stripeCustomerId,
+      return_url: `${APP_URL()}/portal/${company.portalToken}?tab=billing`,
+    });
+    return session.url;
+  } catch (error) {
+    // Most often the customer portal is not switched on in Stripe's settings. The client cannot fix that.
+    console.error("billing page", error);
+    throw new Problem(
+      "The billing page could not be opened just now. Reply to any of our emails and we will sort it out.",
+    );
+  }
 }
 
 /** Stripe's own payment page for the price this client signed for: the plan, and the setup fee when there is one. */
 export async function checkout(company: Company, agreed: Terms): Promise<string> {
   const { plan } = agreed;
-  if (company.subscriptionStatus === "active") throw new Problem("This plan is already paid for.");
+  if (company.subscriptionStatus === "active" || company.subscriptionStatus === "trialing")
+    throw new Problem("This plan is already paid for.");
+  // A second plan would bill them twice. The card is fixed on Stripe's own billing page instead.
+  if (company.subscriptionStatus === "past_due" || company.subscriptionStatus === "unpaid")
+    throw new Problem(
+      "Your plan has already started and a payment did not go through. Use Manage billing to update your card.",
+    );
   const stripe = await client();
   const p = PLANS[plan];
   const back = `${APP_URL()}/portal/${company.portalToken}`;
@@ -222,8 +236,19 @@ async function subscribed(sent: Pick<Stripe.Subscription, "id" | "metadata">): P
         .set({ outreach: "replied", nextTouchAt: null })
         .where(and(eq(companies.id, companyId), inArray(companies.outreach, ["queued", "contacted"])));
       await log(companyId, "paid", "Subscription started", plan, "Stripe");
+      await d.insert(tasks).values({
+        companyId,
+        title: `${before.name} is paying. Finish their site and put it on their domain`,
+        dueAt: Date.now(),
+      });
     } else if (before.subscriptionStatus !== now.status) {
       await log(companyId, "billing", `Subscription is ${now.status.replace("_", " ")}`, null, "Stripe");
+      if (now.status === "canceled")
+        await d.insert(tasks).values({
+          companyId,
+          title: `${before.name}'s plan has ended. Talk to them, then pause their site`,
+          dueAt: Date.now(),
+        });
     }
   }
 }
@@ -257,9 +282,14 @@ async function invoiced(event: Stripe.Event): Promise<void> {
       .insert(invoices)
       .values({ id: sent.id, ...values })
       .onConflictDoUpdate({ target: invoices.id, set: values });
-    if (event.type === "invoice.payment_failed")
+    if (event.type === "invoice.payment_failed") {
       await log(company.id, "billing", "A payment failed", now.number, "Stripe");
-    else if (now.status === "paid" && before?.status !== "paid") {
+      await d.insert(tasks).values({
+        companyId: company.id,
+        title: `A payment failed for ${company.name}. Check in with them`,
+        dueAt: Date.now(),
+      });
+    } else if (now.status === "paid" && before?.status !== "paid") {
       await log(company.id, "paid", "Invoice paid", now.number, "Stripe");
       await d.update(quotes).set({ status: "paid" }).where(eq(quotes.stripeInvoiceId, sent.id));
     }
