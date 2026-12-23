@@ -6,10 +6,18 @@
  * A deploy note can only change the few fields that describe a deploy.
  */
 import { env } from "cloudflare:workers";
-import { and, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { companies, type SiteDeploy, siteDeploys, sites } from "../db/schema.ts";
+import {
+  companies,
+  type SiteDeploy,
+  type SiteHealth,
+  type SiteProblem,
+  siteDeploys,
+  siteIncidents,
+  sites,
+} from "../db/schema.ts";
 import { guideFor, SITES_TARGET } from "../lib/portal.ts";
 import { db, log, Problem } from "./core.server.ts";
 
@@ -187,7 +195,7 @@ async function dns(name: string, type: "CNAME" | "A" | "NS"): Promise<string[]> 
 /** Where an address sends a visitor, without following it. Empty when it does not answer. */
 async function answers(url: string): Promise<{ status: number; to: string }> {
   try {
-    const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8000) });
+    const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(4000) });
     return { status: res.status, to: res.headers.get("location") ?? "" };
   } catch {
     return { status: 0, to: "" };
@@ -221,33 +229,147 @@ export async function domainState(siteId: string) {
   // that zone skips the site and reaches nothing. So when the page does not answer us, Cloudflare's own word
   // decides: the record is right, the address is active and its certificate is issued.
   let up = page.status === 200;
+  let held: Awaited<ReturnType<typeof hostnameState>> | undefined;
   if (!up && ready && pointed) {
     try {
-      const held = await hostnameState(site.domain);
+      held = await hostnameState(site.domain);
       up = held.registered && held.status === "active" && held.certificate === "active";
     } catch {
       // No token or no answer: leave it as not up, which is what the page itself told us.
     }
   }
-  if (up && forwards && site.status !== "live" && site.status !== "paused") {
-    await db().update(sites).set({ status: "live" }).where(eq(sites.id, siteId));
+  const live = up && forwards && site.status !== "live" && site.status !== "paused";
+  if (live)
     await log(site.companyId, "site", `Site went live: ${site.name}`, `Answering at https://${www}/`, "Domain check");
+
+  // Only a site that is live can have a problem: before that, an unfinished connection is just unfinished.
+  const hidden = points.length === 0 && addresses.length > 0;
+  const found: SiteProblem | null =
+    site.status !== "live" && !live
+      ? null
+      : nameservers.length === 0
+        ? {
+            cause: "domain",
+            severity: "down",
+            detail: `${site.domain} has no nameservers. The domain may have expired or been moved.`,
+          }
+        : hidden
+          ? {
+              cause: "proxy",
+              severity: "down",
+              detail: `www.${site.domain} has a proxy or forwarding option switched on over its record.`,
+            }
+          : !pointed
+            ? {
+                cause: "dns",
+                severity: "down",
+                detail: points.length
+                  ? `The www record now points at ${points[0]} instead of ${SITES_TARGET}.`
+                  : `The www record for ${site.domain} is gone.`,
+              }
+            : !up
+              ? held?.registered && held.status === "active"
+                ? {
+                    cause: "certificate",
+                    severity: "down",
+                    detail:
+                      `The certificate for ${www} is ${held.certificate.replaceAll("_", " ")}. ${held.problems[0] ?? ""}`.trim(),
+                  }
+                : {
+                    cause: "hosting",
+                    severity: "down",
+                    detail: held
+                      ? held.registered
+                        ? `Cloudflare holds ${www} as ${held.status.replaceAll("_", " ")}. ${held.problems[0] ?? ""}`.trim()
+                        : `${www} is no longer registered with Cloudflare. Deploy production again.`
+                      : `${www} is not answering and Cloudflare could not be asked why.`,
+                  }
+              : !forwards
+                ? {
+                    cause: "forward",
+                    severity: "issue",
+                    detail: `${site.domain} without www no longer forwards to https://${www}. The site itself is up.`,
+                  }
+                : null;
+  const misses = found ? (site.health?.misses ?? 0) + 1 : 0;
+  // Two looks in a row, so one slow answer is not an incident.
+  let problem = misses >= 2 ? found : null;
+  const [open] = await db()
+    .select()
+    .from(siteIncidents)
+    .where(and(eq(siteIncidents.siteId, siteId), isNull(siteIncidents.endedAt)))
+    .orderBy(desc(siteIncidents.startedAt))
+    .limit(1);
+  if (problem && !open) {
+    const cloud = await cloudflareStatus();
+    // Our side looks wrong and Cloudflare itself reports trouble: that is the likelier cause.
+    if (cloud.troubled && (problem.cause === "hosting" || problem.cause === "certificate"))
+      problem = { ...problem, cause: "cloudflare", detail: `Cloudflare reports: ${cloud.summary}. ${problem.detail}` };
+    await db()
+      .insert(siteIncidents)
+      .values({
+        siteId,
+        cause: problem.cause,
+        severity: problem.severity,
+        detail: problem.detail,
+        cloudflare: cloud.troubled ? cloud.summary : null,
+      });
+    await log(
+      site.companyId,
+      "site",
+      `${problem.severity === "down" ? "Site is down" : "Site has a problem"}: ${site.name}`,
+      problem.detail,
+      "Domain check",
+    );
+  } else if (problem && open) {
+    // The same incident, seen again: keep what was first found unless it has got worse or changed its nature.
+    if (open.cause !== problem.cause && open.cause !== "cloudflare")
+      await db()
+        .update(siteIncidents)
+        .set({ cause: problem.cause, severity: problem.severity, detail: problem.detail })
+        .where(eq(siteIncidents.id, open.id));
+    else problem = { cause: open.cause, severity: open.severity, detail: open.detail };
+  } else if (!found && open) {
+    await db().update(siteIncidents).set({ endedAt: Date.now() }).where(eq(siteIncidents.id, open.id));
+    await log(site.companyId, "site", `Problem over: ${site.name}`, `Was: ${open.detail}`, "Domain check");
   }
-  return {
-    /** The `www` record: right, pointing somewhere else, or not there. */
-    record: pointed ? ("right" as const) : points.length ? ("other" as const) : ("none" as const),
+  const downSince = problem?.severity === "down" ? (site.downSince ?? Date.now()) : null;
+  const health: SiteHealth = {
+    record: pointed ? "right" : points.length ? "other" : "none",
     pointsAt: points[0] ?? null,
-    /** The site answers at www with a certificate. This follows the record by a few minutes. */
     up,
-    /** The address without www sends visitors to www. */
     forwards,
-    /** The site has been deployed for this domain. Until then their records lead nowhere, and that is on us. */
     ready,
-    /** Who runs the domain's DNS, by its nameservers: picks the instructions shown. */
     provider: guideFor(nameservers)?.id ?? null,
-    /** www has addresses but no visible CNAME: a proxy or forwarding option is switched on over the record. */
-    hidden: points.length === 0 && addresses.length > 0,
+    hidden,
+    at: Date.now(),
+    misses,
+    problem,
   };
+  await db()
+    .update(sites)
+    .set({ health, downSince, ...(live ? { status: "live" } : {}) })
+    .where(eq(sites.id, siteId));
+  return health;
+}
+
+/** The schedule's turn: look again at the few domains looked at longest ago. Every domain comes round in minutes. */
+export async function watchDomains(): Promise<void> {
+  const due = await db()
+    .select({ id: sites.id })
+    .from(sites)
+    .where(
+      and(
+        isNotNull(sites.domain),
+        ne(sites.status, "paused"),
+        sql`coalesce(json_extract(${sites.health}, '$.at'), 0) < ${Date.now() - 5 * 60_000}`,
+      ),
+    )
+    .orderBy(sql`coalesce(json_extract(${sites.health}, '$.at'), 0)`)
+    .limit(4);
+  await Promise.all(
+    due.map((site) => domainState(site.id).catch((error: unknown) => console.error("domain watch", error))),
+  );
 }
 
 const DOMAIN = /^(?!www\.)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
@@ -374,7 +496,7 @@ export async function deployLog(deployId: string) {
   return {
     url: job.html_url,
     steps: (job.steps ?? [])
-      .filter((step) => !/^(Set up job|Complete job|Post )/.test(step.name))
+      .filter((step) => !/^(Set up job|Complete job|Post |Run )/.test(step.name) && step.conclusion !== "skipped")
       .map((step) => ({ name: step.name, result: step.conclusion })),
     tail: lines.slice(-160).join("\n").slice(-16_000),
   };
@@ -449,4 +571,52 @@ export async function visitors(host: string, days: number) {
   const rows = (list: Row[]) =>
     list.map((row) => ({ key: row.dimensions.key, views: row.count, visits: row.sum.visits }));
   return { host, days, byDay: rows(got.byDay), byPage: rows(got.byPage), byReferer: rows(got.byReferer) };
+}
+
+let cloudSeen: { at: number; troubled: boolean; summary: string } | undefined;
+
+/** What Cloudflare's public status page says right now. Asked at most once every few minutes. */
+export async function cloudflareStatus(): Promise<{ troubled: boolean; summary: string }> {
+  if (cloudSeen && cloudSeen.at > Date.now() - 5 * 60_000) return cloudSeen;
+  try {
+    const res = await fetch("https://www.cloudflarestatus.com/api/v2/summary.json", {
+      signal: AbortSignal.timeout(5000),
+    });
+    const body = (await res.json()) as {
+      status?: { indicator?: string; description?: string };
+      incidents?: { name: string; status: string }[];
+    };
+    const live = (body.incidents ?? []).filter((one) => one.status !== "resolved" && one.status !== "postmortem");
+    // Cloudflare lists something minor on most days, for one city or one product. Only a major or critical
+    // state is treated as a likely cause of a site being down; the rest is shown and blamed for nothing.
+    const troubled = body.status?.indicator === "major" || body.status?.indicator === "critical";
+    cloudSeen = {
+      at: Date.now(),
+      troubled,
+      summary:
+        live.length && body.status?.indicator !== "none"
+          ? `${body.status?.description ?? "Some problems"} (${live.length} open ${live.length === 1 ? "notice" : "notices"})`
+          : (body.status?.description ?? "No problems reported"),
+    };
+  } catch {
+    cloudSeen = { at: Date.now(), troubled: false, summary: "Cloudflare's status page could not be read" };
+  }
+  return cloudSeen;
+}
+
+/** Every site's incidents over the last days, newest first, with what Cloudflare says now. */
+export async function incidentHistory(siteIds?: string[], days = 30) {
+  const rows = await db()
+    .select({ incident: siteIncidents, name: sites.name })
+    .from(siteIncidents)
+    .innerJoin(sites, eq(siteIncidents.siteId, sites.id))
+    .where(
+      and(
+        gt(siteIncidents.startedAt, Date.now() - days * 86_400_000),
+        siteIds ? inArray(siteIncidents.siteId, siteIds.length ? siteIds : [""]) : undefined,
+      ),
+    )
+    .orderBy(desc(siteIncidents.startedAt))
+    .limit(50);
+  return rows.map(({ incident, name }) => ({ ...incident, name }));
 }

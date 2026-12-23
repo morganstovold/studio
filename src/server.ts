@@ -34,7 +34,7 @@ import {
   release,
   runJudging,
 } from "./server/prototypes.server.ts";
-import { siteDeployed } from "./server/sites.server.ts";
+import { siteDeployed, watchDomains } from "./server/sites.server.ts";
 import { webhook } from "./server/stripe.server.ts";
 
 const CORS = {
@@ -420,6 +420,7 @@ export default {
         if (await gmail.connection()) await gmail.sync();
         await retireQuiet();
         await gradeTick();
+        await watchDomains();
       })().catch((error: unknown) => console.error("mail check", error)),
     );
   },

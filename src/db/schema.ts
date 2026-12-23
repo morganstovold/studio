@@ -170,6 +170,10 @@ export const sites = sqliteTable("sites", {
   /** The last deploy to each address, as the site builder reported it. Only its deploy job writes these. */
   previewDeploy: text({ mode: "json" }).$type<SiteDeploy>(),
   liveDeploy: text({ mode: "json" }).$type<SiteDeploy>(),
+  /** The last look at the site's own domain, kept so pages show it at once and a schedule can watch it. */
+  health: text({ mode: "json" }).$type<SiteHealth>(),
+  /** When a live site stopped answering, until it answers again. */
+  downSince: integer(),
   createdAt: created(),
   updatedAt: created(),
 });
@@ -349,6 +353,38 @@ export const invoices = sqliteTable("invoices", {
 });
 
 /** Form messages from every client site. */
+/** Where a problem with a live site lies, which decides who has to fix it. */
+export type ProblemCause = "domain" | "dns" | "proxy" | "certificate" | "hosting" | "cloudflare" | "forward";
+
+export interface SiteProblem {
+  cause: ProblemCause;
+  /** down: visitors cannot reach the site. issue: the site is up and something beside it is broken. */
+  severity: "down" | "issue";
+  /** One plain sentence with the evidence. */
+  detail: string;
+}
+
+export interface SiteHealth {
+  /** The `www` record: right, pointing somewhere else, or not there. */
+  record: "right" | "other" | "none";
+  pointsAt: string | null;
+  /** The site answers at www with a certificate. */
+  up: boolean;
+  /** The address without www sends visitors to www. */
+  forwards: boolean;
+  /** The site has been deployed for this domain. */
+  ready: boolean;
+  /** Who runs the domain's DNS, by its nameservers. */
+  provider: string | null;
+  /** www has addresses but no visible CNAME: a proxy is switched on over the record. */
+  hidden: boolean;
+  at: number;
+  /** Checks in a row that found something wrong with a live site. One miss is not an incident. */
+  misses: number;
+  /** What is wrong right now, when something is. */
+  problem?: SiteProblem | null;
+}
+
 /** Every deploy of a site, from the moment it is asked for: the build history its page shows. */
 export const siteDeploys = sqliteTable(
   "site_deploys",
@@ -372,6 +408,25 @@ export const siteDeploys = sqliteTable(
     endedAt: integer(),
   },
   (t) => [index("site_deploys_site").on(t.siteId, t.startedAt)],
+);
+
+/** Each time a live site had a problem, from the second failed look until it was right again. */
+export const siteIncidents = sqliteTable(
+  "site_incidents",
+  {
+    id: id(),
+    siteId: text()
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    cause: text().$type<ProblemCause>().notNull(),
+    severity: text().$type<"down" | "issue">().notNull(),
+    detail: text().notNull(),
+    /** What Cloudflare's own status page said when it began, if it reported anything. */
+    cloudflare: text(),
+    startedAt: created(),
+    endedAt: integer(),
+  },
+  (t) => [index("site_incidents_site").on(t.siteId, t.startedAt)],
 );
 
 export const submissions = sqliteTable(

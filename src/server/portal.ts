@@ -11,8 +11,8 @@ import { db, firstDeal, log, Problem, profile, readSetting, sha256 } from "./cor
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { visitor } from "./guard.ts";
-import { domainState } from "./sites.server.ts";
-import { checkout, confirm, invoiceQuote, stripeReady } from "./stripe.server.ts";
+import { domainState, incidentHistory, visitors } from "./sites.server.ts";
+import { billingPage, checkout, confirm, invoiceQuote, stripeReady } from "./stripe.server.ts";
 import { madeOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
 
 /**
@@ -100,6 +100,8 @@ export const getPortal = createServerFn({ method: "GET" })
           name: t.sites.name,
           status: t.sites.status,
           domain: t.sites.domain,
+          health: t.sites.health,
+          downSince: t.sites.downSince,
           updatedAt: t.sites.updatedAt,
         })
         .from(t.sites)
@@ -107,6 +109,24 @@ export const getPortal = createServerFn({ method: "GET" })
       approval(c.id),
       deals.declinedNow(c.id),
     ]);
+    // Each time their own domain was updated: the history a client sees. Previews and failures are ours alone.
+    const updates = sites.length
+      ? await d
+          .select({ id: t.siteDeploys.id, at: t.siteDeploys.endedAt, pages: t.siteDeploys.pages })
+          .from(t.siteDeploys)
+          .where(
+            and(
+              inArray(
+                t.siteDeploys.siteId,
+                sites.map((site) => site.id),
+              ),
+              eq(t.siteDeploys.stage, "live"),
+              eq(t.siteDeploys.status, "passed"),
+            ),
+          )
+          .orderBy(desc(t.siteDeploys.startedAt))
+          .limit(12)
+      : [];
     const [me, google, notes] = await Promise.all([
       profile(),
       gmail.connection(),
@@ -139,6 +159,16 @@ export const getPortal = createServerFn({ method: "GET" })
       invoices,
       changes,
       sites,
+      updates,
+      /** Problems their site has had, without our own notes on them. */
+      incidents: (
+        await incidentHistory(
+          sites.map((site) => site.id),
+          90,
+        )
+      ).map(({ id, cause, severity, startedAt, endedAt }) => ({ id, cause, severity, startedAt, endedAt })),
+      /** Stripe holds a customer for them, so its own billing page can be opened. */
+      canManageBilling: !!c.stripeCustomerId && paying,
     };
   });
 
@@ -295,6 +325,26 @@ export const requestChange = createServerFn({ method: "POST" })
     await d.insert(t.changeRequests).values({ companyId: c.id, title, detail: data.text, source: "client page" });
     await log(c.id, "change", `Change requested: ${title}`, null, c.name);
   });
+
+/** Who visited their own site. Only their live address, never the preview. */
+export const siteVisitors = createServerFn({ method: "GET" })
+  .middleware([visitor])
+  .validator(z.object({ token, siteId: z.string().max(60), days: z.number().int().min(1).max(90) }))
+  .handler(async ({ data }) => {
+    const c = await companyOf(data.token);
+    const [site] = await db()
+      .select({ domain: t.sites.domain })
+      .from(t.sites)
+      .where(and(eq(t.sites.id, data.siteId), eq(t.sites.companyId, c.id)));
+    if (!site?.domain) throw new Problem("That site is not on this page.");
+    return visitors(`www.${site.domain}`, data.days);
+  });
+
+/** Opens Stripe's own billing page for them: card, past payments, cancelling. */
+export const manageBilling = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token }))
+  .handler(async ({ data }) => ({ url: await billingPage(await companyOf(data.token)) }));
 
 /**
  * Whether a client's domain is connected yet: the one record they add for `www`, their site answering there, and

@@ -3,10 +3,11 @@ import { Link } from "@tanstack/react-router";
 import { ArrowRight, Globe, MoreHorizontal, Plus } from "lucide-react";
 import { type ReactNode } from "react";
 
-import { ago } from "~/lib/format.ts";
+import { ago, mid } from "~/lib/format.ts";
 import { CHANGE_SIZE, CHANGE_STATUS, SITE_STATUS } from "~/lib/plans.ts";
+import { CAUSES } from "~/lib/portal.ts";
 import { load } from "~/lib/queries.ts";
-import { type getCompany, type listSites, type Table } from "~/server/fns.ts";
+import { type getCompany, type getSitesStatus, type listSites, type Table } from "~/server/fns.ts";
 
 import { MakePrototype, PrototypeRow } from "./prototype.tsx";
 import { useDelete, useSave } from "./records.ts";
@@ -138,7 +139,11 @@ export function SiteCard({ site: s }: { site: Site }) {
       <div className="flex items-center gap-3 border-b border-line px-4 py-3">
         <Globe className="size-4 text-muted" />
         <span className="min-w-0 flex-1 truncate font-medium">{s.name}</span>
-        {s.building ? (
+        {s.downSince ? (
+          <Tag tone="red" dot>
+            Site down
+          </Tag>
+        ) : s.building ? (
           <Tag tone="blue" dot>
             Deploying
           </Tag>
@@ -212,6 +217,65 @@ export function Changes({ changes }: { changes: readonly Change[] }) {
               Delete request
             </MenuItem>
           </Menu>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type Incident = Awaited<ReturnType<typeof getSitesStatus>>["incidents"][number];
+
+const lasted = (from: number, to: number) => {
+  const minutes = Math.max(1, Math.round((to - from) / 60_000));
+  return minutes < 90
+    ? `${minutes} min`
+    : minutes < 2880
+      ? `${Math.round(minutes / 60)} h`
+      : `${Math.round(minutes / 1440)} days`;
+};
+
+/** Problems sites have had: what it was, whose move it is, when and for how long. */
+export function Incidents({ list, named }: { list: Incident[]; named?: boolean }) {
+  return (
+    <ul className="divide-y divide-line">
+      {list.map((one) => (
+        <li key={one.id} className="flex items-start gap-3 py-2.5 text-sm">
+          <span className="w-24 shrink-0 pt-0.5">
+            <Tag tone={one.endedAt ? "gray" : one.severity === "down" ? "red" : "amber"} dot>
+              {one.endedAt ? "Over" : one.severity === "down" ? "Down" : "Issue"}
+            </Tag>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">
+              {named && (
+                <>
+                  <Link
+                    to="/app/sites/$id"
+                    params={{ id: one.siteId }}
+                    search={{ tab: "domain" }}
+                    className="hover:underline"
+                  >
+                    {one.name}
+                  </Link>
+                  {": "}
+                </>
+              )}
+              {CAUSES[one.cause].label}
+            </span>
+            <span className="ml-2 text-xs text-muted">
+              {CAUSES[one.cause].yours ? "Ours to fix" : "Client's domain company"}
+            </span>
+            <span className="block text-muted">{one.detail}</span>
+            {one.cloudflare && <span className="block text-xs text-muted">Cloudflare reported: {one.cloudflare}</span>}
+          </span>
+          <span className="shrink-0 text-right text-xs text-muted">
+            {mid(ago(one.startedAt))}
+            <span className="block">
+              {one.endedAt
+                ? `lasted ${lasted(one.startedAt, one.endedAt)}`
+                : `${lasted(one.startedAt, Date.now())} so far`}
+            </span>
+          </span>
         </li>
       ))}
     </ul>

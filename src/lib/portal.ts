@@ -250,3 +250,48 @@ export const DNS_GENERIC: Omit<DnsGuide, "match" | "signIn"> = {
 
 export const guideFor = (nameservers: readonly string[]) =>
   DNS_GUIDES.find((guide) => nameservers.some((ns) => guide.match.test(ns)));
+
+/** What each kind of problem is called, for you and for the client, and whose move it is. */
+export const CAUSES = {
+  domain: {
+    label: "Domain not resolving",
+    yours: false,
+    client:
+      "Your domain itself has stopped working. It may have expired or been moved. Check with the company you pay for it, or reply to us and we will look with you.",
+  },
+  dns: {
+    label: "DNS record changed",
+    yours: false,
+    client:
+      "A setting at your domain company changed, so your address no longer points at your site. The two records it needs are on the Domain tab. We can fix it with you on a call.",
+  },
+  proxy: {
+    label: "Proxy switched on",
+    yours: false,
+    client:
+      "A proxy or forwarding option was switched on over your www record at your domain company. Turning it off brings the site back.",
+  },
+  certificate: {
+    label: "Certificate",
+    yours: true,
+    client:
+      "The secure certificate for your address needs renewing on our side. We are on it; there is nothing for you to do.",
+  },
+  hosting: {
+    label: "Hosting",
+    yours: true,
+    client: "There is a problem on our side where your site is hosted. We are on it; there is nothing for you to do.",
+  },
+  cloudflare: {
+    label: "Cloudflare outage",
+    yours: true,
+    client:
+      "The network that hosts your site is having a wider outage. Your site returns by itself when it is over; there is nothing for you to do.",
+  },
+  forward: {
+    label: "Bare domain not forwarding",
+    yours: false,
+    client:
+      "Your site is up at its www address, but the address without www no longer sends visitors there. The forwarding setting is on the Domain tab.",
+  },
+} as const;

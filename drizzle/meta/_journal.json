@@ -78,6 +78,20 @@
       "when": 1797998052194,
       "tag": "0010_daffy_black_tom",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798001677623,
+      "tag": "0011_romantic_sue_storm",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798001900575,
+      "tag": "0012_little_jean_grey",
+      "breakpoints": true
     }
   ]
 }

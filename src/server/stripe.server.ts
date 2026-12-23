@@ -40,6 +40,17 @@ async function customer(stripe: Stripe, company: Company): Promise<string> {
   return made.id;
 }
 
+/** Stripe's own page where a paying client changes their card, sees past payments or cancels. */
+export async function billingPage(company: Company): Promise<string> {
+  if (!company.stripeCustomerId) throw new Problem("There is no payment on file to manage yet.");
+  const stripe = await client();
+  const session = await stripe.billingPortal.sessions.create({
+    customer: company.stripeCustomerId,
+    return_url: `${APP_URL()}/portal/${company.portalToken}?tab=billing`,
+  });
+  return session.url;
+}
+
 /** Stripe's own payment page for the price this client signed for: the plan, and the setup fee when there is one. */
 export async function checkout(company: Company, agreed: Terms): Promise<string> {
   const { plan } = agreed;

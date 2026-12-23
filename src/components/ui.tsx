@@ -863,6 +863,43 @@ export function Empty({
 }
 
 /** Grey bars where the content will be. Shown only when loading takes long enough to notice. */
+/** A grey block standing in for something still loading, in the shape of what is coming. */
+export const Skeleton = ({ className }: { className?: string }) => (
+  <span aria-hidden className={cx("block animate-pulse rounded-md bg-hover", className)} />
+);
+
+/** Visitor numbers on their way: two totals, a chart, two lists. */
+export function VisitorsLoading() {
+  return (
+    <output className="block" aria-label="Loading visitor numbers">
+      <span className="grid grid-cols-2 gap-3 sm:max-w-sm">
+        <Skeleton className="h-20 rounded-xl" />
+        <Skeleton className="h-20 rounded-xl" />
+      </span>
+      <span className="mt-6 flex h-32 items-end gap-1">
+        {[40, 65, 30, 80, 55, 70, 45, 90, 60, 35, 75, 50, 85, 41].map((height) => (
+          <span
+            key={height}
+            aria-hidden
+            className="block flex-1 animate-pulse rounded-t-sm bg-hover"
+            style={{ height: `${height}%` }}
+          />
+        ))}
+      </span>
+      <span className="mt-6 grid gap-6 sm:grid-cols-2">
+        {[0, 1].map((column) => (
+          <span key={column} className="block space-y-2.5">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-3.5 w-full" />
+            <Skeleton className="h-3.5 w-4/5" />
+            <Skeleton className="h-3.5 w-3/5" />
+          </span>
+        ))}
+      </span>
+    </output>
+  );
+}
+
 export function Loading() {
   return (
     <output className="block animate-late space-y-3 p-4" aria-label="Loading">

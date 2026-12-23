@@ -69,7 +69,9 @@ import {
   DEPLOY_WAIT,
   deployLog,
   domainState,
+  cloudflareStatus,
   hostnameState,
+  incidentHistory,
   startDeploy,
   visitors,
 } from "./sites.server.ts";
@@ -446,6 +448,7 @@ export const getSite = createServerFn({ method: "GET" })
       .limit(40);
     return {
       site,
+      incidents: await incidentHistory([site.id], 365),
       // A deploy that never reported back is shown as lost, not as running forever.
       deploys: deploys.map((one) => ({
         ...one,
@@ -484,6 +487,11 @@ export const setSiteDomain = createServerFn({ method: "POST" })
     await db().update(t.sites).set({ domain, updatedAt: Date.now() }).where(eq(t.sites.id, data.id));
     return { domain, ...(await startDeploy(data.id, "live")) };
   });
+
+/** How every site is doing: what Cloudflare says now, and each problem over the last thirty days. */
+export const getSitesStatus = createServerFn({ method: "GET" })
+  .middleware([owner])
+  .handler(async () => ({ cloudflare: await cloudflareStatus(), incidents: await incidentHistory() }));
 
 /** One deploy's steps and the end of its log, from GitHub. */
 export const getDeployLog = createServerFn({ method: "GET" })

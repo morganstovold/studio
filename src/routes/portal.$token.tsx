@@ -23,12 +23,13 @@ import {
   Empty,
   Field,
   Input,
-  Loading,
   Segmented,
+  Skeleton,
   problemText,
   Tag,
   Textarea,
   useAct,
+  VisitorsLoading,
 } from "~/components/ui.tsx";
 import { agreementLines } from "~/lib/agreement.ts";
 import { day, money } from "~/lib/format.ts";
@@ -37,6 +38,7 @@ import {
   canDecline,
   HEADLINE,
   ROAD,
+  CAUSES,
   DNS_GENERIC,
   DNS_GUIDES,
   SITES_TARGET,
@@ -53,14 +55,19 @@ import {
   declineDeal,
   getPortal,
   payPlan,
+  manageBilling,
   requestChange,
   signAgreement,
+  siteVisitors,
 } from "~/server/portal.ts";
 
 export const Route = createFileRoute("/portal/$token")({
   ssr: false,
   head: () => ({ meta: [{ name: "robots", content: "noindex, nofollow, noarchive" }] }),
-  validateSearch: z.object({ paid: z.number().optional() }),
+  validateSearch: z.object({
+    paid: z.number().optional(),
+    tab: z.enum(["overview", "visitors", "changes", "billing", "domain"]).optional().catch(undefined),
+  }),
   component: PortalPage,
 });
 
@@ -144,12 +151,13 @@ function PortalPage() {
     );
   }, [paid, paying, token, refetch]);
   if (q.isError) return <Empty title="This page is not available">{problemText(q.error)}</Empty>;
-  if (!q.data) return <Loading />;
+  if (!q.data) return <PortalLoading />;
   const p = q.data;
   const signed = p.agreements.find((a) => a.status === "signed");
   const waiting = p.agreements.find((a) => a.status === "sent");
   const client = p.stage === "building" || p.stage === "live";
   const head = HEADLINE[p.stage];
+  if (p.stage === "live") return <Dashboard token={token} p={p} paid={!!paid} />;
   const open = p.changes.filter((c) => c.status !== "done").length;
   const owed = p.invoices.filter((i) => i.status !== "paid").length;
   const done = stepsDone(p.stage);
@@ -190,7 +198,14 @@ function PortalPage() {
           {p.sites
             .filter((site) => site.domain && site.status !== "paused")
             .map((site) => (
-              <Domain key={site.id} token={token} siteId={site.id} domain={site.domain!} sender={p.sender} />
+              <Domain
+                key={site.id}
+                token={token}
+                siteId={site.id}
+                domain={site.domain!}
+                sender={p.sender}
+                kept={site.health}
+              />
             ))}
           {p.prototype && !client && <Preview token={p.prototype.token} changed={p.prototype.updatedAt} />}
           {p.stage === "design" && <Approve token={token} sender={p.sender} />}
@@ -286,6 +301,533 @@ function PortalPage() {
         <Contact name={p.sender} contact={p.contact} />
       </main>
     </div>
+  );
+}
+
+// ── After launch: the page becomes the client's own dashboard ─────────────────────────────────────
+
+/** The page's own shape while it loads: header, headline, a card, a list. */
+function PortalLoading() {
+  return (
+    <div className="portal min-h-dvh bg-sunken">
+      <output className="mx-auto block max-w-3xl px-4 py-6 sm:py-10" aria-label="Loading your page">
+        <span className="flex justify-between">
+          <Skeleton className="h-5 w-32" />
+          <Skeleton className="h-4 w-40" />
+        </span>
+        <span className="block pt-10 pb-6 sm:pt-14">
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="mt-3 h-9 w-2/3" />
+          <Skeleton className="mt-4 h-4 w-1/2" />
+        </span>
+        <span className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[0, 1, 2, 3].map((tile) => (
+            <Skeleton key={tile} className="h-20 rounded-2xl" />
+          ))}
+        </span>
+        <Skeleton className="mt-4 h-40 rounded-2xl" />
+        <Skeleton className="mt-4 h-24 rounded-2xl" />
+      </output>
+    </div>
+  );
+}
+
+const DASH = [
+  ["overview", "Overview"],
+  ["visitors", "Visitors"],
+  ["changes", "Changes"],
+  ["billing", "Billing"],
+  ["domain", "Domain"],
+] as const;
+type Dash = (typeof DASH)[number][0];
+
+const Tile = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="rounded-2xl bg-raised p-4 shadow-card">
+    <p className="text-xs text-muted">{label}</p>
+    <div className="mt-1 font-serif text-2xl tabular-nums">{children}</div>
+  </div>
+);
+
+function Dashboard({ token, p, paid }: { token: string; p: Portal; paid: boolean }) {
+  const tab: Dash = Route.useSearch().tab ?? "overview";
+  const navigate = Route.useNavigate();
+  const go = (next: Dash) => void navigate({ search: { tab: next }, replace: true });
+  const site = p.sites.find((one) => one.status === "live" && one.domain) ?? p.sites[0];
+  const domain = site?.domain ?? null;
+  const [days, setDays] = useState<"7" | "30" | "90">("30");
+  const seen = useQuery({
+    queryKey: ["portal-visitors", token, site?.id, days],
+    queryFn: () => siteVisitors({ data: { token, siteId: site!.id, days: Number(days) } }),
+    enabled: !!domain,
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+  const total = (key: "views" | "visits") => seen.data?.byDay.reduce((sum, day) => sum + day[key], 0) ?? 0;
+  const open = p.changes.filter((c) => c.status !== "done");
+  const owed = p.invoices.filter((i) => i.status !== "paid").length;
+  const signed = p.agreements.find((a) => a.status === "signed");
+  const terms = signed ? agreed(signed) : null;
+  const billing = useAct(() => manageBilling({ data: { token } }), {
+    after: ({ url }) => {
+      window.location.href = url;
+    },
+  });
+  const now = p.incidents.find((one) => !one.endedAt);
+  const past = p.incidents.filter((one) => one.endedAt);
+  const count = (n: number | undefined) =>
+    seen.isError ? "n/a" : n === undefined ? <Skeleton className="mt-1.5 h-7 w-12" /> : n.toLocaleString();
+  return (
+    <div className="portal min-h-dvh bg-sunken">
+      <main className="mx-auto max-w-3xl px-4 py-6 sm:py-10">
+        <div className="flex items-baseline justify-between gap-4 text-sm">
+          <p className="font-serif text-lg">{p.studio}</p>
+          <p className="truncate text-muted">{p.name}</p>
+        </div>
+        <header className="flex flex-wrap items-end justify-between gap-4 pt-8 pb-6 sm:pt-12">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 text-sm text-muted">
+              <span
+                className={cx(
+                  "size-2 rounded-full",
+                  now ? (now.severity === "down" ? "bg-red-fg" : "bg-amber-fg") : "bg-green-fg",
+                )}
+                aria-hidden
+              />
+              {now
+                ? now.severity === "down"
+                  ? "Your site is not answering right now"
+                  : "Your site is live, with one thing to look at"
+                : "Your site is live"}
+            </p>
+            <h1 className="mt-1 truncate font-serif text-3xl leading-tight sm:text-4xl">
+              {domain ? `www.${domain}` : (site?.name ?? p.name)}
+            </h1>
+          </div>
+          <div className="flex gap-2">
+            <Button onClick={() => go("changes")} icon={<PenLine />}>
+              Ask for a change
+            </Button>
+            {domain && (
+              <ButtonLink newTab look="primary" href={`https://www.${domain}`} icon={<ExternalLink />}>
+                Visit your site
+              </ButtonLink>
+            )}
+          </div>
+        </header>
+        <nav aria-label="Sections" className="flex gap-1 scrollbar-none overflow-x-auto border-b border-line-2">
+          {DASH.map(([name, label]) => (
+            <button
+              key={name}
+              type="button"
+              aria-current={tab === name && "page"}
+              onClick={() => go(name)}
+              className={cx(
+                "-mb-px h-11 border-b-2 px-3 text-sm font-medium whitespace-nowrap",
+                tab === name ? "border-ink text-ink" : "border-transparent text-muted hover:text-ink",
+              )}
+            >
+              {label}
+              {name === "changes" && open.length > 0 && (
+                <span className="ml-1.5 rounded-md bg-hover px-1.5 text-xs tabular-nums">{open.length}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+        <div className="space-y-4 pt-6">
+          {now && (
+            <section
+              className={cx(
+                "rounded-2xl px-5 py-4 text-sm leading-relaxed",
+                now.severity === "down" ? "bg-red-bg text-red-fg" : "bg-amber-bg text-amber-fg",
+              )}
+            >
+              <p className="font-semibold">
+                {now.severity === "down" ? "Your site is not answering right now" : "Something needs a look"}
+              </p>
+              <p className="mt-1">{CAUSES[now.cause].client}</p>
+              <p className="mt-1 text-xs opacity-80">
+                We noticed {day(now.startedAt).replace(/^Today$/, "today")}. This page updates by itself when it is
+                over.
+              </p>
+            </section>
+          )}
+          {paid && (
+            <p className="flex items-center gap-2 rounded-xl bg-green-bg px-4 py-3 text-sm text-green-fg">
+              <Check className="size-4" />
+              Thank you. Your plan is active.
+            </p>
+          )}
+
+          {tab === "overview" && (
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Tile label="Visits, 30 days">{count(seen.data && total("visits"))}</Tile>
+                <Tile label="Page views, 30 days">{count(seen.data && total("views"))}</Tile>
+                <Tile label="Open requests">{open.length}</Tile>
+                <Tile label="Last updated">
+                  {p.updates[0]?.at ? day(p.updates[0].at) : site ? day(site.updatedAt) : "—"}
+                </Tile>
+              </div>
+              {p.note && (
+                <section className="rounded-2xl bg-raised p-5 shadow-card sm:p-6">
+                  <p className="font-serif text-lg leading-relaxed whitespace-pre-line">{p.note}</p>
+                  <p className="mt-3 text-sm text-muted">{p.sender}</p>
+                </section>
+              )}
+              {p.quotes.map((x) => (
+                <Quote key={x.id} token={token} quote={x} />
+              ))}
+              {open.length > 0 && (
+                <Card
+                  title="Changes in progress"
+                  aside={
+                    <button
+                      type="button"
+                      className="text-sm underline underline-offset-2"
+                      onClick={() => go("changes")}
+                    >
+                      See all
+                    </button>
+                  }
+                >
+                  <Requests list={open} />
+                </Card>
+              )}
+              <Card
+                title="Status"
+                aside={
+                  <Tag tone={now ? (now.severity === "down" ? "red" : "amber") : "green"}>
+                    {now ? (now.severity === "down" ? "Down" : "Needs a look") : "No problems"}
+                  </Tag>
+                }
+              >
+                <p className="text-sm leading-relaxed text-ink-2">
+                  {now
+                    ? CAUSES[now.cause].client
+                    : "We check your site and your domain every few minutes. If anything goes wrong it shows here, with what it is and whether you need to do anything."}
+                </p>
+                {past.length > 0 && (
+                  <ul className="mt-4 divide-y divide-line border-t border-line">
+                    {past.slice(0, 5).map((one) => (
+                      <li key={one.id} className="flex items-center gap-3 py-2.5 text-sm">
+                        <Check className="size-4 shrink-0 text-green-fg" />
+                        <span className="flex-1">
+                          {one.severity === "down" ? "Site was not answering" : "A setting needed a look"}: fixed
+                        </span>
+                        <span className="text-muted">{day(one.startedAt)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+              <Card title="Recent updates to your site">
+                {p.updates.length === 0 ? (
+                  <p className="text-sm leading-relaxed text-muted">
+                    Each time we publish a change to your site, it is listed here.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-line">
+                    {p.updates.map((u) => (
+                      <li key={u.id} className="flex items-center gap-3 py-2.5 text-sm">
+                        <Check className="size-4 shrink-0 text-green-fg" />
+                        <span className="flex-1">Site published</span>
+                        {u.pages != null && <span className="text-muted">{u.pages} pages</span>}
+                        <span className="w-24 text-right text-muted">{u.at ? day(u.at) : ""}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+            </>
+          )}
+
+          {tab === "visitors" && (
+            <Card
+              title="Who visited your site"
+              aside={
+                <Segmented
+                  label="Period"
+                  value={days}
+                  onPick={setDays}
+                  options={[
+                    { value: "7", label: "7 days" },
+                    { value: "30", label: "30 days" },
+                    { value: "90", label: "90 days" },
+                  ]}
+                />
+              }
+            >
+              {seen.isError ? (
+                <p className="text-sm leading-relaxed text-muted">
+                  Visitor numbers are not available right now. Nothing is wrong with your site.
+                </p>
+              ) : !seen.data ? (
+                <VisitorsLoading />
+              ) : (
+                <VisitorChart data={seen.data} />
+              )}
+            </Card>
+          )}
+
+          {tab === "changes" && (
+            <>
+              <Ask token={token} client sender={p.sender} />
+              {p.changes.length > 0 && (
+                <Card title="Your requests">
+                  <Requests list={p.changes} />
+                </Card>
+              )}
+            </>
+          )}
+
+          {tab === "billing" && (
+            <>
+              <Card title="Your plan">
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <p className="font-serif text-2xl">
+                      {terms ? `${PLANS[terms.plan].label} plan` : "Managed website"}
+                    </p>
+                    {terms && (
+                      <p className="mt-1 text-sm text-muted">
+                        {money(terms.price)} a {terms.yearly ? "year" : "month"}. Hosting, security updates and small
+                        changes included.
+                      </p>
+                    )}
+                  </div>
+                  {p.canManageBilling && (
+                    <Button busy={billing.isPending} onClick={() => billing.mutate(undefined)} icon={<ExternalLink />}>
+                      Manage billing
+                    </Button>
+                  )}
+                </div>
+                <p className="mt-4 text-sm leading-relaxed text-muted">
+                  {p.canManageBilling
+                    ? "Change your card, see past payments or cancel on Stripe's own page. Card details never touch this page."
+                    : `To change how you pay, reply to ${p.sender}.`}
+                </p>
+              </Card>
+              <Card
+                title="Invoices"
+                aside={
+                  p.invoices.length > 0 && (
+                    <Tag tone={owed ? "amber" : "green"}>{owed ? `${owed} open` : "All paid"}</Tag>
+                  )
+                }
+              >
+                {p.invoices.length === 0 ? (
+                  <p className="text-sm text-muted">
+                    Invoices for extra work appear here. Your plan's payments are on Stripe's page.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-line">
+                    {p.invoices.map((i) => (
+                      <li key={i.id} className="flex items-center gap-3 py-2.5 text-sm">
+                        <span className="flex-1">
+                          {i.url ? (
+                            <a className="underline underline-offset-2" href={i.url} target="_blank" rel="noreferrer">
+                              {i.number ?? "Invoice"}
+                            </a>
+                          ) : (
+                            (i.number ?? "Invoice")
+                          )}
+                          <span className="block text-xs text-muted">{day(i.createdAt)}</span>
+                        </span>
+                        <span className="tabular-nums">{money(i.cents)}</span>
+                        <Tag tone={i.status === "paid" ? "green" : "amber"}>
+                          {i.status === "paid" ? "Paid" : "Open"}
+                        </Tag>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+              {signed && (
+                <section className="overflow-hidden rounded-2xl bg-raised shadow-card">
+                  <Fold
+                    icon={<FileText />}
+                    label="Your signed agreement"
+                    note={signed.signedAt ? `Signed ${day(signed.signedAt)}` : undefined}
+                  >
+                    <p className="text-sm text-muted">Signed by {signed.signerName}</p>
+                    <p className="mt-2 text-sm">
+                      <a href={`/portal/${token}/agreement/${signed.id}`} className="underline underline-offset-2">
+                        Download your signed copy
+                      </a>
+                    </p>
+                    <div className="mt-3 text-sm leading-relaxed whitespace-pre-wrap">
+                      <AgreementText body={signed.body} />
+                    </div>
+                  </Fold>
+                </section>
+              )}
+            </>
+          )}
+
+          {tab === "domain" &&
+            (site && domain ? (
+              <DomainHealth token={token} siteId={site.id} domain={domain} sender={p.sender} kept={site.health} />
+            ) : (
+              <Card title="Your domain">
+                <p className="text-sm text-muted">Your site does not have its own domain yet.</p>
+              </Card>
+            ))}
+        </div>
+        <Contact name={p.sender} contact={p.contact} />
+      </main>
+    </div>
+  );
+}
+
+function Requests({ list }: { list: Portal["changes"] }) {
+  return (
+    <ul className="divide-y divide-line">
+      {list.map((c) => (
+        <li key={c.id} className="flex items-center gap-3 py-2.5 text-sm">
+          <span className="min-w-0 flex-1">
+            {c.title}
+            <span className="block text-xs text-muted">{day(c.createdAt)}</span>
+          </span>
+          <Tag tone={c.status === "done" ? "green" : c.status === "working" ? "amber" : "blue"}>
+            {CHANGE_STATUS[c.status] ?? c.status}
+          </Tag>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type Seen = Awaited<ReturnType<typeof siteVisitors>>;
+type Health = Portal["sites"][number]["health"];
+
+/** 2026-12-23 as Dec 23. */
+const short = (date: string) =>
+  new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+function VisitorChart({ data }: { data: Seen }) {
+  const sum = (key: "views" | "visits") => data.byDay.reduce((n, d) => n + d[key], 0);
+  const most = Math.max(1, ...data.byDay.map((d) => d.views));
+  const list = (title: string, rows: Seen["byPage"], blank: string) => (
+    <div>
+      <h3 className="text-sm font-medium">{title}</h3>
+      <ul className="mt-2 divide-y divide-line text-sm">
+        {rows.map((row) => (
+          <li key={row.key} className="flex justify-between gap-3 py-1.5">
+            <span className="truncate">{row.key || blank}</span>
+            <span className="text-muted tabular-nums">{row.views.toLocaleString()}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+  if (data.byDay.length === 0)
+    return (
+      <p className="text-sm text-muted">Nobody has visited in that time yet. New sites take a few weeks to be found.</p>
+    );
+  return (
+    <>
+      <p className="text-sm text-ink-2">
+        <span className="font-medium text-ink">{sum("visits").toLocaleString()} visits</span> and{" "}
+        <span className="font-medium text-ink">{sum("views").toLocaleString()} page views</span>. People only, counted
+        without cookies.
+      </p>
+      <div className="mt-4 flex h-32 items-end gap-px">
+        <span className="sr-only">Page views by day.</span>
+        {data.byDay.map((d) => (
+          <div
+            key={d.key}
+            title={`${short(d.key)}: ${d.views} page views, ${d.visits} visits`}
+            className="max-w-10 min-w-1 flex-1 rounded-t-sm bg-ink/80 hover:bg-ink"
+            style={{ height: `${Math.max(2, (d.views / most) * 100)}%` }}
+          />
+        ))}
+      </div>
+      <div className="mt-1 flex justify-between text-xs text-muted">
+        <span>{short(data.byDay[0]!.key)}</span>
+        {data.byDay.length > 1 && <span>{short(data.byDay.at(-1)!.key)}</span>}
+      </div>
+      <div className="mt-6 grid gap-6 sm:grid-cols-2">
+        {list("Most viewed pages", data.byPage, "/")}
+        {list("Where visitors came from", data.byReferer, "Typed in, or unknown")}
+      </div>
+    </>
+  );
+}
+
+/** A live client's view of their domain: whether each part still holds, and what the records should be. */
+function DomainHealth({
+  token,
+  siteId,
+  domain,
+  sender,
+  kept,
+}: {
+  token: string;
+  siteId: string;
+  domain: string;
+  sender: string;
+  kept: Health;
+}) {
+  const q = useQuery({
+    queryKey: ["domain", token, siteId],
+    queryFn: () => checkDomain({ data: { token, siteId } }),
+    initialData: kept ?? undefined,
+    initialDataUpdatedAt: kept?.at,
+    staleTime: 5 * 60_000,
+  });
+  const d = q.data;
+  const line = (ok: boolean | undefined, text: string) => (
+    <li className="flex items-center gap-3 py-2.5 text-sm">
+      <span
+        className={cx(
+          "grid size-5 shrink-0 place-items-center rounded-full",
+          ok ? "bg-green-bg text-green-fg" : ok === false ? "bg-amber-bg text-amber-fg" : "bg-hover text-muted",
+        )}
+      >
+        {ok ? <Check className="size-3" /> : ok === false ? "!" : null}
+      </span>
+      {text}
+    </li>
+  );
+  const healthy = !!d?.up && d.forwards && d.record === "right";
+  return (
+    <>
+      <Card
+        title={d ? (healthy ? "Your domain is connected" : "Your domain needs a look") : "Checking your domain"}
+        aside={
+          <Button icon={<RefreshCw />} busy={q.isFetching} onClick={() => void q.refetch()}>
+            Check now
+          </Button>
+        }
+      >
+        <ul className="divide-y divide-line">
+          {line(d && d.record === "right", `www.${domain} points at your site`)}
+          {line(d?.up, "Your site answers there with a secure connection")}
+          {line(d?.forwards, `${domain} without www sends visitors to www`)}
+        </ul>
+        {d && !healthy && (
+          <p className="mt-3 rounded-lg bg-amber-bg px-3 py-2 text-sm leading-relaxed text-amber-fg">
+            Something changed at your domain company. Check the two records below, or reply to {sender} and we will sort
+            it out.
+          </p>
+        )}
+        {q.isError && <p className="mt-3 text-sm text-red-fg">{problemText(q.error)}</p>}
+      </Card>
+      <Card title="Your domain's records">
+        <p className="mb-3 text-sm leading-relaxed text-muted">
+          These two settings at your domain company keep the site connected. You do not need to touch them. Your email
+          is separate and is not affected.
+        </p>
+        <div className="rounded-lg border border-line px-3">
+          <Value label="CNAME www">{SITES_TARGET}</Value>
+          <Value label="Forward">{`https://www.${domain}`}</Value>
+        </div>
+        <p className="mt-4 text-sm leading-relaxed text-muted">
+          Moving to a different domain company, renewing, or want a different domain? Tell {sender} first and the site
+          stays up through the change.
+        </p>
+      </Card>
+    </>
   );
 }
 
@@ -409,10 +951,24 @@ function Steps({ steps }: { steps: readonly string[] }) {
   );
 }
 
-function Domain({ token, siteId, domain, sender }: { token: string; siteId: string; domain: string; sender: string }) {
+function Domain({
+  token,
+  siteId,
+  domain,
+  sender,
+  kept,
+}: {
+  token: string;
+  siteId: string;
+  domain: string;
+  sender: string;
+  kept: Health;
+}) {
   const q = useQuery({
     queryKey: ["domain", token, siteId],
     queryFn: () => checkDomain({ data: { token, siteId } }),
+    initialData: kept ?? undefined,
+    initialDataUpdatedAt: kept?.at,
     // Keeps looking by itself until everything is in place: new records take a few minutes to show.
     refetchInterval: (query) => (query.state.data?.up && query.state.data.forwards ? false : 30_000),
   });
@@ -432,7 +988,13 @@ function Domain({ token, siteId, domain, sender }: { token: string; siteId: stri
         </Button>
       }
     >
-      {done ? (
+      {!d && !q.isError ? (
+        <output className="block space-y-3" aria-label={`Checking ${domain}`}>
+          <Skeleton className="h-4 w-4/5" />
+          <Skeleton className="h-4 w-3/5" />
+          <Skeleton className="h-24 rounded-lg" />
+        </output>
+      ) : done ? (
         <p className="leading-relaxed text-ink-2">
           Your new site answers at www.{domain}, and {domain} sends visitors there. There is nothing more to do.
         </p>
@@ -617,7 +1179,7 @@ function Contact({ name, contact }: { name: string; contact: Portal["contact"] }
         )}
         .
       </p>
-      <p className="mt-1">This page is private to you. Nothing here has to happen on this page.</p>
+      <p className="mt-1">This page is private to you.</p>
     </footer>
   );
 }

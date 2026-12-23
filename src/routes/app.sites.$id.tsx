@@ -23,7 +23,7 @@ import { z } from "zod";
 
 import { useDelete, useSave } from "~/components/records.ts";
 import { Top } from "~/components/shell.tsx";
-import { copy } from "~/components/site.tsx";
+import { copy, Incidents } from "~/components/site.tsx";
 import {
   Avatar,
   Button,
@@ -38,13 +38,15 @@ import {
   Pick,
   problemText,
   Segmented,
+  Skeleton,
   Tag,
   toast,
   Toggle,
+  VisitorsLoading,
 } from "~/components/ui.tsx";
 import { ago, mid } from "~/lib/format.ts";
 import { SITE_STATUS } from "~/lib/plans.ts";
-import { SITES_TARGET } from "~/lib/portal.ts";
+import { CAUSES, SITES_TARGET } from "~/lib/portal.ts";
 import { load } from "~/lib/queries.ts";
 import {
   checkSiteDomain,
@@ -141,7 +143,7 @@ function SitePage() {
         title={s.name}
         trail={
           <>
-            {s.companyId ? (
+            {s.companyId && r.companyName !== s.name ? (
               <Link
                 to="/app/companies/$id"
                 params={{ id: s.companyId }}
@@ -167,7 +169,7 @@ function SitePage() {
       </Top>
       <div className="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto">
         <aside
-          className="w-full shrink-0 border-line max-lg:border-b lg:w-96 lg:overflow-y-auto lg:border-r"
+          className="w-full shrink-0 border-line max-lg:border-b lg:w-80 lg:overflow-y-auto lg:border-r xl:w-96"
           aria-label="Details"
         >
           <div className="px-5 pt-6 pb-5">
@@ -180,10 +182,18 @@ function SitePage() {
             <div
               className={cx(
                 "mt-5 flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm",
-                now ? "bg-blue-bg text-blue-fg" : last?.status === "failed" ? "bg-red-bg text-red-fg" : "bg-sunken",
+                s.downSince || last?.status === "failed"
+                  ? "bg-red-bg text-red-fg"
+                  : now
+                    ? "bg-blue-bg text-blue-fg"
+                    : "bg-sunken",
               )}
             >
-              {now ? (
+              {s.downSince ? (
+                <span>
+                  Down since {mid(ago(s.downSince))}. {s.health?.problem?.detail ?? `www.${s.domain} is not answering.`}
+                </span>
+              ) : now ? (
                 <>
                   <LoaderCircle className="size-4 shrink-0 animate-spin" />
                   <span>
@@ -194,8 +204,13 @@ function SitePage() {
                 </>
               ) : last ? (
                 <span>
-                  Last deploy {STATE[last.status].label.toLowerCase()}, {mid(ago(last.endedAt ?? last.startedAt))} (
-                  {last.stage === "preview" ? "preview" : "own domain"})
+                  {last.stage === "preview" ? "Preview" : "Production"}{" "}
+                  {last.status === "passed"
+                    ? "deployed"
+                    : last.status === "failed"
+                      ? "deploy failed"
+                      : "deploy never reported back"}{" "}
+                  {mid(ago(last.endedAt ?? last.startedAt))}
                 </span>
               ) : (
                 <span className="text-muted">Never deployed from a job Studio heard from.</span>
@@ -424,7 +439,6 @@ function Target({
       <p className="mt-1 text-xs text-muted">{last ? `Deployed ${mid(ago(last.at))}` : "Not deployed yet"}</p>
       <div className="mt-4">
         <Button
-          look="primary"
           icon={going ? <LoaderCircle className="animate-spin" /> : <Rocket />}
           disabled={going || disabled}
           onClick={onDeploy}
@@ -448,7 +462,7 @@ function Deploys({
   const [open, setOpen] = useState<string>();
   const s = r.site;
   const targets = (
-    <div className="grid gap-4 border-b border-line p-5 sm:grid-cols-2">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-4 border-b border-line p-5">
       <Target
         title="Preview"
         about="Where changes are looked at first. Hidden from search engines. Never touches their own domain."
@@ -509,12 +523,12 @@ function Deploys({
               onClick={() => setOpen(open === d.id ? undefined : d.id)}
               className="flex w-full items-center gap-3 px-5 py-3 text-left text-sm hover:bg-sunken"
             >
-              <span className="w-28 shrink-0">
+              <span className="w-24 shrink-0">
                 <Tag tone={STATE[d.status].tone} dot>
                   {STATE[d.status].label}
                 </Tag>
               </span>
-              <span className="w-24 shrink-0 font-medium">{d.stage === "preview" ? "Preview" : "Production"}</span>
+              <span className="w-20 shrink-0 font-medium">{d.stage === "preview" ? "Preview" : "Production"}</span>
               <span className="min-w-0 flex-1 truncate text-muted">
                 {d.status === "passed" && d.pages != null
                   ? `${d.pages} pages${d.url ? ` at ${host(d.url)}` : ""}`
@@ -525,8 +539,8 @@ function Deploys({
                       : "About two minutes"}
               </span>
               {d.scores && <Scores scores={d.scores} />}
-              {d.commit && <span className="font-mono text-xs text-muted max-sm:hidden">{d.commit.slice(0, 7)}</span>}
-              <span className="w-28 shrink-0 text-right text-xs text-muted">
+              {d.commit && <span className="font-mono text-xs text-muted max-xl:hidden">{d.commit.slice(0, 7)}</span>}
+              <span className="shrink-0 text-right text-xs text-muted">
                 {mid(ago(d.startedAt))}
                 {d.endedAt ? `, ${Math.max(1, Math.round((d.endedAt - d.startedAt) / 1000))}s` : ""}
               </span>
@@ -565,7 +579,14 @@ function DeployLog({ deploy: d }: { deploy: Deploy }) {
       ) : log.isError ? (
         <p className="mt-2 text-red-fg">{problemText(log.error)}</p>
       ) : !log.data ? (
-        <p className="mt-2 text-muted">Reading the log from GitHub.</p>
+        <output className="mt-3 block space-y-3" aria-label="Loading the log">
+          <span className="flex gap-4">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-4 w-16" />
+            <Skeleton className="h-4 w-20" />
+          </span>
+          <Skeleton className="h-48 rounded-lg" />
+        </output>
       ) : (
         <>
           <ol className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
@@ -595,7 +616,7 @@ function DeployLog({ deploy: d }: { deploy: Deploy }) {
             ))}
           </ol>
           {log.data.tail && (
-            <pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-ink p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-white/90">
+            <pre className="mt-3 max-h-96 overflow-auto rounded-lg border border-line bg-surface p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-2">
               {log.data.tail}
             </pre>
           )}
@@ -607,16 +628,22 @@ function DeployLog({ deploy: d }: { deploy: Deploy }) {
 
 // ── Domain ────────────────────────────────────────────────────────────────────────────────────────
 
-function Step({ done, children }: { done: boolean | undefined; children: ReactNode }) {
+function Step({ done, busy: looking, children }: { done: boolean | undefined; busy?: boolean; children: ReactNode }) {
   return (
     <li className="flex items-start gap-2.5 py-1.5 text-sm">
       <span
         className={cx(
           "mt-0.5 grid size-4 shrink-0 place-items-center rounded-full",
-          done ? "bg-accent text-white" : "bg-sunken text-muted",
+          done ? "bg-accent text-on-accent" : "bg-hover text-muted",
         )}
       >
-        {done ? <Check className="size-3" /> : done === false ? <X className="size-3" /> : null}
+        {done ? (
+          <Check className="size-3" />
+        ) : done === false ? (
+          <X className="size-3" />
+        ) : looking ? (
+          <LoaderCircle className="size-3 animate-spin" />
+        ) : null}
       </span>
       <span className="min-w-0">{children}</span>
     </li>
@@ -643,7 +670,7 @@ function Domain({ r, running, deploy }: { r: Loaded; running: boolean; deploy: (
     enabled: !!s.domain,
     retry: false,
   });
-  const state = check.data;
+  const state = check.data ?? s.health ?? undefined;
   // The deploy that is live was built for the domain on the record. After a change of domain it is not, yet.
   const current = !!s.domain && !!s.liveDeploy && new URL(s.liveDeploy.url).hostname === `www.${s.domain}`;
   const again = () => {
@@ -691,7 +718,7 @@ function Domain({ r, running, deploy }: { r: Loaded; running: boolean; deploy: (
                   </button>
                 ))}
             </Step>
-            <Step done={cloud.data ? cloud.data.registered : undefined}>
+            <Step done={cloud.data ? cloud.data.registered : undefined} busy={cloud.isFetching}>
               Registered with Cloudflare
               {cloud.data?.registered && (
                 <span className="text-muted">
@@ -708,16 +735,43 @@ function Domain({ r, running, deploy }: { r: Loaded; running: boolean; deploy: (
                   </span>
                 ))}
             </Step>
-            <Step done={state && state.record === "right"}>
+            <Step done={state && state.record === "right"} busy={check.isPending}>
               Their <span className="font-mono text-xs">www</span> record points at us
               {state?.record === "other" && <span className="text-muted"> (now: {state.pointsAt})</span>}
             </Step>
-            <Step done={state?.up}>The site answers at www.{s.domain}</Step>
-            <Step done={state?.forwards}>
+            <Step done={state?.up} busy={check.isPending}>
+              The site answers at www.{s.domain}
+            </Step>
+            <Step done={state?.forwards} busy={check.isPending}>
               {s.domain} without www forwards to https://www.{s.domain}
             </Step>
           </ul>
-          {!state && <p className="mt-1 text-xs text-muted">Press Check now to look at the last three.</p>}
+          <p className="mt-1 text-xs text-muted">
+            {state ? `Checked ${mid(ago(state.at))}. Studio looks again every few minutes.` : "Not checked yet."}
+          </p>
+
+          {state?.problem && (
+            <p
+              className={cx(
+                "mt-3 rounded-lg px-3 py-2 text-sm",
+                state.problem.severity === "down" ? "bg-red-bg text-red-fg" : "bg-amber-bg text-amber-fg",
+              )}
+            >
+              <span className="font-medium">{CAUSES[state.problem.cause].label}.</span> {state.problem.detail}{" "}
+              {CAUSES[state.problem.cause].yours
+                ? "This one is ours to fix."
+                : "This is at the client's domain company."}
+            </p>
+          )}
+
+          <h2 className="mt-6 font-semibold">Problems this site has had</h2>
+          {r.incidents.length === 0 ? (
+            <p className="mt-1 text-sm text-muted">None in the last year.</p>
+          ) : (
+            <div className="mt-1">
+              <Incidents list={r.incidents} />
+            </div>
+          )}
 
           <h2 className="mt-6 font-semibold">What the client does at their domain company</h2>
           <div className="mt-2 overflow-x-auto rounded-xl shadow-card">
@@ -853,7 +907,9 @@ function Visitors({ r }: { r: Loaded }) {
       {seen.isError ? (
         <p className="mt-4 text-sm text-red-fg">{problemText(seen.error)}</p>
       ) : !seen.data ? (
-        <p className="mt-4 text-sm text-muted">Asking Cloudflare.</p>
+        <div className="mt-5">
+          <VisitorsLoading />
+        </div>
       ) : (
         <>
           <p className="mt-1 text-xs text-muted">
@@ -880,7 +936,7 @@ function Visitors({ r }: { r: Loaded }) {
                   <div
                     key={day.key}
                     title={`${day.key}: ${day.views} views, ${day.visits} visits`}
-                    className="min-w-1 flex-1 rounded-t-sm bg-accent/80 hover:bg-accent"
+                    className="max-w-10 min-w-1 flex-1 rounded-t-sm bg-accent/80 hover:bg-accent"
                     style={{ height: `${Math.max(2, (day.views / most) * 100)}%` }}
                   />
                 ))}
