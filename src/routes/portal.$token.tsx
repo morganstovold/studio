@@ -12,7 +12,7 @@ import {
   Receipt,
   RefreshCw,
 } from "lucide-react";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { z } from "zod";
 
 import {
@@ -161,7 +161,7 @@ function PortalPage() {
   const open = p.changes.filter((c) => c.status !== "done").length;
   const owed = p.invoices.filter((i) => i.status !== "paid").length;
   const done = stepsDone(p.stage);
-  // Their real site, once it is built, takes the place of the early one-page design.
+  // What they are shown is their real site, as soon as it has a preview.
   const built = p.sites.find((site) => site.preview && site.status !== "paused")?.preview;
   return (
     <div className="portal min-h-dvh bg-sunken">
@@ -212,11 +212,7 @@ function PortalPage() {
                 kept={site.health}
               />
             ))}
-          {built ? (
-            <Built url={built} client={client} />
-          ) : (
-            p.prototype && !client && <Preview token={p.prototype.token} changed={p.prototype.updatedAt} />
-          )}
+          {built && <Built url={built} client={client} />}
           {p.stage === "design" && <Approve token={token} sender={p.sender} />}
           {p.quotes.map((x) => (
             <Quote key={x.id} token={token} quote={x} />
@@ -226,10 +222,12 @@ function PortalPage() {
             aria-label="Everything else"
             className="overflow-hidden rounded-2xl bg-raised shadow-card empty:hidden"
           >
-            {p.sites.map((site) => (
-              <Site key={site.id} site={site} />
-            ))}
-            {(client || p.prototype || built) && p.stage !== "declined" && (
+            {p.sites
+              .filter((site) => !site.preview)
+              .map((site) => (
+                <Site key={site.id} site={site} />
+              ))}
+            {(client || built) && p.stage !== "declined" && (
               <Fold
                 icon={<PenLine />}
                 label={client ? "Ask for a change" : "Ask a question or request a change"}
@@ -291,18 +289,6 @@ function PortalPage() {
                   <AgreementText body={signed.body} />
                 </div>
               </Fold>
-            )}
-            {p.prototype && client && !built && (
-              <a
-                href={`/c/${p.prototype.token}`}
-                target="_blank"
-                rel="noreferrer"
-                className="flex min-h-12 items-center gap-3 border-b border-line px-5 py-3 text-sm last:border-0 hover:bg-hover"
-              >
-                <Globe className="size-4 shrink-0 text-muted" />
-                <span className="flex-1 font-medium">The first design</span>
-                <ExternalLink className="size-4 text-muted" />
-              </a>
             )}
           </section>
           {canDecline(p.stage) && <Decline token={token} sender={p.sender} />}
@@ -1147,7 +1133,7 @@ function Approve({ token, sender }: { token: string; sender: string }) {
     done: "Thank you. We will be in touch about your plan.",
   });
   return (
-    <Card title="Happy with the design?">
+    <Card title="Happy with your new site?">
       <p className="leading-relaxed text-ink-2">
         If it looks right, say so and {sender} will go over the plan and the price with you. It does not commit you to
         anything. If something is off, tell us below and we will rework it first.
@@ -1182,7 +1168,7 @@ function Approve({ token, sender }: { token: string; sender: string }) {
           busy={approve.isPending}
           onClick={() => approve.mutate(undefined)}
         >
-          The design looks good
+          It looks right
         </Button>
       </div>
     </Card>
@@ -1244,72 +1230,6 @@ function Contact({ name, contact }: { name: string; contact: Portal["contact"] }
       </p>
       <p className="mt-1">This page is private to you.</p>
     </footer>
-  );
-}
-
-const SCREENS = [
-  { value: "large", label: "Computer" },
-  { value: "phone", label: "Phone" },
-] as const;
-/** A computer screen is drawn at this width and shrunk to fit, so they see the real layout and not a squeezed one. */
-const LARGE = 1280;
-const PHONE = 390;
-
-/** The design itself, on the page, as it looks on a computer and on a phone. */
-function Preview({ token, changed }: { token: string; changed: number }) {
-  // Until they choose, a phone shows the phone view and anything wider shows the computer view.
-  const [chosen, setScreen] = useState<(typeof SCREENS)[number]["value"] | null>(null);
-  const [room, setRoom] = useState(0);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const watch = new ResizeObserver(() => setRoom(el.clientWidth));
-    watch.observe(el);
-    setRoom(el.clientWidth);
-    return () => watch.disconnect();
-  }, []);
-  const screen = chosen ?? (room > 0 && room < 560 ? "phone" : "large");
-  const href = `/c/${token}`;
-  const width = screen === "large" ? LARGE : Math.min(PHONE, room || PHONE);
-  const scale = screen === "large" && room ? Math.min(1, room / LARGE) : 1;
-  // Tall enough to show a first screen and invite scrolling, without swallowing the page.
-  const height = screen === "large" ? Math.round(Math.max(360, Math.min(640, room * 0.62))) : 640;
-  return (
-    <section className="overflow-hidden rounded-2xl bg-raised shadow-card">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
-        <div>
-          <h2 className="text-base font-semibold">The design</h2>
-          <p className="text-xs text-muted">
-            Updated {day(changed).replace(/^Today$/, "today")}. Scroll inside it to see the whole page.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Segmented label="Screen size" value={screen} options={SCREENS} onPick={setScreen} />
-          <ButtonLink newTab look="primary" href={href} icon={<ExternalLink />}>
-            Open full size
-          </ButtonLink>
-        </div>
-      </div>
-      <div ref={box} className="flex justify-center bg-hover" style={{ height }}>
-        {room > 0 && (
-          <iframe
-            key={screen}
-            src={href}
-            title="Your design"
-            className={cx("origin-top-left bg-white", screen === "phone" && "shadow-card")}
-            style={{
-              width,
-              height: height / scale,
-              transform: scale < 1 ? `scale(${scale})` : undefined,
-              // A shrunk frame still takes its full width in the layout, so it is pulled back to what shows.
-              marginRight: scale < 1 ? width * (scale - 1) : undefined,
-              marginBottom: scale < 1 ? (height / scale) * (scale - 1) : undefined,
-            }}
-          />
-        )}
-      </div>
-    </section>
   );
 }
 
@@ -1514,7 +1434,7 @@ function Quote({ token, quote: q }: { token: string; quote: Portal["quotes"][num
 function Ask({ token, client, sender }: { token: string; client: boolean; sender: string }) {
   const [text, setText] = useState("");
   const ask = useAct(() => requestChange({ data: { token, text } }), {
-    done: client ? "Sent. We will take it from here." : "Sent. Thank you, we will rework the design.",
+    done: client ? "Sent. We will take it from here." : "Sent. Thank you, we will make that change.",
     after: () => setText(""),
   });
   return (

@@ -67,7 +67,7 @@ interface Event {
   readonly createdAt: number;
 }
 
-export function Timeline({ events }: { events: readonly Event[] }) {
+export function Timeline({ events, onRemove }: { events: readonly Event[]; onRemove?: (id: string) => void }) {
   let month = "";
   return (
     <ol className="relative">
@@ -79,7 +79,7 @@ export function Timeline({ events }: { events: readonly Event[] }) {
         return (
           <li key={e.id}>
             {first && <p className="relative bg-surface pt-3 pb-2 text-xs font-medium text-muted">{name}</p>}
-            <div className="relative flex gap-3 py-2">
+            <div className="group relative flex gap-3 py-2">
               <EventIcon kind={e.kind} />
               <div className="min-w-0 flex-1 pt-0.5">
                 <p className="text-sm">
@@ -93,6 +93,17 @@ export function Timeline({ events }: { events: readonly Event[] }) {
                   <p className="mt-0.5 line-clamp-3 text-sm break-words whitespace-pre-line text-ink-2">{e.detail}</p>
                 )}
               </div>
+              {onRemove && (
+                <button
+                  type="button"
+                  aria-label={`Remove from activity: ${e.title}`}
+                  title="Remove from activity"
+                  onClick={() => onRemove(e.id)}
+                  className="mt-0.5 size-6 shrink-0 rounded text-muted opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
+                >
+                  ×
+                </button>
+              )}
             </div>
           </li>
         );

@@ -25,8 +25,6 @@ import { Route as AppTasksRouteImport } from './routes/app.tasks'
 import { Route as PortalTokenRouteImport } from './routes/portal.$token'
 import { Route as AppCompaniesIndexRouteImport } from './routes/app.companies.index'
 import { Route as AppCompaniesIdRouteImport } from './routes/app.companies.$id'
-import { Route as AppPrototypesIndexRouteImport } from './routes/app.prototypes.index'
-import { Route as AppPrototypesIdRouteImport } from './routes/app.prototypes.$id'
 import { Route as AppSitesIndexRouteImport } from './routes/app.sites.index'
 import { Route as AppSitesIdRouteImport } from './routes/app.sites.$id'
 
@@ -110,16 +108,6 @@ const AppCompaniesIdRoute = AppCompaniesIdRouteImport.update({
   path: '/companies/$id',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPrototypesIndexRoute = AppPrototypesIndexRouteImport.update({
-  id: '/prototypes/',
-  path: '/prototypes/',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppPrototypesIdRoute = AppPrototypesIdRouteImport.update({
-  id: '/prototypes/$id',
-  path: '/prototypes/$id',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppSitesIndexRoute = AppSitesIndexRouteImport.update({
   id: '/sites/',
   path: '/sites/',
@@ -147,10 +135,8 @@ export interface FileRoutesByFullPath {
   '/portal/$token': typeof PortalTokenRoute
   '/app/': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
-  '/app/prototypes/$id': typeof AppPrototypesIdRoute
   '/app/sites/$id': typeof AppSitesIdRoute
   '/app/companies/': typeof AppCompaniesIndexRoute
-  '/app/prototypes/': typeof AppPrototypesIndexRoute
   '/app/sites/': typeof AppSitesIndexRoute
 }
 export interface FileRoutesByTo {
@@ -168,10 +154,8 @@ export interface FileRoutesByTo {
   '/portal/$token': typeof PortalTokenRoute
   '/app': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
-  '/app/prototypes/$id': typeof AppPrototypesIdRoute
   '/app/sites/$id': typeof AppSitesIdRoute
   '/app/companies': typeof AppCompaniesIndexRoute
-  '/app/prototypes': typeof AppPrototypesIndexRoute
   '/app/sites': typeof AppSitesIndexRoute
 }
 export interface FileRoutesById {
@@ -191,10 +175,8 @@ export interface FileRoutesById {
   '/portal/$token': typeof PortalTokenRoute
   '/app/': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
-  '/app/prototypes/$id': typeof AppPrototypesIdRoute
   '/app/sites/$id': typeof AppSitesIdRoute
   '/app/companies/': typeof AppCompaniesIndexRoute
-  '/app/prototypes/': typeof AppPrototypesIndexRoute
   '/app/sites/': typeof AppSitesIndexRoute
 }
 export interface FileRouteTypes {
@@ -215,10 +197,8 @@ export interface FileRouteTypes {
     | '/portal/$token'
     | '/app/'
     | '/app/companies/$id'
-    | '/app/prototypes/$id'
     | '/app/sites/$id'
     | '/app/companies/'
-    | '/app/prototypes/'
     | '/app/sites/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -236,10 +216,8 @@ export interface FileRouteTypes {
     | '/portal/$token'
     | '/app'
     | '/app/companies/$id'
-    | '/app/prototypes/$id'
     | '/app/sites/$id'
     | '/app/companies'
-    | '/app/prototypes'
     | '/app/sites'
   id:
     | '__root__'
@@ -258,10 +236,8 @@ export interface FileRouteTypes {
     | '/portal/$token'
     | '/app/'
     | '/app/companies/$id'
-    | '/app/prototypes/$id'
     | '/app/sites/$id'
     | '/app/companies/'
-    | '/app/prototypes/'
     | '/app/sites/'
   fileRoutesById: FileRoutesById
 }
@@ -386,20 +362,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCompaniesIdRouteImport
       parentRoute: typeof AppRoute
     }
-    '/app/prototypes/': {
-      id: '/app/prototypes/'
-      path: '/prototypes'
-      fullPath: '/app/prototypes/'
-      preLoaderRoute: typeof AppPrototypesIndexRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/prototypes/$id': {
-      id: '/app/prototypes/$id'
-      path: '/prototypes/$id'
-      fullPath: '/app/prototypes/$id'
-      preLoaderRoute: typeof AppPrototypesIdRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/app/sites/': {
       id: '/app/sites/'
       path: '/sites'
@@ -429,10 +391,8 @@ interface AppRouteChildren {
   AppTasksRoute: typeof AppTasksRoute
   AppIndexRoute: typeof AppIndexRoute
   AppCompaniesIdRoute: typeof AppCompaniesIdRoute
-  AppPrototypesIdRoute: typeof AppPrototypesIdRoute
   AppSitesIdRoute: typeof AppSitesIdRoute
   AppCompaniesIndexRoute: typeof AppCompaniesIndexRoute
-  AppPrototypesIndexRoute: typeof AppPrototypesIndexRoute
   AppSitesIndexRoute: typeof AppSitesIndexRoute
 }
 
@@ -448,10 +408,8 @@ const AppRouteChildren: AppRouteChildren = {
   AppTasksRoute: AppTasksRoute,
   AppIndexRoute: AppIndexRoute,
   AppCompaniesIdRoute: AppCompaniesIdRoute,
-  AppPrototypesIdRoute: AppPrototypesIdRoute,
   AppSitesIdRoute: AppSitesIdRoute,
   AppCompaniesIndexRoute: AppCompaniesIndexRoute,
-  AppPrototypesIndexRoute: AppPrototypesIndexRoute,
   AppSitesIndexRoute: AppSitesIndexRoute,
 }
 

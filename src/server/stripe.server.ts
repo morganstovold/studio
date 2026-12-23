@@ -4,7 +4,7 @@ import { Stripe } from "stripe";
 import { companies, deals, invoices, quotes, tasks } from "../db/schema.ts";
 import { PLANS, type Terms } from "../lib/plans.ts";
 import { credential, has, isLive } from "./connections.server.ts";
-import { APP_URL, db, firstDeal, found, log, Problem } from "./core.server.ts";
+import { APP_URL, db, firstDeal, found, log, Problem, settleTasks } from "./core.server.ts";
 
 export const stripeReady = () => has("stripe");
 export const stripeLive = async () => isLive(await credential("stripe"));
@@ -236,6 +236,7 @@ async function subscribed(sent: Pick<Stripe.Subscription, "id" | "metadata">): P
         .set({ outreach: "replied", nextTouchAt: null })
         .where(and(eq(companies.id, companyId), inArray(companies.outreach, ["queued", "contacted"])));
       await log(companyId, "paid", "Subscription started", plan, "Stripe");
+      await settleTasks(companyId, "Talk plan and price with ", `${before.name} signed.`);
       await d.insert(tasks).values({
         companyId,
         title: `${before.name} is paying. Finish their site and put it on their domain`,

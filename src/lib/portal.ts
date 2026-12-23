@@ -2,9 +2,9 @@
 export type Stage = "declined" | "waiting" | "design" | "price" | "agreement" | "payment" | "building" | "live";
 
 export interface Standing {
-  /** There is something for them to look at: the early one-page design, or the preview of their built site. */
-  readonly prototype: boolean;
-  /** They have said the design looks good. */
+  /** There is something for them to look at: the site built for them has a preview. */
+  readonly preview: boolean;
+  /** They have said the site looks right. */
   readonly approved: boolean;
   /** An agreement is waiting for their signature. */
   readonly sent: boolean;
@@ -23,13 +23,17 @@ export function stageOf(s: Standing): Stage {
   // A no only counts before they have signed. After that it is a conversation, not a button.
   if (s.declined) return "declined";
   if (s.sent) return "agreement";
-  if (s.prototype) return s.approved ? "price" : "design";
+  if (s.preview) return s.approved ? "price" : "design";
   return "waiting";
 }
 
-/** The road from a first design to a live site, in the order it happens. Agreement always comes before payment. */
+/** The road from a first look at their new site to a live one, in the order it happens. Agreement always comes before payment. */
 export const ROAD = [
-  { key: "design", label: "Design", about: "A first design of your new site, made from your current one." },
+  {
+    key: "design",
+    label: "Your new site",
+    about: "Your new site, built from your current one, for you to look through.",
+  },
   {
     key: "price",
     label: "Plan and price",
@@ -37,7 +41,7 @@ export const ROAD = [
   },
   { key: "agreement", label: "Agreement", about: "A short agreement in plain words. You sign by typing your name." },
   { key: "payment", label: "Payment", about: "You start your plan with a card, through Stripe." },
-  { key: "building", label: "Build", about: "We build the full site and you check it before anyone sees it." },
+  { key: "building", label: "Finishing", about: "We make your changes and get your site ready for your address." },
   { key: "live", label: "Launch", about: "Your site goes live at your own address." },
 ] as const;
 
@@ -57,11 +61,11 @@ export const HEADLINE: Record<Stage, { readonly title: string; readonly next: st
   },
   waiting: {
     title: "We are preparing something for you",
-    next: "When there is a design to look at, it appears on this page.",
+    next: "When your new site is ready to look at, it appears on this page.",
   },
   design: {
-    title: "A first design of your new website",
-    next: "Look it over, then tell us what you would change. Nothing is final and nothing is owed.",
+    title: "Your new site is ready to look at",
+    next: "Open it below, look through it, then tell us what you would change. Nothing is final and nothing is owed.",
   },
   price: {
     title: "Glad you like it. Next, your plan and price",
@@ -72,12 +76,12 @@ export const HEADLINE: Record<Stage, { readonly title: string; readonly next: st
     next: "Read it below and sign by typing your name. Payment comes after, never before.",
   },
   payment: {
-    title: "One step left: start your plan",
-    next: "Your agreement is signed. Once your plan starts, we begin building.",
+    title: "Next: start your plan",
+    next: "Your agreement is signed. Once your plan starts, we finish your site and put it on your address.",
   },
   building: {
-    title: "We are building your site",
-    next: "You will see it here before anyone else does. Send us anything you want on it.",
+    title: "We are finishing your site",
+    next: "Look through it below and send us anything to change. Then we put it on your own address.",
   },
   live: {
     title: "Your site is live",
@@ -85,12 +89,11 @@ export const HEADLINE: Record<Stage, { readonly title: string; readonly next: st
   },
 };
 
-/** Things a client can say they are interested in when they approve a design. Asking costs nothing and sets no price. */
+/** Things a client can say they are interested in when they say the site looks right. Asking costs nothing and sets no price. */
 export const WANTS = [
-  { key: "pages", label: "More pages", about: "Separate pages for services, about, contact and so on" },
   { key: "blog", label: "News or a blog", about: "A place to post updates yourself. Part of the Managed plan" },
   { key: "gallery", label: "A photo gallery", about: "More of your own photos, in one place. Can be part of any plan" },
-  { key: "form", label: "A contact form", about: "Messages from the site sent to your email" },
+  { key: "form", label: "Messages by email", about: "A copy of every message sent through your site, in your inbox" },
   {
     key: "editing",
     label: "Editing it myself",

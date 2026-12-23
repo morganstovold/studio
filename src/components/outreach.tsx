@@ -1,15 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 
 import { ago, day, mid } from "~/lib/format.ts";
 import { load } from "~/lib/queries.ts";
 import { score } from "~/lib/score.ts";
-import { logTouch, setOutreach, setPrototype } from "~/server/fns.ts";
+import { logTouch, setOutreach } from "~/server/fns.ts";
 
 import { type Lead, LeadFacts, Score } from "./lead.tsx";
-import { MakePrototype, type Prototype, PrototypeJudged, PrototypeState } from "./prototype.tsx";
-import { Button, Field, Modal, Tag, Textarea, toast, useAct } from "./ui.tsx";
+import { Button, Field, Modal, Tag, Textarea, useAct } from "./ui.tsx";
 
 /** Where winning one company stands, taken from the company itself. `id` is the company's. */
 export interface Winning {
@@ -95,21 +93,15 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
 const ACTION = "text-accent hover:underline disabled:opacity-50";
 
 /**
- * Where winning this company stands, as a few quiet rows beside its details: what is due, the design, and whether
- * they can open it. The email is written under Emails; calls and visits are logged from the page's menu.
+ * Where winning this company stands, as a few quiet rows beside its details: what is due, and the preview of the
+ * site built for them. The email is written under Emails; calls and visits are logged from the page's menu.
  */
-export function OutreachSide({ lead, designs }: { lead: Winning; designs: readonly Prototype[] }) {
+export function OutreachSide({ lead, preview }: { lead: Winning; preview: string | null }) {
   const aside = setAside(lead);
   const due = !aside && isDue(lead);
   const back = useAct(() => setOutreach({ data: { companyId: lead.id, state: "queued" } }), {
     done: "Back in outreach",
   });
-  // The one being shown to them, or failing that the newest.
-  const p = designs.find((one) => one.sharedVersion !== null && one.expiresAt > Date.now()) ?? designs[0];
-  const share = useAct((version: number) => setPrototype({ data: { id: p!.id, action: "share", version } }), {
-    after: () => toast("Shared. The email now links to it."),
-  });
-  const live = !!p && p.sharedVersion !== null && p.expiresAt > Date.now();
   const when =
     !due && lead.nextTouchAt
       ? `${lead.touches >= 3 ? "Set aside" : "Comes back up"} ${mid(day(lead.nextTouchAt))}`
@@ -139,53 +131,15 @@ export function OutreachSide({ lead, designs }: { lead: Winning; designs: readon
         )}
       </Row>
       {when && <Row label={due ? "Last contact" : "Until"}>{when}</Row>}
-      <Row label="Design">
-        {p?.newest ? (
-          <>
-            <Link to="/app/prototypes/$id" params={{ id: p.id }} className="hover:underline">
-              Version {p.newest}
-            </Link>
-            <PrototypeState p={p} />
-          </>
-        ) : p ? (
-          <Link to="/app/prototypes/$id" params={{ id: p.id }} className={ACTION}>
-            Not finished, open it
-          </Link>
+      <Row label="Preview">
+        {preview ? (
+          <a href={preview} target="_blank" rel="noreferrer" className="truncate hover:underline">
+            {new URL(preview).host}
+          </a>
         ) : (
-          <>
-            <span className="text-muted">None yet</span>
-            <MakePrototype look="ghost" from={{ companyId: lead.id }}>
-              Make one
-            </MakePrototype>
-          </>
+          <span className="text-muted">Not built yet</span>
         )}
       </Row>
-      {p?.newest && (
-        <>
-          <Row label="Judging">
-            <PrototypeJudged p={p} />
-          </Row>
-          <Row label="Preview">
-            {live ? (
-              <a href={`/c/${p.token}`} target="_blank" rel="noreferrer" className="hover:underline">
-                They can open version {p.sharedVersion}
-              </a>
-            ) : (
-              <span className="text-muted">Only you can see it</span>
-            )}
-            {(!live || p.sharedVersion !== p.newest) && (
-              <button
-                type="button"
-                className={ACTION}
-                disabled={share.isPending}
-                onClick={() => share.mutate(p.newest!)}
-              >
-                Share version {p.newest}
-              </button>
-            )}
-          </Row>
-        </>
-      )}
     </>
   );
 }

@@ -4,7 +4,7 @@
  *   bun run dev      # everything runs on this machine: local database, local files
  *   bun run deploy   # checks, then deploys the `prod` stage to studio.morgannstovold.com
  *
- * One app, two addresses. studio.morgannstovold.com is the dashboard, client pages and prototypes.
+ * One app, two addresses. studio.morgannstovold.com is the dashboard and the client pages.
  * With SITE_DOMAIN=morgannstovold.com in .env the same app also answers there with the public page
  * and its enquiry form. Leave it out until that address has been released by whatever serves it now.
  *
@@ -24,13 +24,12 @@ const APP_DOMAIN = "studio.morgannstovold.com";
 
 /**
  * The whole studio address asks for sign-in, except what clients and outside services must reach:
- * client pages, prototype links, contact forms, Stripe's payment updates, and the files those pages
- * load. The app still checks sign-in itself on every private request, so leaving `/_serverFn` open
- * here does not open the CRM. The public address has no sign-in; the app answers only its page there.
+ * client pages, contact forms, Stripe's payment updates, and the files those pages load. The app still
+ * checks sign-in itself on every private request, so leaving `/_serverFn` open here does not open the CRM.
+ * The public address has no sign-in; the app answers only its page there.
  */
 const OPEN_PATHS = [
   "/portal/*",
-  "/c/*",
   "/api/submissions/*",
   "/api/stripe/*",
   // The site builder's deploy job. Each address checks SITES_KEY itself.
@@ -138,10 +137,6 @@ export const App = Cloudflare.Website.Vite(
         DB,
         FILES: Files,
         GRADING: Grading,
-        // Makes a prototype from start to finish, whether or not a window is open. See `PrototypeBuild`.
-        BUILDS: Cloudflare.Workflow("PrototypeBuild", { className: "PrototypeBuild" }),
-        // Draws a prototype so Claude can look at it. A real browser, also when running on this machine.
-        BROWSER: Cloudflare.Browser("BROWSER"),
         SECRET_KEY: SecretKey,
         // Who may use the CRM: the developer locally, Cloudflare Access when deployed, otherwise nobody.
         AUTH: dev

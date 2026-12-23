@@ -354,3 +354,55 @@ export function contactsIn(html: string): { email?: string; phone?: string } {
     ...(phone ? { phone: phone.replace(/%20/g, " ").trim() } : {}),
   };
 }
+
+const attribute = (tag: string, name: string) =>
+  new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i")
+    .exec(tag)
+    ?.slice(1)
+    .find((v) => v !== undefined);
+const absolute = (url: string | undefined, base: string) => {
+  try {
+    const full = new URL((url ?? "").replaceAll("&amp;", "&").trim(), base);
+    return /^https?:$/.test(full.protocol) ? full : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+// "index.html" is the front page again under another name.
+const plain = (path: string) => path.replace(/\/(index|default|home)\.(html?|php|aspx?)$/i, "/");
+
+/** The inner pages that say the most about an organization, best first. */
+export function pagesWorthReading(html: string, base: string, most = 5): string[] {
+  const home = new URL(base);
+  const found = new Map<string, number>();
+  const ORDER =
+    /(about|who-we|our-story|history)|(service|what-we|program|product|menu|practice|treatment|class|capabilit)|(team|staff|doctor|people)|(testimonial|review|project|gallery|portfolio)|(contact|location|hours|visit)/i;
+  for (const [tag, says] of [...html.matchAll(/<(?:a|frame|area)\b[^>]*>(?:([\s\S]*?)<\/a>)?/gi)].map(
+    (m) => [m[0].slice(0, 600), m[1] ?? ""] as const,
+  )) {
+    const url = absolute(attribute(tag, "href") ?? attribute(tag, "src"), base);
+    if (!url || url.hostname.replace(/^www\./, "") !== home.hostname.replace(/^www\./, "")) continue;
+    if (
+      /\.(pdf|jpe?g|png|gif|docx?|zip|mp4|ics)$/i.test(url.pathname) ||
+      /login|cart|checkout|privacy|terms/i.test(url.pathname)
+    )
+      continue;
+    url.hash = "";
+    if (plain(url.pathname) === plain(home.pathname) && url.search === home.search) continue;
+    const group = ORDER.exec(`${url.pathname} ${pageText(says)}`);
+    const rank = /<frame/i.test(tag) ? 0 : group ? group.slice(1).findIndex(Boolean) + 1 : 9;
+    if (!found.has(url.href) || found.get(url.href)! > rank) found.set(url.href, rank);
+  }
+  // One of each kind first, so five services pages do not crowd out the story and the contact details.
+  const seen = new Map<number, number>();
+  return [...found]
+    .map(([url, rank]) => {
+      const nth = seen.get(rank) ?? 0;
+      seen.set(rank, nth + 1);
+      return { url, at: rank + nth * 10 };
+    })
+    .toSorted((a, b) => a.at - b.at)
+    .slice(0, most)
+    .map((p) => p.url);
+}

@@ -65,8 +65,8 @@ export async function decline(company: typeof t.companies.$inferSelect, reason: 
 }
 
 /**
- * You end a deal. Everything waiting on them is taken back, their page and the shared design stop working, and
- * unsent drafts are deleted. The company, its notes, its prototype and its history stay.
+ * You end a deal. Everything waiting on them is taken back, their page stops working, and unsent drafts are
+ * deleted. The company, its notes, its sites and its history stay.
  */
 export async function close(companyId: string, reason: string) {
   const d = db();
@@ -77,7 +77,6 @@ export async function close(companyId: string, reason: string) {
   await takeBack(companyId, true);
   await d.delete(t.agreements).where(and(eq(t.agreements.companyId, companyId), eq(t.agreements.status, "draft")));
   await d.delete(t.quotes).where(and(eq(t.quotes.companyId, companyId), eq(t.quotes.status, "draft")));
-  await d.update(t.prototypes).set({ sharedVersion: null }).where(eq(t.prototypes.companyId, companyId));
   await d.update(t.companies).set({ portalToken: null }).where(eq(t.companies.id, companyId));
   const { [companyId]: _note, ...notes } = (await readSetting<Record<string, string>>("portalNotes")) ?? {};
   await writeSetting("portalNotes", notes);

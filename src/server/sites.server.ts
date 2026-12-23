@@ -20,7 +20,7 @@ import {
   tasks,
 } from "../db/schema.ts";
 import { guideFor, SITES_TARGET } from "../lib/portal.ts";
-import { db, log, Problem } from "./core.server.ts";
+import { db, log, Problem, settleTasks } from "./core.server.ts";
 
 const text = (body: string, status: number) => new Response(body, { status });
 const key = () => (env as { SITES_KEY?: string }).SITES_KEY ?? "";
@@ -250,8 +250,17 @@ export async function domainState(siteId: string) {
       .set({ status: "live" })
       .where(and(eq(sites.id, siteId), ne(sites.status, "live")))
       .returning({ id: sites.id });
-    if (turned.length)
+    if (turned.length) {
       await log(site.companyId, "site", `Site went live: ${site.name}`, `Answering at https://${www}/`, "Domain check");
+      // The reminder to finish and launch is done once the site answers at their address.
+      if (site.companyId) {
+        const [owner] = await db()
+          .select({ name: companies.name })
+          .from(companies)
+          .where(eq(companies.id, site.companyId));
+        if (owner) await settleTasks(site.companyId, `${owner.name} is paying.`);
+      }
+    }
   }
 
   // Only a site that is live can have a problem: before that, an unfinished connection is just unfinished.
@@ -424,6 +433,37 @@ export function bareDomain(typed: string): string {
   return name;
 }
 
+/**
+ * Takes a site off its own domain: the live site and its www address come down at Cloudflare, and the record goes
+ * back to a preview. What the site was on that domain (its deploys there, its checks, its problems) goes with it,
+ * since none of it says anything about the site now.
+ */
+export async function removeDomain(siteId: string): Promise<{ domain: string }> {
+  const [site] = await db().select().from(sites).where(eq(sites.id, siteId));
+  if (!site?.domain) throw new Problem("This site has no domain to remove.");
+  const domain = site.domain;
+  // Nothing was ever put up for a domain that was only typed, so there is nothing to take down.
+  if (site.liveDeploy || (await hostnameState(domain).catch(() => null))?.registered)
+    await startDeploy(siteId, "live", "remove");
+  await db()
+    .delete(siteDeploys)
+    .where(and(eq(siteDeploys.siteId, siteId), eq(siteDeploys.stage, "live")));
+  await db().delete(siteIncidents).where(eq(siteIncidents.siteId, siteId));
+  await db()
+    .update(sites)
+    .set({
+      domain: null,
+      liveDeploy: null,
+      health: null,
+      downSince: null,
+      status: site.status === "live" ? "review" : site.status,
+      updatedAt: Date.now(),
+    })
+    .where(eq(sites.id, siteId));
+  await log(site.companyId, "site", `Domain removed: ${site.name}`, `Was www.${domain}`, "Studio");
+  return { domain };
+}
+
 /** Whether Studio holds what it needs to start a deploy. */
 export const canDeploy = () => !!(env as { SITES_GITHUB_TOKEN?: string }).SITES_GITHUB_TOKEN;
 
@@ -431,7 +471,11 @@ export const canDeploy = () => !!(env as { SITES_GITHUB_TOKEN?: string }).SITES_
  * Starts the sites repository's deploy job for one site. A live deploy is built for the domain on the site's
  * record, which is the only place a client's domain is kept. The job tells Studio when it is done (siteDeployed).
  */
-export async function startDeploy(siteId: string, stage: "preview" | "live"): Promise<{ runs: string }> {
+export async function startDeploy(
+  siteId: string,
+  stage: "preview" | "live",
+  action: "deploy" | "remove" = "deploy",
+): Promise<{ runs: string }> {
   const { SITES_GITHUB_TOKEN: token, SITES_REPO: repo } = env as { SITES_GITHUB_TOKEN?: string; SITES_REPO?: string };
   if (!token || !repo)
     throw new Problem("Studio has no GitHub token here. It is captured when Studio is deployed to production.");
@@ -462,7 +506,7 @@ export async function startDeploy(siteId: string, stage: "preview" | "live"): Pr
     },
     body: JSON.stringify({
       ref: "main",
-      inputs: { site: site.slug, stage, ...(stage === "live" ? { domain: site.domain } : {}) },
+      inputs: { site: site.slug, stage, action, ...(stage === "live" ? { domain: site.domain } : {}) },
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -479,7 +523,8 @@ export async function startDeploy(siteId: string, stage: "preview" | "live"): Pr
             : `GitHub answered ${res.status}. Try again in a minute.`,
     );
   }
-  await db().insert(siteDeploys).values({ siteId: site.id, stage, status: "queued", by: "studio" });
+  if (action === "deploy")
+    await db().insert(siteDeploys).values({ siteId: site.id, stage, status: "queued", by: "studio" });
   return { runs: `https://github.com/${repo}/actions/workflows/deploy.yml` };
 }
 

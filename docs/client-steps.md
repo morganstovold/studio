@@ -22,7 +22,7 @@ One name ties everything together: the site's **folder name** in `studio-sites` 
 
 In `~/projects/studio-sites`:
 
-1. `bun run site new <name>` makes the folder.
+1. `bun run site new <name>` makes the folder. The name must be the one Studio shows on the company's Website tab (it comes from "Known as", or the company's name). Set a short "Known as" first if the name is long: it becomes the preview address.
 2. In Claude Code, give it `briefs/workup.md` with their current website address and anything they told you. Read "Urgent for the client" and "Ask the client" in its report.
 3. Give it `briefs/design.md`, pick one of the three home pages, then give it `briefs/first-build.md`. It builds every page.
 4. `bun run site all <name>` until it passes.
@@ -87,6 +87,8 @@ Preview and production are separate. Their real site never changes until you pre
 
 **A change to the shared frame** (anything under `packages/` in `studio-sites`): run `bun run sites`. It re-checks only the sites whose built files changed.
 
+**Taking a site off its domain:** the site's Domain tab, **Remove this domain**. The live site and its address come down and the site goes back to its preview. The client's own records at their domain company are theirs to remove.
+
 ## Set up once, already done
 
 - `bun run setup` in `studio-sites`: lets deploys put sites on client domains.
@@ -97,7 +99,6 @@ Studio starts deploys with the GitHub sign-in of the machine that deployed Studi
 
 ## Not built yet
 
-- Removing a domain: clearing the field does not take the old address down.
 - A client whose domain company cannot forward the bare domain needs their domain moved to our Cloudflare account. Described in the spec, not built.
 - A site going down adds a task and shows on the Sites page, but nothing texts or emails you.
 - The down check reads DNS and Cloudflare's own status for the address. It would not notice a deploy that published broken pages, which is what the checks before every deploy are for.

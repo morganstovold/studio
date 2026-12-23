@@ -1,16 +1,13 @@
 /**
- * Worker entry. A few plain addresses are answered here: prototypes, Google and Stripe callbacks,
- * form messages from client sites and file downloads. TanStack Start answers everything else.
+ * Worker entry. A few plain addresses are answered here: Google and Stripe callbacks, form messages
+ * from client sites, old preview links and file downloads. TanStack Start answers everything else.
  */
 import handler from "@tanstack/react-start/server-entry";
-import { env, WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { and, desc, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 
-import { agreements, companies, prototypes, prototypeVersions, sites, submissions } from "./db/schema.ts";
+import { agreements, companies, sites, submissions } from "./db/schema.ts";
 import { authenticate, authModeFrom } from "./lib/auth.ts";
 import { siteOf } from "./lib/hosts.ts";
-import { PROTOTYPE_HEADERS, renderPrototype } from "./lib/prototype.ts";
-import { claudeReady } from "./server/claude.server.ts";
 import * as keys from "./server/connections.server.ts";
 import { APP_URL, DASH_URL, db, Problem, profile, secretToken, SITE_URL } from "./server/core.server.ts";
 import * as gmail from "./server/gmail.server.ts";
@@ -24,16 +21,6 @@ import {
   retireQuiet,
   setGrading,
 } from "./server/prospects.server.ts";
-import {
-  build,
-  type BuildJob,
-  claim,
-  claimJudging,
-  endJudging,
-  pictureKey,
-  release,
-  runJudging,
-} from "./server/prototypes.server.ts";
 import { siteDeployed, watchDomains } from "./server/sites.server.ts";
 import { webhook } from "./server/stripe.server.ts";
 
@@ -44,159 +31,22 @@ const CORS = {
 };
 const text = (body: string, status: number, headers = {}) => new Response(body, { status, headers });
 
-const designs = () =>
-  db()
-    // The strip across the top names them the way the page does: by their everyday name when they have one.
-    .select({ p: prototypes, name: sql<string>`coalesce(${companies.knownAs}, ${companies.name})` })
-    .from(prototypes)
-    .innerJoin(companies, eq(prototypes.companyId, companies.id));
+/** A page of words for an address that has nothing behind it. */
+const gone = () => html(plainPage("Page not found", "<h1>This page is no longer available.</h1>"), 404);
 
 /**
- * The design an address names. A design's own long link names that design. A company's readable name names the
- * design it is being shown: the newest one shared and still open, or failing that its newest.
+ * `/preview/<company>` on the main address was emailed to real businesses, so it keeps working. It leads to the
+ * preview of the site built for that company, and says so plainly when there is none.
  */
-async function named(key: string) {
-  const [own] = await designs().where(eq(prototypes.token, key));
-  if (own) return own;
-  const open = sql`(${prototypes.sharedVersion} is not null and ${prototypes.expiresAt} > ${Date.now()})`;
-  const [theirs] = await designs()
-    .where(eq(companies.slug, key))
-    .orderBy(desc(open), desc(prototypes.createdAt))
+async function preview(slug: string): Promise<Response> {
+  const [site] = await db()
+    .select({ preview: sites.previewDeploy })
+    .from(sites)
+    .innerJoin(companies, eq(sites.companyId, companies.id))
+    .where(and(eq(companies.slug, slug), isNotNull(sites.previewDeploy)))
+    .orderBy(desc(sites.createdAt))
     .limit(1);
-  return theirs;
-}
-
-const gone = () => text("This page is no longer available.", 404);
-
-async function prototype(url: URL, base: string, key: string, request: Request, bindings: Env): Promise<Response> {
-  const row = await named(key);
-  if (!row) return gone();
-  const { p, name } = row;
-  // The owner can look at drafts and expired pages. Nobody else can tell them from a wrong address.
-  const mine = !!(await authenticate(request, authModeFrom(bindings.AUTH as string)));
-  const asked = mine ? Number(url.searchParams.get("v")) : 0;
-  const number = asked || (p.expiresAt > Date.now() || mine ? p.sharedVersion : null);
-  if (!number && !mine) return gone();
-  // Once the real site's preview has been looked at and switched on, a link sent earlier opens it instead of the
-  // early design. Asking for a version by number still shows the design.
-  if (!asked) {
-    const [site] = await db()
-      .select({ preview: sites.previewDeploy })
-      .from(sites)
-      .where(and(eq(sites.companyId, p.companyId), eq(sites.replacesDesign, true), isNotNull(sites.previewDeploy)))
-      .limit(1);
-    if (site?.preview) return Response.redirect(site.preview.url, 302);
-  }
-  const [version] = await db()
-    .select({ html: prototypeVersions.html })
-    .from(prototypeVersions)
-    .where(and(eq(prototypeVersions.prototypeId, p.id), number ? eq(prototypeVersions.number, number) : undefined))
-    .orderBy(desc(prototypeVersions.number))
-    .limit(1);
-  if (!version) return gone();
-  const html = renderPrototype(version.html, {
-    by: (await profile()).sender,
-    name,
-    base,
-    pictures: p.pictures ?? [],
-  });
-  return new Response(html, { headers: PROTOTYPE_HEADERS });
-}
-
-/** A picture on a prototype. The page has no identity of its own to prove, so the address is the key. */
-async function picture(key: string, n: number, bindings: Env): Promise<Response> {
-  const p = (await named(key))?.p;
-  const stored = p && (await bindings.FILES.get(pictureKey(p.id, n)));
-  if (!stored) return text("Not found", 404);
-  return new Response(stored.body as BodyInit, {
-    headers: {
-      "content-type": stored.httpMetadata?.contentType ?? "application/octet-stream",
-      // A vector drawing can carry code. Opened by itself, it may not run any.
-      "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
-      "x-content-type-options": "nosniff",
-      "x-robots-tag": "noindex",
-      "cache-control": "private, max-age=86400",
-    },
-  });
-}
-
-/**
- * Starts a build and answers at once. The work runs as a Workflow, so it finishes whether or not a window is open.
- * Where there is no Workflow, such as a server started before one was added, it runs beside this request instead.
- */
-async function startBuild(id: string, request: Request, ctx: ExecutionContext): Promise<Response> {
-  if (request.method !== "POST") return text("Use POST", 405);
-  if (!sameOrigin(request)) return text("This request did not come from Studio.", 403);
-  const asked = (await request.json()) as { request?: unknown; fresh?: unknown; resume?: unknown };
-  let began: number;
-  try {
-    began = await claim(id);
-  } catch (error) {
-    if (error instanceof Problem) return text(error.message, 409);
-    throw error;
-  }
-  const job: BuildJob = {
-    id,
-    request: typeof asked.request === "string" ? asked.request.trim().slice(0, 4000) : "",
-    fresh: asked.fresh === true,
-    resume: asked.resume === true,
-    began,
-  };
-  const builds = (env as unknown as { BUILDS?: Workflow<BuildJob> }).BUILDS;
-  try {
-    if (builds) await builds.create({ params: job });
-    else ctx.waitUntil(build(job).catch((error: unknown) => console.error("prototype", error)));
-  } catch (error) {
-    console.error("prototype workflow", error);
-    await release(id, began);
-    return text("The work could not be started. Please try again.", 500);
-  }
-  return Response.json({ began }, { headers: { "cache-control": "no-store" } });
-}
-
-/** Shows a version to the judges and answers at once. Runs like a build, so it survives a closed window. */
-async function startJudging(id: string, request: Request, ctx: ExecutionContext): Promise<Response> {
-  if (request.method !== "POST") return text("Use POST", 405);
-  if (!sameOrigin(request)) return text("This request did not come from Studio.", 403);
-  const asked = (await request.json()) as { version?: unknown };
-  if (typeof asked.version !== "number" || !Number.isInteger(asked.version)) return text("Which version?", 400);
-  if (!(await claudeReady())) return text("Claude is not connected. Connect it in Settings.", 409);
-  let began: number;
-  try {
-    began = await claimJudging(id, asked.version);
-  } catch (error) {
-    if (error instanceof Problem) return text(error.message, 409);
-    throw error;
-  }
-  const job: BuildJob = { id, request: "", fresh: false, resume: false, began, judge: asked.version };
-  const builds = (env as unknown as { BUILDS?: Workflow<BuildJob> }).BUILDS;
-  try {
-    if (builds) await builds.create({ params: job });
-    else ctx.waitUntil(runJudging(id, asked.version));
-  } catch (error) {
-    console.error("judging workflow", error);
-    await endJudging(id, "It could not be started.");
-    return text("The judging could not be started. Please try again.", 500);
-  }
-  return Response.json({ began }, { headers: { "cache-control": "no-store" } });
-}
-
-/** One prototype version, made from start to finish. See `startBuild`. */
-export class PrototypeBuild extends WorkflowEntrypoint<Env, BuildJob> {
-  override async run(event: WorkflowEvent<BuildJob>, step: WorkflowStep) {
-    // One step, tried once. A second try would pay Claude again for the same page.
-    const job = event.payload;
-    if (job.judge !== undefined) {
-      const version = job.judge;
-      await step.do("judge", { retries: { limit: 0, delay: 1000 }, timeout: "10 minutes" }, async () => {
-        await runJudging(job.id, version);
-      });
-      return;
-    }
-    await step.do("build", { retries: { limit: 0, delay: 1000 }, timeout: "30 minutes" }, async () => {
-      await build(job);
-    });
-  }
+  return site?.preview ? Response.redirect(site.preview.url, 302) : gone();
 }
 
 const originOf = (address: string) => (URL.canParse(address) ? new URL(address).origin : "");
@@ -329,10 +179,6 @@ async function owned(url: URL, request: Request, bindings: Env, ctx: ExecutionCo
   if (!(await authenticate(request, authModeFrom(bindings.AUTH as string)))) return text("Please sign in.", 403);
   const { pathname } = url;
 
-  const making = /^\/api\/prototypes\/([\w-]+)\/build$/.exec(pathname);
-  if (making) return startBuild(making[1]!, request, ctx);
-  const judging = /^\/api\/prototypes\/([\w-]+)\/judge$/.exec(pathname);
-  if (judging) return startJudging(judging[1]!, request, ctx);
   if (pathname === "/api/grading") {
     if (request.method !== "POST") return text("Use POST", 405);
     if (!sameOrigin(request)) return text("This request did not come from Studio.", 403);
@@ -452,11 +298,9 @@ export default {
     if (site === "studio" && (pathname === "/app" || pathname.startsWith("/app/")))
       return Response.redirect(`${url.origin}${pathname.slice(4) || "/"}${url.search}`, 301);
     try {
-      // A preview answers to its design's long link under /c, and to the company's readable name under /preview.
-      const page = /^(\/(?:c\/([\w-]{43})|preview\/([\w-]{1,64})))$/.exec(pathname);
-      if (page) return await prototype(url, page[1]!, (page[2] ?? page[3])!, request, bindings);
-      const image = /^\/(?:c\/([\w-]{43})|preview\/([\w-]{1,64}))\/i\/(\d{1,2})$/.exec(pathname);
-      if (image) return await picture((image[1] ?? image[2])!, Number(image[3]), bindings);
+      // A link from an email sent before sites had previews of their own.
+      const old = /^\/preview\/([\w-]{1,64})\/?$/.exec(pathname);
+      if (old) return await preview(old[1]!);
       // A client's own copy of their agreement, from their private page. The page's secret link is the key.
       const copy = /^\/portal\/([\w-]{20,64})\/agreement\/([\w-]+)$/.exec(pathname);
       if (copy) {

@@ -31,8 +31,8 @@ export function greeting(name: string | null | undefined): string {
 }
 
 /**
- * A short first email: who is writing, why, and one question. It offers to design a preview; the preview itself is
- * made once they say yes. Only when a version has already been shared does it carry the link instead.
+ * A short first email: who is writing, why, and one question. It offers to make a preview; the preview itself is
+ * made once they say yes. Only when their site is already built and has a preview does it carry the link instead.
  * Used when Claude is not connected.
  */
 /**
@@ -92,7 +92,7 @@ export function mailTemplates(d: {
   phone?: string | null;
   /** Their private page, when it is switched on. */
   portalUrl: string | null;
-  /** The shared design, when one is shared. */
+  /** The preview address of the site built for them, when it has one. */
   previewUrl: string | null;
   /** An agreement is on their page, waiting to be signed. */
   agreementWaiting: boolean;
@@ -177,8 +177,6 @@ export function nextStep(
     touches: number;
     nextTouchAt: number | null;
     email: string | null;
-    /** 2: a design they can open. 1: one only you can see. */
-    design: number | null;
   },
   now = Date.now(),
 ): NextStep | null {
@@ -191,9 +189,7 @@ export function nextStep(
   if (c.outreach !== "queued" && c.outreach !== "contacted") return null;
   if (c.touches > 0) return { kind: "todo", label: "Follow up", rank: 0 };
   if (!c.email) return { kind: "todo", label: "Find an email, or call", rank: 4 };
-  if (c.design === 2) return { kind: "todo", label: "Send the first email", rank: 1 };
-  if (c.design === 1) return { kind: "todo", label: "Share the design", rank: 2 };
-  return { kind: "todo", label: "Send the first email, or make a design", rank: 3 };
+  return { kind: "todo", label: "Send the first email", rank: 1 };
 }
 
 /** Whether the sender's own words already say they make websites. */

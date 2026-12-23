@@ -72,7 +72,7 @@ interface Option {
 
 export const STAGES: readonly Option[] = [
   { value: "lead", label: "Lead", tone: "gray" },
-  { value: "concept", label: "Prototype ready", tone: "cyan" },
+  { value: "concept", label: "Preview ready", tone: "cyan" },
   { value: "contacted", label: "Contacted", tone: "blue" },
   { value: "talking", label: "Talking", tone: "violet" },
   { value: "proposal", label: "Proposal sent", tone: "amber" },

@@ -14,7 +14,7 @@ import { Check, ChevronsUpDown, Plus } from "lucide-react";
 import { type SubmitEvent, useId, useRef, useState } from "react";
 
 import { dateInput, fromDateInput } from "~/lib/format.ts";
-import { CHANGE_SIZE, COMPANY_KIND, STAGES, slugFrom } from "~/lib/plans.ts";
+import { CHANGE_SIZE, COMPANY_KIND, COMPANY_STATUS, STAGES, slugFrom } from "~/lib/plans.ts";
 import { load } from "~/lib/queries.ts";
 import { createRecord } from "~/server/fns.ts";
 
@@ -121,7 +121,8 @@ export function CreateRecord({
   const form = useId();
   const [v, setV] = useState<Record<string, string | null>>({
     companyId: companyId ?? null,
-    kind: "charity",
+    kind: "business",
+    status: "lead",
     stage: "lead",
     size: "small",
   });
@@ -131,15 +132,35 @@ export function CreateRecord({
     onChange: (e: { target: { value: string } }) => set(key)(e.target.value),
   });
 
-  const create = useAct((values: Record<string, unknown>) => createRecord({ data: { table: what, values } }), {
-    done: `${TITLE[what].replace("New ", "").replace(/^./, (c) => c.toUpperCase())} added`,
-    after: ({ id }) => {
-      onClose();
-      onDone?.();
-      if (onMade) onMade(id);
-      else if (what === "companies") void navigate({ to: "/app/companies/$id", params: { id } });
+  const create = useAct(
+    async (values: Record<string, unknown>) => {
+      const made = await createRecord({ data: { table: what, values } });
+      // The person to talk to, typed on the same form, is saved as the company's first person.
+      if (what === "companies" && v.contactName?.trim())
+        await createRecord({
+          data: {
+            table: "people",
+            values: {
+              name: v.contactName.trim(),
+              title: v.contactTitle ?? null,
+              email: v.contactEmail ?? null,
+              phone: v.contactPhone ?? null,
+              companyId: made.id,
+            },
+          },
+        });
+      return made;
     },
-  });
+    {
+      done: `${TITLE[what].replace("New ", "").replace(/^./, (c) => c.toUpperCase())} added`,
+      after: ({ id }) => {
+        onClose();
+        onDone?.();
+        if (onMade) onMade(id);
+        else if (what === "companies") void navigate({ to: "/app/companies/$id", params: { id } });
+      },
+    },
+  );
 
   const pick = (...keys: string[]) => Object.fromEntries(keys.map((k) => [k, v[k] ?? null]));
   const submit = (e: SubmitEvent) => {
@@ -147,7 +168,20 @@ export function CreateRecord({
     // This form can sit inside another one when it is stacked.
     e.stopPropagation();
     const values: Record<Creatable, () => Record<string, unknown>> = {
-      companies: () => pick("name", "kind", "website", "email", "phone", "city", "introducedBy"),
+      companies: () =>
+        pick(
+          "name",
+          "knownAs",
+          "kind",
+          "status",
+          "website",
+          "email",
+          "phone",
+          "address",
+          "city",
+          "introducedBy",
+          "contactName",
+        ),
       people: () => pick("name", "email", "phone", "title", "companyId"),
       deals: () => ({ ...pick("name", "companyId", "stage", "nextStep"), nextStepAt: fromDateInput(v.date ?? "") }),
       tasks: () => ({ ...pick("title", "companyId"), dueAt: fromDateInput(v.date ?? "") }),
@@ -205,9 +239,20 @@ export function CreateRecord({
         )}
         {what === "companies" && (
           <>
-            <Field label="Type">
-              <Pick plain label="Type" value={v.kind ?? null} options={COMPANY_KIND} onPick={set("kind")} />
+            <Field label="Known as">
+              <Input placeholder="A short name, if the full one is long" {...text("knownAs")} />
             </Field>
+            <p className="-mt-2 text-xs text-muted">
+              Used in emails, and it becomes their site's folder and preview address.
+            </p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Type">
+                <Pick plain label="Type" value={v.kind ?? null} options={COMPANY_KIND} onPick={set("kind")} />
+              </Field>
+              <Field label="Status">
+                <Pick plain label="Status" value={v.status ?? null} options={COMPANY_STATUS} onPick={set("status")} />
+              </Field>
+            </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Website">
                 <Input {...text("website")} />
@@ -222,9 +267,30 @@ export function CreateRecord({
                 <Input type="tel" {...text("phone")} />
               </Field>
             </div>
+            <Field label="Address">
+              <Input {...text("address")} />
+            </Field>
             <Field label="Introduced by">
               <Input {...text("introducedBy")} />
             </Field>
+            <fieldset className="space-y-4 border-t border-line pt-4">
+              <legend className="sr-only">Who to talk to</legend>
+              <p className="text-sm font-medium">Who to talk to, if you know</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Their name">
+                  <Input {...text("contactName")} />
+                </Field>
+                <Field label="Role">
+                  <Input placeholder="Owner, office manager" {...text("contactTitle")} />
+                </Field>
+                <Field label="Their email">
+                  <Input type="email" {...text("contactEmail")} />
+                </Field>
+                <Field label="Their phone">
+                  <Input type="tel" {...text("contactPhone")} />
+                </Field>
+              </div>
+            </fieldset>
           </>
         )}
         {what === "people" && (

@@ -9,7 +9,6 @@ import {
   CreditCard,
   ExternalLink,
   FileSignature,
-  Images,
   Mail,
   Palette,
   Plug,
@@ -46,7 +45,6 @@ import { load } from "~/lib/queries.ts";
 import { theme } from "~/lib/theme.ts";
 import {
   blockEmail,
-  connectOpenverse,
   connectService,
   disconnectGmail,
   disconnectService,
@@ -205,17 +203,12 @@ function Studio({ s }: { s: Saved }) {
 
 // ── Connections ──────────────────────────────────────────────────────────────────────────────────
 
-type Service = "google" | "stripe" | "claude" | "turnstile" | "pexels" | "pixabay" | "openverse";
-/** The ones connected by pasting a key. Openverse hands its key to Studio directly. */
-type Keyed = Exclude<Service, "openverse">;
+type Service = "google" | "stripe" | "claude" | "turnstile";
 const NAMES: Record<Service, string> = {
   google: "Gmail",
   stripe: "Stripe",
   claude: "Claude",
   turnstile: "Cloudflare check",
-  pexels: "Pexels",
-  pixabay: "Pixabay",
-  openverse: "Openverse",
 };
 
 /** Shown only when the mailbox has more than one address of its own to write from. */
@@ -247,9 +240,8 @@ const keyEnding = (k: { end: string; saved: boolean }) => (
 );
 
 function Connections({ s }: { s: Saved }) {
-  const [open, setOpen] = useState<Keyed>();
+  const [open, setOpen] = useState<Service>();
   const [off, setOff] = useState<Service>();
-  const [asking, setAsking] = useState(false);
   const mailbox = useAct(() => disconnectGmail(), { done: "Gmail disconnected" });
   const forget = useAct((service: Service) => disconnectService({ data: { service } }), { done: "Disconnected" });
   return (
@@ -338,7 +330,7 @@ function Connections({ s }: { s: Saved }) {
           }
         >
           {s.claude ? keyEnding(s.claude) : null}
-          Designs prototypes, writes drafts, judges websites and finds missing ones.
+          Writes drafts, judges websites and finds missing ones.
         </ServiceRow>
         <ServiceRow
           name="Cloudflare check"
@@ -358,66 +350,8 @@ function Connections({ s }: { s: Saved }) {
             ? "Checks that a person, not a program, sent the form on your front page. Visitors do not see it."
             : "Keeps junk out of Intake by checking that a person sent the form on your front page. Free, and visitors do not see it."}
         </ServiceRow>
-        <ServiceRow
-          name="Pixabay"
-          mark={<Images />}
-          state={s.pixabay ? "Connected" : undefined}
-          actions={
-            <>
-              {s.pixabay && <Button onClick={() => setOff("pixabay")}>Disconnect</Button>}
-              <Button look={s.pixabay ? "plain" : "primary"} onClick={() => setOpen("pixabay")}>
-                {s.pixabay ? "Change key" : "Connect"}
-              </Button>
-            </>
-          }
-        >
-          {s.pixabay ? keyEnding(s.pixabay) : null}
-          {s.pixabay || s.pexels
-            ? "Free photos for prototypes, where an organization has no good ones of its own."
-            : "Free photos for prototypes. Needed for any organization without at least five good photos of its own."}
-        </ServiceRow>
-        <ServiceRow
-          name="Openverse"
-          mark={<Images />}
-          state={s.openverse ? (s.openverse.state?.verified === false ? "Check your email" : "Connected") : undefined}
-          bad={s.openverse?.state?.verified === false}
-          actions={
-            s.openverse ? (
-              <Button onClick={() => setOff("openverse")}>Disconnect</Button>
-            ) : (
-              <Button onClick={() => setAsking(true)}>Get a free key</Button>
-            )
-          }
-        >
-          {s.openverse
-            ? s.openverse.state?.verified === false
-              ? "Openverse has the key but is waiting for you to click the link it emailed. Until then it allows only a few searches a day."
-              : s.openverse.state
-                ? "Confirmed and working. Used alongside your other library, so each photo has more to choose from."
-                : "The key is saved, but Openverse did not answer just now."
-            : "A second library of free photos, used alongside Pixabay so each photo has more to choose from. Only photos given to the public domain are used."}
-        </ServiceRow>
-        {s.pexels && (
-          <ServiceRow
-            name="Pexels"
-            mark={<Images />}
-            state={s.pexels ? "Connected" : undefined}
-            actions={
-              <>
-                {s.pexels && <Button onClick={() => setOff("pexels")}>Disconnect</Button>}
-                <Button look={s.pexels ? "plain" : "primary"} onClick={() => setOpen("pexels")}>
-                  {s.pexels ? "Change key" : "Connect"}
-                </Button>
-              </>
-            }
-          >
-            {s.pexels ? keyEnding(s.pexels) : null}
-            Larger photos than Pixabay, used first while this key works. Pexels has stopped giving out new keys.
-          </ServiceRow>
-        )}
       </div>
       <Leaving>{open && <Connect service={open} appUrl={s.appUrl} onClose={() => setOpen(undefined)} />}</Leaving>
-      <Leaving>{asking && <Openverse email={s.google?.email ?? ""} onClose={() => setAsking(false)} />}</Leaving>
       <Confirm
         open={!!off}
         onClose={() => setOff(undefined)}
@@ -427,50 +361,12 @@ function Connections({ s }: { s: Saved }) {
             ? "Studio stops reading and sending email. Emails already here stay. You can connect again at any time."
             : off === "stripe"
               ? "Studio forgets the key. Plans already running in Stripe keep charging, but changes to them stop appearing here."
-              : "Studio forgets the key. Drafts and prototypes already made stay."
+              : "Studio forgets the key. Drafts already written stay."
         }
         action="Disconnect"
         onConfirm={() => off && (off === "google" ? mailbox.mutate(undefined) : forget.mutate(off))}
       />
     </>
-  );
-}
-
-function Openverse({ email: first, onClose }: { email: string; onClose: () => void }) {
-  const [email, setEmail] = useState(first);
-  const ask = useAct(() => connectOpenverse({ data: { email } }), {
-    done: "Key saved. Now click the link Openverse emails you.",
-    after: onClose,
-  });
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title="Get a free Openverse key"
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button
-            look="primary"
-            busy={ask.isPending}
-            disabled={!email.includes("@")}
-            onClick={() => ask.mutate(undefined)}
-          >
-            Get the key
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-3 text-sm">
-        <p className="text-ink-2">
-          Openverse is a free library run by WordPress. Studio asks it for a key and saves it here. Openverse then
-          emails you a link, and the key works fully once you click it.
-        </p>
-        <Field label="Your email address" hint="This is sent to Openverse, and nothing else about you is.">
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-        </Field>
-      </div>
-    </Modal>
   );
 }
 
@@ -533,7 +429,7 @@ const Address = ({ value }: { value: string }) => (
   </span>
 );
 
-function Connect({ service, appUrl, onClose }: { service: Keyed; appUrl: string; onClose: () => void }) {
+function Connect({ service, appUrl, onClose }: { service: Service; appUrl: string; onClose: () => void }) {
   const [v, setV] = useState({ key: "", hook: "", id: "", secret: "" });
   const text = (name: keyof typeof v) => ({
     value: v[name],
@@ -625,31 +521,6 @@ function Connect({ service, appUrl, onClose }: { service: Keyed; appUrl: string;
                   </div>
                 </details>
               </li>
-            </>
-          )}
-          {(service === "pexels" || service === "pixabay") && (
-            <>
-              <Step n={1}>
-                {service === "pixabay" ? (
-                  <>
-                    Make a free account at Pixabay and sign in. Then open{" "}
-                    <Out href="https://pixabay.com/api/docs/">the Pixabay API page</Out>. Your key is shown in green
-                    under "Search Images", next to "key".
-                  </>
-                ) : (
-                  <>
-                    Copy your key from <Out href="https://www.pexels.com/api/">the Pexels API page</Out>.
-                  </>
-                )}
-              </Step>
-              <Step n={2}>
-                Paste it here.
-                <div className="mt-3">
-                  <Field label="Key">
-                    <Input type="password" {...text("key")} />
-                  </Field>
-                </div>
-              </Step>
             </>
           )}
           {service === "turnstile" && (

@@ -2,21 +2,23 @@
 
 **Read `site-builder-spec.md` first (21 December 2026).** It is the current spec and wins where the two differ: source in one monorepo, builds on GitHub Actions, deploys with Alchemy, code handed over as an export. The sections here on what "passes", search, ads and tracking, and prompting still stand.
 
+Studio's own one-page design generator, which this plan started from, was removed on 22 December. Where the plan says "the approved design", that is now the home page chosen from `briefs/design.md` in `studio-sites`.
+
 Written 19 December 2026. This is the plan for the part of Studio that turns a signed, paying client into a real website. Nothing here is built yet.
 
 ## The short version
 
-- **Keep the designer free, fix everything else.** The approved prototype is the design. A fixed frame that Studio owns handles speed, accessibility, SEO, forms and tags, so those are properties of the frame and not of what Claude happens to write.
+- **Keep the designer free, fix everything else.** The design the client approved is the design. A fixed frame that Studio owns handles speed, accessibility, SEO, forms and tags, so those are properties of the frame and not of what Claude happens to write.
 - **Build with Astro, host one static Worker per client** on Cloudflare, at exact addresses.
 - **Rules live in code, not in prompts.** A site ships only when a build, a set of code checks, an accessibility scan and Lighthouse all pass. Claude gets the failures back and repairs them.
-- **Prove it in the bench first**, on the six companies that already have passing prototypes, before any of it is wired into Studio or costs API credit.
+- **Prove it in the bench first**, on the six companies that already have passing designs, before any of it is wired into Studio or costs API credit.
 - **Expected cost: roughly $3 to $6 per 10-page site.** This is an estimate from token arithmetic, not a measurement. The trial in phase 3 replaces it with a real number.
 
 ## Where things stand today
 
 Studio does not build or host client sites yet.
 
-- The prototype system makes one sandboxed home page per company: no scripts, no forms, no links between pages, marked "not the official website" and hidden from search.
+- The design generator makes one sandboxed home page per company: no scripts, no forms, no links between pages, marked "not the official website" and hidden from search.
 - A site in Studio is a record kept by hand: name, preview address, own domain, repository name, status.
 - The one production-ready piece is the form endpoint (`/api/submissions/<key>`), which stores a message and emails the client. It answers with a bare "ok", so it needs a thank-you redirect.
 - Paying does not create a site or start anything. Statuses are changed by hand.
@@ -37,7 +39,7 @@ A fixed section library is what most AI site builders use, and it is the most re
 **Recommendation: a fixed frame with a free design inside it.**
 
 - **The frame (Studio owns it, Claude cannot edit it):** the page head, titles and descriptions, canonical addresses, structured data, the image pipeline, fonts, the form, the phone call bar, map and video placeholders, the 404 page, sitemap, robots file, security headers, privacy page and tag slots.
-- **The design (Claude writes it, per client):** the colors, type, section layouts and their CSS, taken from the prototype the client approved. This is the same kind of work the designer already does well.
+- **The design (Claude writes it, per client):** the colors, type, section layouts and their CSS, taken from the design the client approved. This is the same kind of work the designer already does well.
 - **The content (data, not code):** words, hours, staff, services and photos live in data files with a checked shape. Most later changes are then data changes, which are cheap and safe.
 
 This keeps what the bench proved and removes the part that is unreliable: Claude never decides anything that affects speed, accessibility or SEO scores.
@@ -76,11 +78,11 @@ This keeps what the bench proved and removes the part that is unreliable: Claude
 
 Each step has a stated output. Steps marked **you** or **client** wait for a person.
 
-1. **Facts.** Collect everything known into one table: services, prices, hours, staff, credentials, testimonials, address. Every row carries where it came from (their old site, with the address, or entered by you). The prototype's "missing" list becomes questions.
+1. **Facts.** Collect everything known into one table: services, prices, hours, staff, credentials, testimonials, address. Every row carries where it came from (their old site, with the address, or entered by you). The design's "missing" list becomes questions.
 2. **Questions for the client (client).** The missing facts and photo requests go on their client page as a short form. The build does not wait on optional answers, but nothing is invented to fill a gap.
 3. **Site plan.** Claude proposes the pages (within the plan's limit), what each is for, its title and description, the menu, and a map from every old address to a new one.
 4. **Plan check (you).** You approve or edit the plan. This is cheap and comes before the expensive steps.
-5. **Design system.** Claude turns the approved prototype into the site's own colors, type and section components inside the frame. The rebuilt home page must match the prototype; a screenshot comparison checks it.
+5. **Design system.** Claude turns the approved design into the site's own colors, type and section components inside the frame. The rebuilt home page must match the design; a screenshot comparison checks it.
 6. **Pages.** One page at a time, using that site's components and the facts table. New section layouts are allowed where a page needs one.
 7. **Build and code checks.** Described below. Failures go back to Claude with the exact message, for a limited number of rounds.
 8. **Look check.** The existing screenshot measuring (six widths) and the three judges, run on the key pages.
@@ -184,7 +186,7 @@ Tags are off by default and switched on per client.
 What the research and Anthropic's current guidance say, applied here.
 
 - **Say what is wanted and why, plainly.** Capital-letter warnings and step-by-step scripts now lower quality on current models. The existing designer prompt already works this way.
-- **Variety comes from the prototype, not from the prompt.** "Avoid a generic look" just swaps one default style for another. Each client's approved prototype is a concrete spec, so sites differ because their starting points differ.
+- **Variety comes from the approved design, not from the prompt.** "Avoid a generic look" just swaps one default style for another. Each client's approved design is a concrete spec, so sites differ because their starting points differ.
 - **Keep the list of faults, and grow it from real failures.** This is how the twelve faults came about, and it is the method Anthropic recommends.
 - **Show Claude its own work.** Screenshots fed back beat more thinking. The designer already does this.
 - **Structured answers for plans and content; a tool loop for code.** Forcing a tool is rejected by the current models, so use the structured-output setting.
@@ -199,18 +201,18 @@ What the research and Anthropic's current guidance say, applied here.
 
 Estimates, to be replaced by measurements in phase 3.
 
-| Step                             | Model  | Estimate           |
-| -------------------------------- | ------ | ------------------ |
-| Facts and image descriptions     | Haiku  | under 5 cents      |
-| Site plan                        | Opus   | 20 to 40 cents     |
-| Design system from the prototype | Opus   | 60 cents to $1.50  |
-| Ten pages                        | Sonnet | $1 to $2           |
-| Judges on key pages              | Opus   | 50 cents           |
-| Repairs                          | mixed  | 50 cents to $1.50  |
-| Container and browser time       |        | a few cents        |
-| **Total**                        |        | **about $3 to $6** |
+| Step                          | Model  | Estimate           |
+| ----------------------------- | ------ | ------------------ |
+| Facts and image descriptions  | Haiku  | under 5 cents      |
+| Site plan                     | Opus   | 20 to 40 cents     |
+| Design system from the design | Opus   | 60 cents to $1.50  |
+| Ten pages                     | Sonnet | $1 to $2           |
+| Judges on key pages           | Opus   | 50 cents           |
+| Repairs                       | mixed  | 50 cents to $1.50  |
+| Container and browser time    |        | a few cents        |
+| **Total**                     |        | **about $3 to $6** |
 
-A one-page Starter site should cost about what a prototype revision does.
+A one-page Starter site should cost about what a revision of a one-page design does.
 
 ## After launch
 
@@ -235,8 +237,8 @@ A one-page Starter site should cost about what a prototype revision does.
 
 **Phase 2: one page.** In the bench, using Claude Code, so no API credit is spent.
 
-- Prototype to design system to a real home page, for three of the six passing prototypes.
-- Done when the page matches its prototype and passes every check.
+- Approved design to design system to a real home page, for three of the six passing designs.
+- Done when the page matches its design and passes every check.
 - This is also the Starter plan's product.
 
 **Phase 3: the whole site.** Still in the bench.
@@ -248,7 +250,7 @@ A one-page Starter site should cost about what a prototype revision does.
 **Phase 4: into Studio.**
 
 - Paying creates the site record and opens the build page.
-- The pipeline as a Workflow, with cost and progress shown the way prototypes show them.
+- The pipeline as a Workflow, with cost and progress shown step by step.
 - Preview hosting, your review, and client approval on the client page.
 - The thank-you redirect and click identifiers on the form endpoint.
 
@@ -265,7 +267,7 @@ A one-page Starter site should cost about what a prototype revision does.
 
 - Remove the dead builder code and the build pack.
 - Bring the README up to date.
-- Fix the "Include a contact form" tick box on prototypes: the designer forbids forms, so today it asks for something that cannot happen.
+- Fix the "Include a contact form" tick box on one-page designs: the designer forbids forms, so today it asks for something that cannot happen.
 
 ## Decisions for you
 

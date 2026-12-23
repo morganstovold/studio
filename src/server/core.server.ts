@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, like, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 
 import * as schema from "../db/schema.ts";
@@ -13,12 +13,16 @@ export const DASH_URL = (path: string) => dashUrl(APP_URL(), path);
 /** The main address, where the public page is. While developing it is `site.localhost`. */
 export const SITE_URL = () =>
   String((env as unknown as Record<string, unknown>).SITE_URL ?? "http://site.localhost:1440").replace(/\/$/, "");
-/**
- * Where a business looks at its preview. With the company's readable name it sits on the main address; without one,
- * the design's own long link still works.
- */
-export const previewUrl = (slug: string | null, token: string) =>
-  slug ? `${SITE_URL()}/preview/${slug}` : `${APP_URL()}/c/${token}`;
+/** Where a business looks at the site built for it: the preview address of its newest site that has one. */
+export async function sitePreview(companyId: string): Promise<string | null> {
+  const [site] = await db()
+    .select({ preview: schema.sites.previewDeploy })
+    .from(schema.sites)
+    .where(and(eq(schema.sites.companyId, companyId), isNotNull(schema.sites.previewDeploy)))
+    .orderBy(desc(schema.sites.createdAt))
+    .limit(1);
+  return site?.preview?.url ?? null;
+}
 
 export interface Profile {
   /** What clients see: the studio's name. */
@@ -165,4 +169,21 @@ export class Problem extends Error {}
 export function found<T>(value: T | undefined, what = "That record"): T {
   if (value === undefined) throw new Problem(`${what} no longer exists.`);
   return value;
+}
+
+/**
+ * Ticks off the reminders a client's own next step has overtaken, so the task list never asks for something
+ * that is already done. Each reminder is found by how its title starts.
+ */
+export async function settleTasks(companyId: string, ...starts: string[]): Promise<void> {
+  await db()
+    .update(schema.tasks)
+    .set({ doneAt: Date.now() })
+    .where(
+      and(
+        eq(schema.tasks.companyId, companyId),
+        isNull(schema.tasks.doneAt),
+        or(...starts.map((start) => like(schema.tasks.title, `${start}%`))),
+      ),
+    );
 }

@@ -20,13 +20,10 @@ import {
 import { z } from "zod";
 
 import * as t from "../db/schema.ts";
-import { isBuilding } from "../lib/activity.ts";
 import { fillAgreement, STARTER, type Template, valuesFor } from "../lib/agreement.ts";
-import { DIRECTIONS } from "../lib/directions.ts";
 import { DAY, titleCase } from "../lib/format.ts";
 import { dashUrl } from "../lib/hosts.ts";
 import { nextStep, slugOf } from "../lib/outreach.ts";
-import { packOf } from "../lib/pack.ts";
 import { BUSINESS_CATEGORIES, hostName } from "../lib/places.ts";
 import {
   eachMonth,
@@ -40,30 +37,15 @@ import {
   termsOf,
 } from "../lib/plans.ts";
 import { stageOf } from "../lib/portal.ts";
-import { isJudging } from "../lib/prototype.ts";
 import { claudeReady, readSearch, writeReply } from "./claude.server.ts";
 import * as keys from "./connections.server.ts";
-import {
-  APP_URL,
-  db,
-  found,
-  log,
-  previewUrl,
-  Problem,
-  profile,
-  readSetting,
-  secretToken,
-  SITE_URL,
-  writeSetting,
-} from "./core.server.ts";
+import { APP_URL, db, found, log, Problem, profile, readSetting, secretToken, writeSetting } from "./core.server.ts";
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { owner } from "./guard.ts";
 import * as intake from "./intake.server.ts";
-import { openverseState, pexelsAccepts, pixabayAccepts } from "./photos.server.ts";
 import * as places from "./places.server.ts";
 import * as find from "./prospects.server.ts";
-import * as prototypes from "./prototypes.server.ts";
 import {
   bareDomain,
   canDeploy,
@@ -75,6 +57,7 @@ import {
   incidentHistory,
   startDeploy,
   visitors,
+  removeDomain,
 } from "./sites.server.ts";
 import { invoiceQuote, stripeLive, stripeReady } from "./stripe.server.ts";
 import { keepWith, offerFor, payingNow, saveOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
@@ -128,7 +111,6 @@ const FIELDS = {
     domain: optional,
     repo: optional,
     byHand: z.boolean(),
-    replacesDesign: z.boolean(),
     brief: z.string().max(50_000).nullable(),
     notifyEmail: optional,
   }),
@@ -161,11 +143,10 @@ const NICE: Record<string, string> = {
   nextStep: "next step",
   nextStepAt: "next step date",
   introducedBy: "introduced by",
-  knownAs: "everyday name",
+  knownAs: "known as",
   contactName: "who to write to",
   notifyEmail: "form email",
   byHand: "working by hand",
-  replacesDesign: "shown in place of the early design",
 };
 
 async function check(table: Table, values: Record<string, unknown>, self?: string) {
@@ -312,21 +293,15 @@ export const listCompanies = createServerFn({ method: "GET" })
           string | null
         >`(select stage from deals where deals.companyId = companies.id order by deals.updatedAt desc limit 1)`,
         lastAt: sql<number | null>`(select max(createdAt) from events where events.companyId = companies.id)`,
-        // 2: a design they can open. 1: a design only you can see. Nothing: none yet.
-        design: sql<
-          number | null
-        >`(select max(case when p.sharedVersion is not null and p.expiresAt > ${Date.now()} then 2 else 1 end)
-          from prototypes p where p.companyId = companies.id
-          and exists (select 1 from prototype_versions v where v.prototypeId = p.id))`,
       })
       .from(t.companies)
       .orderBy(sql`lower(coalesce(${t.companies.knownAs}, ${t.companies.name}))`);
-    return rows.map(({ company, design, ...more }) => ({
+    return rows.map(({ company, ...more }) => ({
       ...company,
       portalToken: undefined,
       ...more,
       // What to do next to win it, from where its outreach stands.
-      next: nextStep({ ...company, design }),
+      next: nextStep(company),
     }));
   });
 
@@ -513,6 +488,28 @@ export const setSiteDomain = createServerFn({ method: "POST" })
     return { domain, ...(await startDeploy(data.id, "live")) };
   });
 
+/** Takes a site off its own domain and back to a preview. */
+export const removeSiteDomain = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(z.object({ id: z.string().max(60) }))
+  .handler(({ data }) => removeDomain(data.id));
+
+/** Removes entries from a company's activity: test runs and mistakes that would otherwise read as history. */
+export const deleteEvents = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(z.object({ ids: z.array(z.string().max(60)).min(1).max(200) }))
+  .handler(async ({ data }) => {
+    await db().delete(t.events).where(inArray(t.events.id, data.ids));
+  });
+
+/** Removes one message sent through a site's form. */
+export const deleteMessage = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(z.object({ id: z.string().max(60) }))
+  .handler(async ({ data }) => {
+    await db().delete(t.submissions).where(eq(t.submissions.id, data.id));
+  });
+
 /** How every site is doing: what Cloudflare says now, and each problem over the last thirty days. */
 export const getSitesStatus = createServerFn({ method: "GET" })
   .middleware([owner])
@@ -661,50 +658,36 @@ export const getCompany = createServerFn({ method: "GET" })
         .where(eq(t.companies.id, company.id));
       company.slug = named?.slug ?? null;
     }
-    const [
-      people,
-      dealRows,
-      tasks,
-      notes,
-      sites,
-      designs,
-      changes,
-      threads,
-      agreements,
-      quotes,
-      invoices,
-      events,
-      [prospect],
-    ] = await Promise.all([
-      d.select().from(t.people).where(by(t.people)).orderBy(asc(t.people.createdAt)),
-      d.select().from(t.deals).where(by(t.deals)).orderBy(desc(t.deals.updatedAt)),
-      d
-        .select()
-        .from(t.tasks)
-        .where(by(t.tasks))
-        .orderBy(sql`${t.tasks.doneAt} is not null`, asc(t.tasks.dueAt)),
-      d.select().from(t.notes).where(by(t.notes)).orderBy(desc(t.notes.updatedAt)),
-      d
-        .select({ site: t.sites, ...deployState })
-        .from(t.sites)
-        .where(by(t.sites))
-        .orderBy(desc(t.sites.createdAt))
-        .then((rows) => rows.map(({ site, ...more }) => ({ ...site, ...more }))),
-      prototypes.list(by(t.prototypes)),
-      d.select().from(t.changeRequests).where(by(t.changeRequests)).orderBy(desc(t.changeRequests.createdAt)),
-      d.select().from(t.threads).where(by(t.threads)).orderBy(desc(t.threads.lastAt)).limit(100),
-      d.select().from(t.agreements).where(by(t.agreements)).orderBy(desc(t.agreements.createdAt)),
-      d.select().from(t.quotes).where(by(t.quotes)).orderBy(desc(t.quotes.createdAt)),
-      d.select().from(t.invoices).where(by(t.invoices)).orderBy(desc(t.invoices.createdAt)),
-      d.select().from(t.events).where(by(t.events)).orderBy(desc(t.events.createdAt)).limit(200),
-      d.select().from(t.prospects).where(by(t.prospects)),
-    ]);
+    const [people, dealRows, tasks, notes, sites, changes, threads, agreements, quotes, invoices, events, [prospect]] =
+      await Promise.all([
+        d.select().from(t.people).where(by(t.people)).orderBy(asc(t.people.createdAt)),
+        d.select().from(t.deals).where(by(t.deals)).orderBy(desc(t.deals.updatedAt)),
+        d
+          .select()
+          .from(t.tasks)
+          .where(by(t.tasks))
+          .orderBy(sql`${t.tasks.doneAt} is not null`, asc(t.tasks.dueAt)),
+        d.select().from(t.notes).where(by(t.notes)).orderBy(desc(t.notes.updatedAt)),
+        d
+          .select({ site: t.sites, ...deployState })
+          .from(t.sites)
+          .where(by(t.sites))
+          .orderBy(desc(t.sites.createdAt))
+          .then((rows) => rows.map(({ site, ...more }) => ({ ...site, ...more }))),
+        d.select().from(t.changeRequests).where(by(t.changeRequests)).orderBy(desc(t.changeRequests.createdAt)),
+        d.select().from(t.threads).where(by(t.threads)).orderBy(desc(t.threads.lastAt)).limit(100),
+        d.select().from(t.agreements).where(by(t.agreements)).orderBy(desc(t.agreements.createdAt)),
+        d.select().from(t.quotes).where(by(t.quotes)).orderBy(desc(t.quotes.createdAt)),
+        d.select().from(t.invoices).where(by(t.invoices)).orderBy(desc(t.invoices.createdAt)),
+        d.select().from(t.events).where(by(t.events)).orderBy(desc(t.events.createdAt)).limit(200),
+        d.select().from(t.prospects).where(by(t.prospects)),
+      ]);
     return {
       company,
       portalUrl: portalToken ? `${APP_URL()}/portal/${portalToken}` : null,
       /** Where they stand on the way to a live site: the same reading their own page gives them. */
       stage: stageOf({
-        prototype: designs.some((p) => p.sharedVersion !== null) || sites.some((site) => site.previewDeploy),
+        preview: sites.some((site) => site.previewDeploy),
         approved: events.some((e) => e.kind === "approved"),
         sent: agreements.some((a) => a.status === "sent"),
         signed: agreements.some((a) => a.status === "signed"),
@@ -714,9 +697,6 @@ export const getCompany = createServerFn({ method: "GET" })
       }),
       /** What you wrote to them, shown at the top of their page. */
       portalNote: (await readSetting<Record<string, string>>("portalNotes"))?.[company.id] ?? "",
-      appUrl: APP_URL(),
-      /** The main address, where a shared preview is shown under the company's readable name. */
-      siteUrl: SITE_URL(),
       /** Your name, for signing the emails you start from a template. */
       sender: (await profile()).sender,
       phone: (await profile()).phone ?? null,
@@ -725,7 +705,6 @@ export const getCompany = createServerFn({ method: "GET" })
       tasks,
       notes,
       sites,
-      designs,
       changes,
       threads,
       agreements,
@@ -1215,23 +1194,6 @@ export const getQueue = createServerFn({ method: "GET" })
       profile(),
       gmail.connection(),
     ]);
-    const ids = due.map((c) => c.id);
-    const ready = ids.length
-      ? await d
-          .select({
-            companyId: t.prototypes.companyId,
-            token: t.prototypes.token,
-            shared: sql<number>`${t.prototypes.sharedVersion} is not null and ${t.prototypes.expiresAt} > ${Date.now()}`,
-          })
-          .from(t.prototypes)
-          .where(
-            and(
-              inArray(t.prototypes.companyId, ids),
-              sql`exists (select 1 from prototype_versions v where v.prototypeId = ${t.prototypes.id})`,
-            ),
-          )
-          .orderBy(asc(t.prototypes.createdAt))
-      : [];
     return {
       // Without the key to their private page, which no list needs.
       due: due.map((c) => ({ ...c, portalToken: undefined })),
@@ -1243,10 +1205,6 @@ export const getQueue = createServerFn({ method: "GET" })
       signature: [me.phone, me.website],
       gmail: google ? (google.from ?? google.email) : null,
       claude: await claudeReady(),
-      /** The ones a client can open, which is what the email may link to. */
-      prototypes: Object.fromEntries(ready.filter((c) => c.shared).map((c) => [c.companyId, c.token])),
-      /** Every one with a page, shared or not, for you to look at beside the email. */
-      previews: Object.fromEntries(ready.map((c) => [c.companyId, c.token])),
     };
   });
 
@@ -1389,164 +1347,6 @@ export const importPastMail = createServerFn({ method: "POST" })
   .middleware([owner])
   .validator(id)
   .handler(({ data }) => gmail.importPast(data.id));
-
-// ── Prototypes ───────────────────────────────────────────────────────────────────────────────────
-
-export const listPrototypes = createServerFn({ method: "GET" })
-  .middleware([owner])
-  .handler(() => prototypes.list());
-
-export const getPrototype = createServerFn({ method: "GET" })
-  .middleware([owner])
-  .validator(id)
-  .handler(async ({ data }) => {
-    const d = db();
-    const [[one], saved, versions, claude] = await Promise.all([
-      prototypes.list(eq(t.prototypes.id, data.id)),
-      prototypes.getPrototype(data.id),
-      d
-        .select({
-          number: t.prototypeVersions.number,
-          request: t.prototypeVersions.request,
-          summary: t.prototypeVersions.summary,
-          missing: t.prototypeVersions.missing,
-          costCents: t.prototypeVersions.costCents,
-          createdAt: t.prototypeVersions.createdAt,
-        })
-        .from(t.prototypeVersions)
-        .where(eq(t.prototypeVersions.prototypeId, data.id))
-        .orderBy(desc(t.prototypeVersions.number)),
-      claudeReady(),
-    ]);
-    const [company] = await d
-      .select({ description: t.companies.description, slug: t.companies.slug })
-      .from(t.companies)
-      .where(eq(t.companies.id, saved.companyId));
-    const { buildingAt } = saved;
-    return {
-      ...found(one, "That prototype"),
-      url: previewUrl(company?.slug ?? null, saved.token),
-      working: isBuilding(buildingAt),
-      description: company?.description ?? "",
-      pagesRead: saved.study?.pages.length ?? null,
-      idea: saved.study?.brief?.idea ?? saved.study?.concept ?? "",
-      direction: DIRECTIONS.find((each) => each.key === saved.study?.brief?.direction)?.name ?? "",
-      sitePages: saved.study?.brief?.pages ?? [],
-      spent: saved.study?.spent ?? [],
-      unfinished: saved.study?.unfinished ?? null,
-      pictures: (saved.pictures ?? []).map(({ n, kind, alt, width, height, off }) => ({
-        n,
-        kind,
-        alt,
-        width,
-        height,
-        off: !!off,
-      })),
-      /** Set while a build waits for you to choose their photos. */
-      held: saved.study?.held ?? null,
-      photosChecked: saved.study?.photosChecked ?? null,
-      judged: saved.study?.judged ?? {},
-      /** The version the judges are looking at now, if any. */
-      judging: isJudging(saved.study) ? saved.study!.judging!.version : null,
-      judgeProblem: saved.study?.judgeProblem ?? null,
-      versions,
-      claude,
-    };
-  });
-
-/** One version taken apart into what the real site is built from. */
-export const getPack = createServerFn({ method: "GET" })
-  .middleware([owner])
-  .validator(z.object({ id: z.string(), version: z.number().int() }))
-  .handler(async ({ data }) => {
-    const d = db();
-    const [saved] = await d.select().from(t.prototypes).where(eq(t.prototypes.id, data.id));
-    const prototype = found(saved, "That prototype");
-    const [version] = await d
-      .select()
-      .from(t.prototypeVersions)
-      .where(and(eq(t.prototypeVersions.prototypeId, data.id), eq(t.prototypeVersions.number, data.version)));
-    const [company] = await d
-      .select({ name: t.companies.name })
-      .from(t.companies)
-      .where(eq(t.companies.id, prototype.companyId));
-    const one = found(version, "That version");
-    return packOf({
-      html: one.html,
-      name: company?.name ?? "",
-      version: one.number,
-      brief: prototype.study?.brief,
-      pictures: prototype.pictures ?? [],
-      missing: one.missing,
-    });
-  });
-
-/** What a build has done so far, for a window that did not start it. Nothing when none is running. */
-export const getStory = createServerFn({ method: "GET" })
-  .middleware([owner])
-  .validator(z.object({ id: z.string() }))
-  .handler(({ data }) => prototypes.storySoFar(data.id));
-
-/** How a build is going, or how it ended once it is over. */
-export const getBuildState = createServerFn({ method: "GET" })
-  .middleware([owner])
-  .validator(z.object({ id: z.string() }))
-  .handler(async ({ data }) => {
-    const story = await prototypes.storySoFar(data.id);
-    if (story) return { story };
-    const [now] = await prototypes.list(eq(t.prototypes.id, data.id));
-    const ended = found(now, "That prototype");
-    return { story: null, newest: ended.newest, problem: ended.problem, held: !!ended.held };
-  });
-
-/** Opens a new prototype for a company, or for a lead, which becomes a company first. */
-export const startPrototype = createServerFn({ method: "POST" })
-  .middleware([owner])
-  .validator(z.union([z.object({ companyId: z.string() }), z.object({ leadId: z.string() })]))
-  .handler(async ({ data }) => {
-    if (!(await claudeReady())) throw new Problem("Connect Claude in Settings to make prototypes.");
-    if ("companyId" in data) return { id: await prototypes.start(data.companyId) };
-    const companyId = await find.promote(data.leadId);
-    const [existing] = await prototypes.list(eq(t.prototypes.companyId, companyId));
-    return { id: existing?.id ?? (await prototypes.start(companyId)) };
-  });
-
-export const setPrototype = createServerFn({ method: "POST" })
-  .middleware([owner])
-  .validator(
-    z.discriminatedUnion("action", [
-      z.object({ id: z.string(), action: z.literal("share"), version: z.number().int().min(1) }),
-      z.object({ id: z.string(), action: z.enum(["unshare", "extend", "delete"]) }),
-    ]),
-  )
-  .handler(async ({ data }) => {
-    if (data.action === "share") return prototypes.share(data.id, data.version);
-    if (data.action === "delete") return prototypes.remove(data.id);
-    await db()
-      .update(t.prototypes)
-      .set(data.action === "unshare" ? { sharedVersion: null } : { expiresAt: Date.now() + prototypes.LIFE })
-      .where(eq(t.prototypes.id, data.id));
-  });
-
-/** Adds photos you found yourself to a prototype, read by the browser. */
-export const addPhotos = createServerFn({ method: "POST" })
-  .middleware([owner])
-  .validator(
-    z.object({
-      id: z.string(),
-      files: z
-        .array(z.object({ name: z.string().max(200), data: z.string().max(11_000_000) }))
-        .min(1)
-        .max(12),
-    }),
-  )
-  .handler(({ data }) => prototypes.addPhotos(data.id, data.files));
-
-/** Says which of their photos may be used. Gives back the build that was waiting for the answer. */
-export const choosePhotos = createServerFn({ method: "POST" })
-  .middleware([owner])
-  .validator(z.object({ id: z.string(), off: z.array(z.number().int()).max(200) }))
-  .handler(({ data }) => prototypes.choosePhotos(data.id, data.off));
 
 // ── Agreements and quotes ────────────────────────────────────────────────────────────────────────
 
@@ -1941,27 +1741,10 @@ export const getMoney = createServerFn({ method: "GET" })
 export const getSettings = createServerFn({ method: "GET" })
   .middleware([owner])
   .handler(async () => {
-    const [
-      google,
-      me,
-      claude,
-      pexels,
-      pixabay,
-      openverse,
-      stripe,
-      hook,
-      googleId,
-      turnstile,
-      live,
-      agreement,
-      blocked,
-    ] = await Promise.all([
+    const [google, me, claude, stripe, hook, googleId, turnstile, live, agreement, blocked] = await Promise.all([
       gmail.connection(),
       profile(),
       keys.shown("claude"),
-      keys.shown("pexels"),
-      keys.shown("pixabay"),
-      keys.shown("openverse"),
       keys.shown("stripe"),
       keys.shown("stripeHook"),
       keys.shown("googleId"),
@@ -1978,9 +1761,6 @@ export const getSettings = createServerFn({ method: "GET" })
       profile: me,
       appUrl: APP_URL(),
       claude,
-      pexels,
-      pixabay,
-      openverse: openverse && { ...openverse, state: (await openverseState()) ?? null },
       stripe: stripe && { ...stripe, live, hook: !!hook },
       googleKeys: googleId,
       turnstile,
@@ -1998,8 +1778,6 @@ export const connectService = createServerFn({ method: "POST" })
   .validator(
     z.discriminatedUnion("service", [
       z.object({ service: z.literal("claude"), key: secretText.min(1) }),
-      z.object({ service: z.literal("pexels"), key: secretText.min(1) }),
-      z.object({ service: z.literal("pixabay"), key: secretText.min(1) }),
       // The key may be left out to add a signing secret to the Stripe key already saved.
       z.object({ service: z.literal("stripe"), key: secretText, hook: secretText }),
       z.object({ service: z.literal("google"), id: secretText.min(1), secret: secretText.min(1) }),
@@ -2009,24 +1787,14 @@ export const connectService = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<{ note: string }> => {
     if (data.service === "stripe") return keys.connectStripe(data.key, data.hook);
     if (data.service === "claude") await keys.connectClaude(data.key);
-    else if (data.service === "pexels") await keys.connectLibrary("pexels", data.key, pexelsAccepts);
-    else if (data.service === "pixabay") await keys.connectLibrary("pixabay", data.key, pixabayAccepts);
     else if (data.service === "turnstile") await keys.connectTurnstile(data.id, data.secret);
     else await keys.connectGoogle(data.id, data.secret);
     return { note: "" };
   });
 
-/** Gets a free Openverse key in your name. Openverse emails a link to confirm the address. */
-export const connectOpenverse = createServerFn({ method: "POST" })
-  .middleware([owner])
-  .validator(z.object({ email: z.email() }))
-  .handler(({ data }) => keys.connectOpenverse(data.email));
-
 export const disconnectService = createServerFn({ method: "POST" })
   .middleware([owner])
-  .validator(
-    z.object({ service: z.enum(["claude", "stripe", "google", "turnstile", "pexels", "pixabay", "openverse"]) }),
-  )
+  .validator(z.object({ service: z.enum(["claude", "stripe", "google", "turnstile"]) }))
   .handler(({ data }) => keys.forget(data.service));
 
 export const saveProfile = createServerFn({ method: "POST" })

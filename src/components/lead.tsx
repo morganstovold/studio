@@ -17,7 +17,6 @@ import { hostingNow } from "~/lib/signals.ts";
 import { addressOf } from "~/lib/slugs.ts";
 import { auditProspect, discoverProspect, queueProspects, type listProspects, updateProspect } from "~/server/fns.ts";
 
-import { MakePrototype } from "./prototype.tsx";
 import { Button, ButtonLink, cx, Editable, Tag, toast, useAct } from "./ui.tsx";
 
 export type Lead = Awaited<ReturnType<typeof listProspects>>["rows"][number];
@@ -84,9 +83,6 @@ export function LeadFacts({
   return (
     <div className="space-y-6">
       <div className={cx("flex flex-wrap gap-2", inCompany && "hidden")}>
-        {claude && lead.status !== "not_now" && (
-          <MakePrototype from={{ leadId: lead.id }}>{lead.companyId ? "Prototype" : "Make a prototype"}</MakePrototype>
-        )}
         {lead.status === "new" && (
           <Button look="primary" icon={<Plus />} busy={queue.isPending} onClick={() => queue.mutate(undefined)}>
             Add to outreach

@@ -19,7 +19,7 @@ Figures marked _estimate_ are arithmetic, not measurements. Things marked _not v
 
 Checked against the code on 21 December.
 
-- The prototype system makes one sandboxed home page per company. The live designer writes free HTML and CSS (no shared kit), with no scripts and no forms.
+- Studio made one sandboxed home page per company, as free HTML and CSS with no scripts and no forms. That generator was removed on 22 December; see "The built site is the preview".
 - The yes-path works on the dev server up to payment: approve the design, agreement, signature, Stripe payment, company becomes a client, deal is won.
 - **Paying does not create a site or tell you to start one.** The client page says "We are building your site" from that moment, with nothing behind it.
 - A site is a record kept by hand (`sites`: name, slug, domain, repo, status, "by hand", brief, form key). Statuses are `planning`, `building`, `review`, `live`, `paused`.
@@ -125,7 +125,7 @@ A Worker cannot run an Astro build, a browser or Alchemy. Three places can:
 | What you maintain                                    | Three workflow files                                | Agent setup and a webhook                    | An image, a git token flow, failure detection |
 | Maturity                                             | Established                                         | Beta                                         | Generally available since April 2026          |
 
-**Recommendation: GitHub Actions.** The repository, the checks, the secrets and the logs are in one place, and a build you run by hand with Claude Code on your machine behaves the same as one Studio starts. It can also bill your Claude subscription instead of API credit, which matters given how the prototype revisions have added up. Managed Agents is the fallback if runner minutes or queueing become a problem; the workflow steps carry over unchanged. This replaces the earlier plan's Cloudflare Container, whose Chrome and Lighthouse behaviour was never verified.
+**Recommendation: GitHub Actions.** The repository, the checks, the secrets and the logs are in one place, and a build you run by hand with Claude Code on your machine behaves the same as one Studio starts. It can also bill your Claude subscription instead of API credit, which matters given how the API spend on design revisions has added up. Managed Agents is the fallback if runner minutes or queueing become a problem; the workflow steps carry over unchanged. This replaces the earlier plan's Cloudflare Container, whose Chrome and Lighthouse behaviour was never verified.
 
 **Who does what**
 
@@ -178,8 +178,8 @@ Steps marked **you** or **client** wait for a person. Nothing that costs Claude 
 
 | #   | Step               | Runs in              | Output                                                                                                   | Waits for                                  |
 | --- | ------------------ | -------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| 0   | Payment received   | Studio               | Site record in `planning`, a task for you, the photos and study copied from the prototype                |                                            |
-| 1   | Facts              | Studio, small model  | A table of every fact with its source; the prototype's "missing" list becomes questions                  |                                            |
+| 0   | Payment received   | Studio               | Site record in `planning`, a task for you                                                                |                                            |
+| 1   | Facts              | Studio, small model  | A table of every fact with its source; what is missing becomes questions                                 |                                            |
 | 2   | Questions          | Client page          | Answers to missing facts, extra photos                                                                   | **client** (optional answers do not block) |
 | 3   | Site plan          | Studio, large model  | Pages within the plan's limit, what each is for, titles, the menu, a redirect for every old address      |                                            |
 | 4   | Plan check         | Studio               | Approved facts and plan                                                                                  | **you**                                    |
@@ -252,7 +252,7 @@ Workups and builds run in Claude Code on Morgan's machine, on the Max plan, not 
 
 ## The built site is the preview (decided 22 December)
 
-The one-page prototype is no longer what a business is shown. A lead worth the effort gets a workup, three design directions made locally in Claude Code (`briefs/design.md`), and then the real site, built and deployed to its preview address. That address is what the first email links to. Studio's prototype generator and its API spend are retired once the first real preview has gone out.
+A business is no longer shown a one-page design made by Studio. A lead worth the effort gets a workup, three design directions made locally in Claude Code (`briefs/design.md`), and then the real site, built and deployed to its preview address. That address is what the first email links to. Studio's own design generator, its pages, its tables and its API spend are removed. A `/preview/<company>` link from an older email leads to the site's preview address.
 
 **How a site reaches its address**
 
@@ -290,7 +290,7 @@ Added 21 December. Nothing here is built beyond the hooks named; it records how 
 **Behaviour**
 
 - Stripe confirming a first payment creates the site record (if there is none), copies the photos and study across, and adds a task: "Start the site for <name>".
-- A site page replaces the site card: the facts table, the plan, the current build with live steps and cost (the same pattern prototypes use), the screenshots, approve and send-to-client buttons, the change history, launch and pause.
+- A site page replaces the site card: the facts table, the plan, the current build with live steps and cost, the screenshots, approve and send-to-client buttons, the change history, launch and pause.
 - The client page gains: the questions form (step 2), the full-site preview with approve and "ask for changes" (step 11), and the export download.
 - New endpoints: `/api/builds/<id>/events` for signed messages from the job, and the thank-you redirect on the form endpoint.
 - Settings gains the GitHub connection.

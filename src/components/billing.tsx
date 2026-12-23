@@ -124,7 +124,7 @@ export function BillingTab({ record: r }: { record: Company }) {
         }
       >
         <p className="text-sm leading-relaxed text-muted">
-          One private link where {c.name} can see their prototype, sign the agreement, pay, and ask for changes.{" "}
+          One private link where {c.name} can see their new site, sign the agreement, pay, and ask for changes.{" "}
           {r.portalUrl && (
             <button
               type="button"
@@ -685,8 +685,8 @@ function Lost({ id, name, onClose }: { id: string; name: string; onClose: () => 
         <li>The deal moves to Not now.</li>
         <li>Agreements and quotes waiting on them are withdrawn, and unsent drafts are deleted.</li>
         <li>An agreement they signed but never paid for is cancelled.</li>
-        <li>Their client page link and the shared design stop working, and your note to them is removed.</li>
-        <li>The company, its notes, its prototype and its timeline all stay.</li>
+        <li>Their client page link stops working, and your note to them is removed.</li>
+        <li>The company, its notes, its sites and its timeline all stay.</li>
       </ul>
       <Field label="Why was it lost?" hint="Only you see this. Price, timing, went with someone else, no reply.">
         <Textarea rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />

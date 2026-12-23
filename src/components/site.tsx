@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Globe, MoreHorizontal, Plus } from "lucide-react";
 import { type ReactNode } from "react";
@@ -6,10 +5,8 @@ import { type ReactNode } from "react";
 import { ago, mid } from "~/lib/format.ts";
 import { CHANGE_SIZE, CHANGE_STATUS, SITE_STATUS } from "~/lib/plans.ts";
 import { CAUSES } from "~/lib/portal.ts";
-import { load } from "~/lib/queries.ts";
 import { type getCompany, type getSitesStatus, type listSites, type Table } from "~/server/fns.ts";
 
-import { MakePrototype, PrototypeRow } from "./prototype.tsx";
 import { useDelete, useSave } from "./records.ts";
 import { useShell } from "./shell.tsx";
 import { Button, Empty, Menu, MenuItem, Pick, Tag, toast } from "./ui.tsx";
@@ -35,7 +32,6 @@ export function SiteTab({ record: r }: { record: Company }) {
   const { create } = useShell();
   return (
     <>
-      <Prototypes record={r} />
       <Block
         title="Site"
         action={
@@ -45,9 +41,25 @@ export function SiteTab({ record: r }: { record: Company }) {
         }
       >
         {r.sites.length === 0 && (
-          <p className="text-sm text-muted">
-            Add a site when they say yes. It keeps the address, the code and the form settings together.
-          </p>
+          <div className="text-sm leading-relaxed text-muted">
+            <p>
+              No site yet. Its folder in the sites repository must be named{" "}
+              <span className="font-mono text-xs text-ink">{r.company.slug}</span>, which comes from "Known as" (or the
+              name). Start it there with:
+            </p>
+            <button
+              type="button"
+              title="Copy"
+              onClick={() => copy(`bun run site new ${r.company.slug}`, "Command copied")}
+              className="mt-2 rounded-lg bg-sunken px-3 py-2 text-left font-mono text-xs text-ink hover:bg-hover"
+            >
+              bun run site new {r.company.slug}
+            </button>
+            <p className="mt-2">
+              The first preview deploy adds the site here by itself. Its preview will be at {r.company.slug}
+              .morgannstovold.com.
+            </p>
+          </div>
         )}
         <div className="space-y-4">
           {r.sites.map((s) => (
@@ -72,35 +84,6 @@ export function SiteTab({ record: r }: { record: Company }) {
         )}
       </Block>
     </>
-  );
-}
-
-function Prototypes({ record: r }: { record: Company }) {
-  const settings = useQuery(load.settings);
-  const ready = !!settings.data?.claude;
-  return (
-    <Block
-      title="Prototypes"
-      action={
-        <MakePrototype from={{ companyId: r.company.id }} disabled={!ready}>
-          New prototype
-        </MakePrototype>
-      }
-    >
-      {r.designs.length > 0 ? (
-        <div className="space-y-2">
-          {r.designs.map((p) => (
-            <PrototypeRow key={p.id} p={p} />
-          ))}
-        </div>
-      ) : (
-        <p className="text-sm text-muted">
-          {settings.data && !ready
-            ? "Connect Claude in Settings to design a new home page for them."
-            : "Claude reads their current website and designs a new home page, to show them before they decide."}
-        </p>
-      )}
-    </Block>
   );
 }
 

@@ -111,7 +111,7 @@ function CompaniesPage() {
               label: "Next step",
               icon: <ListTodo />,
               width: 250,
-              // Ready to send first, then what needs a design or an address, then who you are waiting on (soonest first),
+              // Ready to send first, then what needs an address, then who you are waiting on (soonest first),
               // then companies not in outreach, then the ones set aside.
               sort: (c) => (c.next ? c.next.rank + (c.next.at ?? 0) / 1e14 : 6),
               cell: (c) =>
@@ -230,7 +230,7 @@ function CompaniesPage() {
         open={confirm}
         onClose={() => setConfirm(false)}
         title={`Delete ${selected.size} ${selected.size === 1 ? "company" : "companies"}?`}
-        text="Their deals, notes, tasks, sites, prototypes and timeline are deleted too. This cannot be undone."
+        text="Their deals, notes, tasks, sites and timeline are deleted too. This cannot be undone."
         action="Delete"
         onConfirm={() => remove.mutate([...selected])}
       />

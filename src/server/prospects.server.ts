@@ -1,17 +1,16 @@
 import { env } from "cloudflare:workers";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 
-import { companies, deals, events, people, prospects, prototypes } from "../db/schema.ts";
-import { type AuditResult, contactsIn, judge, type Page, pageText } from "../lib/audit.ts";
-import { DAY, onlyHere, titleCase } from "../lib/format.ts";
+import { companies, deals, events, people, prospects } from "../db/schema.ts";
+import { type AuditResult, contactsIn, judge, type Page, pagesWorthReading, pageText } from "../lib/audit.ts";
+import { DAY, titleCase } from "../lib/format.ts";
 import { irsReader, irsUrl } from "../lib/irs.ts";
 import { FOLLOW_UP_DAYS, footer, MAX_TOUCHES, plainDraft } from "../lib/outreach.ts";
 import { hostName } from "../lib/places.ts";
-import { pagesWorthReading } from "../lib/prototype.ts";
 import { assess, categoryOf, datedFrom, REVENUE_FLOOR } from "../lib/score.ts";
 import { registeredIn, registryUrl, signalsOf } from "../lib/signals.ts";
 import { claudeReady, findWebsite, reviewSite, writeOutreach } from "./claude.server.ts";
-import { APP_URL, db, found, log, previewUrl, Problem, profile, readSetting, writeSetting } from "./core.server.ts";
+import { db, found, log, Problem, profile, readSetting, sitePreview, writeSetting } from "./core.server.ts";
 import { isSuppressed, send } from "./gmail.server.ts";
 
 type Prospect = typeof prospects.$inferSelect;
@@ -562,31 +561,12 @@ export async function setOutreach(companyId: string, state: "queued" | "not_now"
   else await log(companyId, "reopened", "Put back in outreach");
 }
 
-/** The address to send, once a version has been approved to share. */
-async function prototypeUrl(companyId: string): Promise<string | null> {
-  // Before Studio is online its links open on this computer only, so never put one in an email.
-  if (onlyHere(APP_URL())) return null;
-  const [one] = await db()
-    .select({ token: prototypes.token, slug: companies.slug })
-    .from(prototypes)
-    .innerJoin(companies, eq(prototypes.companyId, companies.id))
-    .where(
-      and(
-        eq(prototypes.companyId, companyId),
-        isNotNull(prototypes.sharedVersion),
-        gt(prototypes.expiresAt, Date.now()),
-      ),
-    )
-    .orderBy(desc(prototypes.createdAt))
-    .limit(1);
-  return one ? previewUrl(one.slug, one.token) : null;
-}
-
 /** Writes the outreach email for a company. */
 export async function draft(companyId: string, useClaude: boolean): Promise<{ subject: string; body: string }> {
   const c = await getCompany(companyId);
   const me = await profile();
-  const url = await prototypeUrl(c.id);
+  // The email links to the site built for them, once it has a preview.
+  const url = await sitePreview(c.id);
   // What the lead finder learned about their website, when that is where they came from.
   const [lead] = await db()
     .select({ websiteStatus: prospects.websiteStatus, audit: prospects.audit })

@@ -64,7 +64,7 @@ import { COMPANY_KIND, COMPANY_STATUS, STAGES } from "~/lib/plans.ts";
 import { ROAD, type Stage, stepsDone } from "~/lib/portal.ts";
 import { load } from "~/lib/queries.ts";
 import { addressOf, remember } from "~/lib/slugs.ts";
-import { createRecord, type getCompany, importPastMail } from "~/server/fns.ts";
+import { createRecord, deleteEvents, type getCompany, importPastMail } from "~/server/fns.ts";
 
 const TABS = [
   ["activity", "Activity", Activity],
@@ -121,6 +121,7 @@ function CompanyPage() {
   const company = useSave("companies");
   const deal = useSave("deals");
   const remove = useDelete("companies", "Company deleted", () => void navigate({ to: "/app/companies" }));
+  const forget = useAct((ids: string[]) => deleteEvents({ data: { ids } }), { done: "Removed from activity" });
   const past = useAct(() => importPastMail({ data: { id } }), {
     done: (r) => `${r.added} past ${r.added === 1 ? "email" : "emails"} added`,
   });
@@ -146,7 +147,8 @@ function CompanyPage() {
   const due = winning && isDue(c);
   const save = (field: string) => (value: string) => company.mutate({ id, values: { [field]: value || null } });
   const contacts = [...r.people, ...(c.email ? [{ name: c.name, email: c.email }] : [])];
-  const shared = r.designs.find((p) => p.sharedVersion !== null);
+  // The address of the site built for them, once it has a preview. Emails and the outreach rows link to it.
+  const preview = r.sites.find((site) => site.previewDeploy)?.previewDeploy?.url ?? null;
   const count: Record<string, number> = {
     email: r.threads.length,
     notes: r.notes.length,
@@ -230,6 +232,17 @@ function CompanyPage() {
               </Menu>
             </div>
           </div>
+          {r.stage === "waiting" && r.sites.length === 0 && !winning && !setAside(c) && c.status === "lead" && (
+            <Section title="Where they stand">
+              <p className="text-sm leading-relaxed text-muted">
+                Nothing to show them yet. Build their site and put up its preview: the Website tab has the folder name
+                and the command to start.
+              </p>
+              <div className="mt-3">
+                <Button onClick={() => void navigate({ search: { tab: "site" } })}>Start their site</Button>
+              </div>
+            </Section>
+          )}
           {(r.stage !== "waiting" || r.sites.length > 0) && (
             <Section title="Where they stand">
               <Journey
@@ -242,7 +255,7 @@ function CompanyPage() {
           )}
           {(winning || setAside(c)) && (
             <Section title="Outreach">
-              <OutreachSide lead={c} designs={r.designs} />
+              <OutreachSide lead={c} preview={preview} />
             </Section>
           )}
           <Section title="Details">
@@ -294,7 +307,7 @@ function CompanyPage() {
                 defaultValue={c.description ?? ""}
                 onBlur={(e) => e.target.value !== (c.description ?? "") && save("description")(e.target.value)}
                 rows={3}
-                placeholder="Used when designing their prototype"
+                placeholder="A line or two about them"
                 aria-label="What they do"
                 className="mt-1 block w-full resize-y rounded-lg border border-line bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none focus:border-accent"
               />
@@ -371,7 +384,11 @@ function CompanyPage() {
             {tab === "activity" && (
               <div className="p-6">
                 <QuickNote companyId={id} />
-                {r.events.length ? <Timeline events={r.events} /> : <Empty title="No activity yet" />}
+                {r.events.length ? (
+                  <Timeline events={r.events} onRemove={(one) => forget.mutate([one])} />
+                ) : (
+                  <Empty title="No activity yet" />
+                )}
               </div>
             )}
             {tab === "email" && (
@@ -388,11 +405,7 @@ function CompanyPage() {
                   senderName: r.sender,
                   phone: r.phone,
                   portalUrl: r.portalUrl,
-                  previewUrl: shared
-                    ? c.slug
-                      ? `${r.siteUrl}/preview/${c.slug}`
-                      : `${r.appUrl}/c/${shared.token}`
-                    : null,
+                  previewUrl: preview,
                   agreementWaiting: r.agreements.some((a) => a.status === "sent"),
                 })}
               />
@@ -428,7 +441,7 @@ function CompanyPage() {
         open={deleting}
         onClose={() => setDeleting(false)}
         title={`Delete ${c.name}?`}
-        text="Its deals, notes, tasks, sites, prototypes and timeline are deleted too. This cannot be undone."
+        text="Its deals, notes, tasks, sites and timeline are deleted too. This cannot be undone."
         action="Delete company"
         onConfirm={() => remove.mutate([id])}
       />
@@ -725,9 +738,9 @@ function Journey({
   const done = stepsDone(stage);
   const move: Record<Stage, string> = {
     declined: "They said no. Reopen the deal on the Billing tab if that changes.",
-    waiting: "A site exists but they have no design or client page yet.",
-    design: "They have the design. Yours: follow up until they say it looks right.",
-    price: "They like the design. Yours: set the price and send the agreement.",
+    waiting: "A site exists but it has no preview or client page yet.",
+    design: "The preview is up. Yours: send them the address or their page link, then follow up until they say it looks right.",
+    price: "They like the site. Yours: set the price and send the agreement.",
     agreement: "The agreement is with them. Waiting for a signature.",
     payment: "Signed. Waiting for them to start the plan on their page.",
     building: !site

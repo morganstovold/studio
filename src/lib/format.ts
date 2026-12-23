@@ -80,9 +80,3 @@ export function hostOf(url: string | null | undefined): string {
     return url;
   }
 }
-
-export const escapeHtml = (text: string) =>
-  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
-/** Whether a link opens on this computer only, because Studio is not online yet. */
-export const onlyHere = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(url);

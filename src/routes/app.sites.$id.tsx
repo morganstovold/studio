@@ -43,6 +43,7 @@ import {
   toast,
   Toggle,
   VisitorsLoading,
+  useAct,
 } from "~/components/ui.tsx";
 import { ago, mid } from "~/lib/format.ts";
 import { SITE_STATUS } from "~/lib/plans.ts";
@@ -56,6 +57,8 @@ import {
   type getSite,
   getVisitors,
   setSiteDomain,
+  deleteMessage,
+  removeSiteDomain,
 } from "~/server/fns.ts";
 
 const TABS = [
@@ -291,25 +294,6 @@ function SitePage() {
               </button>
             </Row>
           </div>
-          {s.previewDeploy && (
-            <div className="border-t border-line px-5 py-4">
-              <div className="flex items-start gap-3 text-sm">
-                <Toggle
-                  label="Show the preview in place of the early design"
-                  on={s.replacesDesign}
-                  onChange={(replacesDesign) => update({ replacesDesign })}
-                />
-                <span>
-                  Replace the early design
-                  <span className="block text-xs text-muted">
-                    {s.replacesDesign
-                      ? "The link they were emailed opens this preview."
-                      : "The link they were emailed still opens the one-page design."}
-                  </span>
-                </span>
-              </div>
-            </div>
-          )}
         </aside>
         <Tabs
           value={tab}
@@ -673,6 +657,10 @@ function Domain({ r, running, deploy }: { r: Loaded; running: boolean; deploy: (
   const state = check.data ?? s.health ?? undefined;
   // The deploy that is live was built for the domain on the record. After a change of domain it is not, yet.
   const current = !!s.domain && !!s.liveDeploy && new URL(s.liveDeploy.url).hostname === `www.${s.domain}`;
+  const [removing, setRemoving] = useState(false);
+  const remove = useAct(() => removeSiteDomain({ data: { id: s.id } }), {
+    done: ({ domain }) => `${domain} removed. The live site comes down in about a minute.`,
+  });
   const again = () => {
     check.mutate();
     void cloud.refetch();
@@ -816,6 +804,23 @@ function Domain({ r, running, deploy }: { r: Loaded; running: boolean; deploy: (
               </p>
             )}
           </div>
+          <div className="mt-8 border-t border-line pt-5">
+            <Button look="danger" disabled={remove.isPending} onClick={() => setRemoving(true)}>
+              Remove this domain
+            </Button>
+            <p className="mt-2 text-sm text-muted">
+              Takes the site off www.{s.domain} and back to its preview. The client's own records at their domain
+              company are theirs to remove.
+            </p>
+          </div>
+          <Confirm
+            open={removing}
+            onClose={() => setRemoving(false)}
+            title={`Remove ${s.domain}?`}
+            text={`The site stops answering at www.${s.domain}, and its deploys, checks and problems on that domain are deleted. The preview stays.`}
+            action="Remove domain"
+            onConfirm={() => remove.mutate(undefined)}
+          />
         </>
       )}
     </div>
@@ -825,6 +830,7 @@ function Domain({ r, running, deploy }: { r: Loaded; running: boolean; deploy: (
 // ── Form messages ─────────────────────────────────────────────────────────────────────────────────
 
 function Messages({ r, save }: { r: Loaded; save: (email: string) => void }) {
+  const drop = useAct((id: string) => deleteMessage({ data: { id } }), { done: "Message deleted" });
   return (
     <>
       <div className="border-b border-line px-5 py-2">
@@ -855,6 +861,14 @@ function Messages({ r, save }: { r: Loaded; save: (email: string) => void }) {
                     </a>
                   )}
                   <span className="ml-auto text-xs text-muted">{mid(ago(m.createdAt))}</span>
+                  <button
+                    type="button"
+                    className="text-xs text-muted underline-offset-2 hover:text-ink hover:underline"
+                    disabled={drop.isPending}
+                    onClick={() => drop.mutate(m.id)}
+                  >
+                    Delete
+                  </button>
                 </p>
                 <p className="mt-1 max-w-prose leading-relaxed break-words whitespace-pre-line text-ink-2">
                   {m.message}

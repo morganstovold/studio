@@ -1,13 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { and, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import * as t from "../db/schema.ts";
 import { DAY } from "../lib/format.ts";
 import type { Terms } from "../lib/plans.ts";
 import { isWant, stageOf, WANTS } from "../lib/portal.ts";
-import { db, firstDeal, log, Problem, profile, readSetting, sha256 } from "./core.server.ts";
+import { db, firstDeal, log, Problem, profile, readSetting, settleTasks, sha256 } from "./core.server.ts";
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { visitor } from "./guard.ts";
@@ -33,19 +33,7 @@ export const getPortal = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     const c = await companyOf(data.token);
     const d = db();
-    const [shared, agreements, quotes, invoices, changes, sites, liked, declined] = await Promise.all([
-      d
-        .select({ token: t.prototypes.token, version: t.prototypes.sharedVersion, updatedAt: t.prototypes.updatedAt })
-        .from(t.prototypes)
-        .where(
-          and(
-            eq(t.prototypes.companyId, c.id),
-            isNotNull(t.prototypes.sharedVersion),
-            gt(t.prototypes.expiresAt, Date.now()),
-          ),
-        )
-        .orderBy(desc(t.prototypes.createdAt))
-        .limit(1),
+    const [agreements, quotes, invoices, changes, sites, liked, declined] = await Promise.all([
       d
         .select({
           id: t.agreements.id,
@@ -149,7 +137,7 @@ export const getPortal = createServerFn({ method: "GET" })
       /** Your own words to this client. */
       note: notes?.[c.id] ?? null,
       stage: stageOf({
-        prototype: !!shared[0] || sites.some((site) => site.previewDeploy),
+        preview: sites.some((site) => site.previewDeploy),
         approved: !!liked,
         sent,
         signed,
@@ -159,7 +147,6 @@ export const getPortal = createServerFn({ method: "GET" })
       }),
       paying,
       canPay: await stripeReady(),
-      prototype: shared[0] ?? null,
       /** When they said the design looks good, and what else they asked about. */
       approved: liked ? { at: liked.createdAt, wants: liked.detail } : null,
       offer: offer && forClient(offer),
@@ -221,7 +208,7 @@ export const approveDesign = createServerFn({ method: "POST" })
     const c = await companyOf(data.token);
     if (await approval(c.id)) return;
     const wants = WANTS.filter((want) => data.wants.includes(want.key)).map((want) => want.label);
-    await log(c.id, "approved", `${c.name} said the design looks good`, wants.join(", ") || null, c.name);
+    await log(c.id, "approved", `${c.name} said their new site looks right`, wants.join(", ") || null, c.name);
     // They have answered, so this is a conversation now.
     await firstDeal(c.id, "talking");
     await db()
@@ -232,7 +219,7 @@ export const approveDesign = createServerFn({ method: "POST" })
       .insert(t.tasks)
       .values({
         companyId: c.id,
-        title: `Talk plan and price with ${c.name}: they like the design${wants.length ? ` and asked about ${wants.join(", ").toLowerCase()}` : ""}`,
+        title: `Talk plan and price with ${c.name}: they like the site${wants.length ? ` and asked about ${wants.join(", ").toLowerCase()}` : ""}`,
         dueAt: Date.now(),
       });
   });
@@ -283,6 +270,7 @@ export const signAgreement = createServerFn({ method: "POST" })
       .returning({ id: t.agreements.id });
     if (signed.length === 0) throw new Problem("This agreement was just signed or withdrawn. Please reload the page.");
     await log(c.id, "agreement", `${data.name} signed the agreement`, agreement.version, data.name);
+    await settleTasks(c.id, "Talk plan and price with ");
     await db()
       .insert(t.tasks)
       .values({
@@ -349,7 +337,9 @@ export const requestChange = createServerFn({ method: "POST" })
         ),
       );
     if ((recent?.n ?? 0) >= 30) throw new Problem("That is a lot for one day. Please email us instead.");
-    const title = data.text.split("\n")[0]!.slice(0, 120);
+    // A long first line is cut at a word and marked, so their own request never reads as broken off mid-word.
+    const first = data.text.split("\n")[0]!;
+    const title = first.length <= 120 ? first : `${first.slice(0, 118).replace(/\s+\S*$/, "")}…`;
     await d.insert(t.changeRequests).values({ companyId: c.id, title, detail: data.text, source: "client page" });
     await log(c.id, "change", `Change requested: ${title}`, null, c.name);
   });

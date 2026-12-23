@@ -26,7 +26,6 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  PanelsTopLeft,
   Plus,
   Search,
   Settings,
@@ -63,7 +62,6 @@ const GROUPS: {
     items: [
       { to: "/app/intake", label: "Intake", icon: ClipboardList, count: "intake" },
       { to: "/app/leads", label: "Lead finder", icon: Compass },
-      { to: "/app/prototypes", label: "Prototypes", icon: PanelsTopLeft },
     ],
   },
   {
@@ -101,23 +99,9 @@ function useReadyAhead() {
   const queries = useQueryClient();
   useEffect(() => {
     const timer = setTimeout(() => {
-      const { home, companies, people, deals, tasks, sites, changes, threads, queue, settings, money, prototypes } =
-        load;
+      const { home, companies, people, deals, tasks, sites, changes, threads, queue, settings, money } = load;
       void (async () => {
-        for (const one of [
-          home,
-          companies,
-          deals,
-          tasks,
-          people,
-          threads,
-          queue,
-          sites,
-          changes,
-          settings,
-          money,
-          prototypes,
-        ])
+        for (const one of [home, companies, deals, tasks, people, threads, queue, sites, changes, settings, money])
           await queries.prefetchQuery(one as typeof home);
       })();
     }, 300);

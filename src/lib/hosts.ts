@@ -1,6 +1,6 @@
 /**
- * One app answers on two addresses. The studio address (studio.morgannstovold.com) is the dashboard,
- * the client pages and the prototypes. The main address (morgannstovold.com) is the public page and
+ * One app answers on two addresses. The studio address (studio.morgannstovold.com) is the dashboard
+ * and the client pages. The main address (morgannstovold.com) is the public page and
  * its enquiry form, and nothing else. Any other address, such as localhost while developing, serves
  * both: the public page at / and the dashboard under /app.
  */
@@ -19,7 +19,7 @@ export function siteOf(host: string, publicHost: string): Site {
 export const DASH = "/app";
 /** Addresses on the studio address that are not dashboard screens. */
 const OWN =
-  /^\/(portal|preview|c|api|assets|_serverFn|_build|@|src|node_modules)(\/|$)|^\/(favicon\.(svg|png|ico)|apple-touch-icon\.png)$/;
+  /^\/(portal|preview|api|assets|_serverFn|_build|@|src|node_modules)(\/|$)|^\/(favicon\.(svg|png|ico)|apple-touch-icon\.png)$/;
 
 /** What the address bar shows on the studio address, as the app knows it: /companies is /app/companies. */
 export function inward(pathname: string): string {

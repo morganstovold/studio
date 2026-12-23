@@ -114,7 +114,7 @@ Their shared workspace and request screens map onto it almost one to one.
 - Dark rail with the wordmark, the existing groups, and the count beside Outreach.
 - Serif page titles on every screen.
 - Home: stat tiles as serif number plus label, and one summary sentence above them ("9 leads to contact, 1
-  prototype waiting on you, nothing overdue").
+  preview waiting on you, nothing overdue").
 - Tables restyled: soft header row, hairlines, two-line first cell, small tags.
 - Company page header in the workspace style: monogram, serif name, status tag, tabs.
 - Charts, when Money grows one, in greys with a single accent.

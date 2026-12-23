@@ -17,9 +17,7 @@ const ENV = {
   turnstileSite: "TURNSTILE_SITE_KEY",
   turnstileSecret: "TURNSTILE_SECRET_KEY",
 } as const;
-/** The photo libraries are only connected in Settings. */
-type Library = "pexels" | "pixabay" | "openverse";
-type Name = keyof typeof ENV | Library;
+type Name = keyof typeof ENV;
 
 interface Saved {
   readonly sealed: string;
@@ -31,8 +29,7 @@ type Store = Partial<Record<Name, Saved>> & {
 };
 
 const store = async () => (await readSetting<Store>("connections")) ?? {};
-const fromEnv = (name: Name) =>
-  name in ENV ? String((env as unknown as Record<string, unknown>)[ENV[name as keyof typeof ENV]] ?? "") : "";
+const fromEnv = (name: Name) => String((env as unknown as Record<string, unknown>)[ENV[name]] ?? "");
 const seal = async (key: string): Promise<Saved> => ({ sealed: await encrypt(key), end: key.slice(-4) });
 
 /**
@@ -83,49 +80,6 @@ export async function connectClaude(key: string): Promise<void> {
     throw new Problem("Claude could not be reached to check the key. Try again in a minute.");
   }
   await writeSetting("connections", { ...(await store()), claude: await seal(key) });
-}
-
-/** `accepts` is passed in because the photo search itself reads its key from here. */
-export async function connectLibrary(
-  library: "pexels" | "pixabay",
-  key: string,
-  accepts: (key: string) => Promise<boolean | undefined>,
-): Promise<void> {
-  const name = library === "pexels" ? "Pexels" : "Pixabay";
-  const ok = await accepts(key);
-  if (ok === false) throw new Problem(`${name} did not accept this key. Copy it again from your ${name} account.`);
-  if (ok === undefined) throw new Problem(`${name} could not be reached to check the key. Try again in a minute.`);
-  await writeSetting("connections", { ...(await store()), [library]: await seal(key) });
-}
-
-/**
- * Asks Openverse for a free key. Openverse then emails a link, and the key only gets its full allowance once that is
- * clicked. Its two halves are kept together, as "id:secret".
- */
-export async function connectOpenverse(email: string): Promise<void> {
-  const response = await fetch("https://api.openverse.org/v1/auth_tokens/register/", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      // The name has to be unlike every other one registered there.
-      name: `Studio ${crypto.randomUUID().slice(0, 8)}`,
-      description: "Finds freely licensed photos for draft websites made for local businesses and charities.",
-      email,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  }).catch(() => undefined);
-  if (!response) throw new Problem("Openverse could not be reached. Try again in a minute.");
-  const out = (await response.json().catch(() => null)) as { client_id?: string; client_secret?: string } | null;
-  if (!response.ok || !out?.client_id || !out.client_secret)
-    throw new Problem(
-      response.status === 429
-        ? "Openverse is not taking requests from here right now. Try again in an hour."
-        : "Openverse did not give out a key. Check the email address and try again.",
-    );
-  await writeSetting("connections", {
-    ...(await store()),
-    openverse: await seal(`${out.client_id}:${out.client_secret}`),
-  });
 }
 
 const EVENTS = [
@@ -237,14 +191,11 @@ export async function connectTurnstile(site: string, secret: string): Promise<vo
 }
 
 /** Forgets the keys saved here. A key in .env stays, because only the owner can remove that. */
-export async function forget(service: "claude" | "stripe" | "google" | "turnstile" | Library): Promise<void> {
+export async function forget(service: "claude" | "stripe" | "google" | "turnstile"): Promise<void> {
   const saved = await store();
   if (service === "stripe") await dropHook(saved);
   const gone = {
     claude: ["claude"],
-    pexels: ["pexels"],
-    pixabay: ["pixabay"],
-    openverse: ["openverse"],
     stripe: ["stripe", "stripeHook", "stripeHookId"],
     google: ["googleId", "googleSecret"],
     turnstile: ["turnstileSite", "turnstileSecret"],

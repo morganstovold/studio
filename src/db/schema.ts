@@ -1,7 +1,6 @@
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 import type { AuditResult } from "../lib/audit.ts";
-import type { PictureInfo, Study } from "../lib/prototype.ts";
 
 const id = () =>
   text()
@@ -159,8 +158,6 @@ export const sites = sqliteTable("sites", {
   repo: text(),
   /** While on, no automated job may touch the site. */
   byHand: integer({ mode: "boolean" }).notNull().default(false),
-  /** While on, a link to this company's early design leads to the site's preview instead. Turned on by hand, once the preview has been looked at. */
-  replacesDesign: integer({ mode: "boolean" }).notNull().default(false),
   brief: text(),
   notifyEmail: text(),
   submissionKey: text()
@@ -177,53 +174,6 @@ export const sites = sqliteTable("sites", {
   createdAt: created(),
   updatedAt: created(),
 });
-
-/** An early design of a new website, made to show an organization before it decides. */
-export const prototypes = sqliteTable(
-  "prototypes",
-  {
-    id: id(),
-    workspaceId: workspace(),
-    companyId: text()
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    /** The unguessable part of its address. It stays the same when the design changes. */
-    token: text().notNull().unique(),
-    /** The version anyone with the link sees. Empty until you approve one. */
-    sharedVersion: integer(),
-    /** What we read on their current website, so a change does not have to read it again. */
-    study: text({ mode: "json" }).$type<Study>(),
-    /** Their own pictures, copied to our storage. */
-    pictures: text({ mode: "json" }).$type<PictureInfo[]>(),
-    /** When the work now running began. */
-    buildingAt: integer(),
-    problem: text(),
-    expiresAt: integer().notNull(),
-    createdAt: created(),
-    updatedAt: created(),
-  },
-  (t) => [index("prototypes_company").on(t.companyId)],
-);
-
-export const prototypeVersions = sqliteTable(
-  "prototype_versions",
-  {
-    id: id(),
-    prototypeId: text()
-      .notNull()
-      .references(() => prototypes.id, { onDelete: "cascade" }),
-    number: integer().notNull(),
-    html: text().notNull(),
-    /** What we asked for. Empty for a first version without wishes. */
-    request: text().notNull().default(""),
-    summary: text().notNull().default(""),
-    /** Facts the owner should supply. Never shown on the page. */
-    missing: text({ mode: "json" }).$type<string[]>().notNull(),
-    costCents: real().notNull().default(0),
-    createdAt: created(),
-  },
-  (t) => [uniqueIndex("prototype_versions_number").on(t.prototypeId, t.number)],
-);
 
 export const changeRequests = sqliteTable("change_requests", {
   id: id(),
