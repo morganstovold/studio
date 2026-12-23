@@ -24,7 +24,7 @@ import { fillAgreement, STARTER, type Template, valuesFor } from "../lib/agreeme
 import { DAY, titleCase } from "../lib/format.ts";
 import { dashUrl } from "../lib/hosts.ts";
 import { nextStep, slugOf } from "../lib/outreach.ts";
-import { BUSINESS_CATEGORIES, hostName } from "../lib/places.ts";
+import { hostName } from "../lib/places.ts";
 import {
   eachMonth,
   isPlan,
@@ -37,7 +37,6 @@ import {
   termsOf,
 } from "../lib/plans.ts";
 import { stageOf } from "../lib/portal.ts";
-import { claudeReady, readSearch, writeReply } from "./claude.server.ts";
 import * as keys from "./connections.server.ts";
 import { APP_URL, db, found, log, Problem, profile, readSetting, secretToken, writeSetting } from "./core.server.ts";
 import * as deals from "./deals.server.ts";
@@ -967,7 +966,7 @@ const PAGE = 50;
 
 function leadsWhere(f: LeadFilters) {
   const p = t.prospects;
-  const size = sql<string>`coalesce(${p.audit}->>'$.review.size', ${p.audit}->>'$.size.is')`;
+  const size = sql<string>`${p.audit}->>'$.size.is'`;
   // Asking for a size by name means wanting to see it, even where that size is usually hidden.
   const shown = f.size === "large" ? ["good", "large"] : f.size === "small" ? ["good", "small"] : ["good"];
   return and(
@@ -1030,7 +1029,6 @@ export const listProspects = createServerFn({ method: "GET" })
       hidden: Object.fromEntries(groups.filter((g) => g.status === "new").map((g) => [g.fit, g.n])),
       cities: me.cities,
       state: me.state,
-      claude: await claudeReady(),
       any: groups.length > 0,
     };
   });
@@ -1079,19 +1077,6 @@ export const importCharities = createServerFn({ method: "POST" })
     const out = await find.importIrs(data.state, data.cities);
     await remember(data.state, data.cities.map(titleCase));
     return out;
-  });
-
-export const describeSearch = createServerFn({ method: "POST" })
-  .middleware([owner])
-  .validator(z.object({ text: z.string().trim().min(3).max(500) }))
-  .handler(async ({ data }) => {
-    const me = await profile();
-    const { value } = await readSearch(data.text, me.cities);
-    return {
-      ...value,
-      cities: value.cities.filter((c) => me.cities.includes(c)),
-      categories: value.categories.filter((c) => /^[A-Z]$/.test(c) || BUSINESS_CATEGORIES.includes(c)),
-    };
   });
 
 const lead = z.object({
@@ -1162,13 +1147,8 @@ export const queueProspects = createServerFn({ method: "POST" })
 
 export const auditProspect = createServerFn({ method: "POST" })
   .middleware([owner])
-  .validator(z.object({ id: z.string(), review: z.boolean().default(false) }))
-  .handler(({ data }) => find.audit(data.id, data.review));
-
-export const discoverProspect = createServerFn({ method: "POST" })
-  .middleware([owner])
   .validator(id)
-  .handler(({ data }) => find.discover(data.id));
+  .handler(({ data }) => find.audit(data.id));
 
 // ── Outreach ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -1204,7 +1184,6 @@ export const getQueue = createServerFn({ method: "GET" })
       sender: me.sender,
       signature: [me.phone, me.website],
       gmail: google ? (google.from ?? google.email) : null,
-      claude: await claudeReady(),
     };
   });
 
@@ -1217,8 +1196,8 @@ export const setOutreach = createServerFn({ method: "POST" })
 // These three take the company's id.
 export const draftOutreach = createServerFn({ method: "POST" })
   .middleware([owner])
-  .validator(z.object({ id: z.string(), claude: z.boolean() }))
-  .handler(({ data }) => find.draft(data.id, data.claude));
+  .validator(id)
+  .handler(({ data }) => find.draft(data.id));
 export const sendOutreach = createServerFn({ method: "POST" })
   .middleware([owner])
   .validator(z.object({ id: z.string(), subject: short.min(1), body: z.string().trim().min(1).max(10_000) }))
@@ -1266,7 +1245,7 @@ export const getThread = createServerFn({ method: "GET" })
     const mailbox = await gmail.connection();
     // Our own addresses, so a reply can copy everyone else who was on the last email.
     const mine = [mailbox?.email, mailbox?.from].filter((one): one is string => !!one);
-    return { ...thread, companyName, messages, mine, claude: await claudeReady() };
+    return { ...thread, companyName, messages, mine };
   });
 
 export const updateThread = createServerFn({ method: "POST" })
@@ -1305,35 +1284,6 @@ export const sendEmail = createServerFn({ method: "POST" })
         ...(data.threadId ? { threadId: data.threadId } : {}),
       } as Parameters<typeof gmail.send>[0]),
     };
-  });
-
-export const draftReply = createServerFn({ method: "POST" })
-  .middleware([owner])
-  .validator(z.object({ threadId: z.string(), wishes: z.string().max(2000) }))
-  .handler(async ({ data }) => {
-    const [thread] = await db()
-      .select({ name: t.companies.name })
-      .from(t.threads)
-      .leftJoin(t.companies, eq(t.threads.companyId, t.companies.id))
-      .where(eq(t.threads.id, data.threadId));
-    const rows = await db()
-      .select()
-      .from(t.messages)
-      .where(eq(t.messages.threadId, data.threadId))
-      .orderBy(desc(t.messages.sentAt))
-      .limit(8);
-    const conversation = rows
-      .toReversed()
-      .map((m) => `${m.direction === "out" ? "Us" : m.fromName || m.fromEmail}: ${m.body.slice(0, 4000)}`)
-      .join("\n\n---\n\n");
-    return (
-      await writeReply({
-        senderName: (await profile()).sender,
-        client: thread?.name ?? "Unknown",
-        conversation,
-        wishes: data.wishes,
-      })
-    ).value;
   });
 
 export const syncMail = createServerFn({ method: "POST" })
@@ -1741,10 +1691,9 @@ export const getMoney = createServerFn({ method: "GET" })
 export const getSettings = createServerFn({ method: "GET" })
   .middleware([owner])
   .handler(async () => {
-    const [google, me, claude, stripe, hook, googleId, turnstile, live, agreement, blocked] = await Promise.all([
+    const [google, me, stripe, hook, googleId, turnstile, live, agreement, blocked] = await Promise.all([
       gmail.connection(),
       profile(),
-      keys.shown("claude"),
       keys.shown("stripe"),
       keys.shown("stripeHook"),
       keys.shown("googleId"),
@@ -1760,7 +1709,6 @@ export const getSettings = createServerFn({ method: "GET" })
     return {
       profile: me,
       appUrl: APP_URL(),
-      claude,
       stripe: stripe && { ...stripe, live, hook: !!hook },
       googleKeys: googleId,
       turnstile,
@@ -1777,7 +1725,6 @@ export const connectService = createServerFn({ method: "POST" })
   .middleware([owner])
   .validator(
     z.discriminatedUnion("service", [
-      z.object({ service: z.literal("claude"), key: secretText.min(1) }),
       // The key may be left out to add a signing secret to the Stripe key already saved.
       z.object({ service: z.literal("stripe"), key: secretText, hook: secretText }),
       z.object({ service: z.literal("google"), id: secretText.min(1), secret: secretText.min(1) }),
@@ -1786,15 +1733,14 @@ export const connectService = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }): Promise<{ note: string }> => {
     if (data.service === "stripe") return keys.connectStripe(data.key, data.hook);
-    if (data.service === "claude") await keys.connectClaude(data.key);
-    else if (data.service === "turnstile") await keys.connectTurnstile(data.id, data.secret);
+    if (data.service === "turnstile") await keys.connectTurnstile(data.id, data.secret);
     else await keys.connectGoogle(data.id, data.secret);
     return { note: "" };
   });
 
 export const disconnectService = createServerFn({ method: "POST" })
   .middleware([owner])
-  .validator(z.object({ service: z.enum(["claude", "stripe", "google", "turnstile"]) }))
+  .validator(z.object({ service: z.enum(["stripe", "google", "turnstile"]) }))
   .handler(({ data }) => keys.forget(data.service));
 
 export const saveProfile = createServerFn({ method: "POST" })

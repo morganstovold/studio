@@ -14,7 +14,6 @@ import {
   Plug,
   Settings,
   ShieldCheck,
-  Sparkles,
   Store,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -203,11 +202,10 @@ function Studio({ s }: { s: Saved }) {
 
 // ── Connections ──────────────────────────────────────────────────────────────────────────────────
 
-type Service = "google" | "stripe" | "claude" | "turnstile";
+type Service = "google" | "stripe" | "turnstile";
 const NAMES: Record<Service, string> = {
   google: "Gmail",
   stripe: "Stripe",
-  claude: "Claude",
   turnstile: "Cloudflare check",
 };
 
@@ -315,22 +313,6 @@ function Connections({ s }: { s: Saved }) {
           ) : (
             "Take monthly payments and send invoices for larger work."
           )}
-        </ServiceRow>
-        <ServiceRow
-          name="Claude"
-          mark={<Sparkles />}
-          state={s.claude ? "Connected" : undefined}
-          actions={
-            <>
-              {s.claude?.saved && <Button onClick={() => setOff("claude")}>Disconnect</Button>}
-              <Button look={s.claude ? "plain" : "primary"} onClick={() => setOpen("claude")}>
-                {s.claude ? "Change key" : "Connect"}
-              </Button>
-            </>
-          }
-        >
-          {s.claude ? keyEnding(s.claude) : null}
-          Writes drafts, judges websites and finds missing ones.
         </ServiceRow>
         <ServiceRow
           name="Cloudflare check"
@@ -443,9 +425,7 @@ function Connect({ service, appUrl, onClose }: { service: Service; appUrl: strin
         data:
           service === "google" || service === "turnstile"
             ? { service, id: v.id, secret: v.secret }
-            : service === "stripe"
-              ? { service, key: v.key, hook: v.hook }
-              : { service, key: v.key },
+            : { service, key: v.key, hook: v.hook },
       }),
     {
       after: ({ note }) => {
@@ -456,9 +436,7 @@ function Connect({ service, appUrl, onClose }: { service: Service; appUrl: strin
     },
   );
   const ready =
-    service === "google" || service === "turnstile"
-      ? v.id.trim() && v.secret.trim()
-      : v.key.trim() || (service === "stripe" && v.hook.trim());
+    service === "google" || service === "turnstile" ? v.id.trim() && v.secret.trim() : v.key.trim() || v.hook.trim();
   return (
     <Modal open onClose={onClose} title={`Connect ${NAMES[service]}`}>
       <form
@@ -539,22 +517,6 @@ function Connect({ service, appUrl, onClose }: { service: Service; appUrl: strin
                   </Field>
                   <Field label="Secret key">
                     <Input type="password" {...text("secret")} />
-                  </Field>
-                </div>
-              </Step>
-            </>
-          )}
-          {service === "claude" && (
-            <>
-              <Step n={1}>
-                Open <Out href="https://platform.claude.com/settings/keys">API keys in the Claude Console</Out> and make
-                a key for Studio. It is billed separately from a Claude subscription.
-              </Step>
-              <Step n={2}>
-                Paste it here.
-                <div className="mt-3">
-                  <Field label="Key">
-                    <Input type="password" {...text("key")} placeholder="sk-ant-…" />
                   </Field>
                 </div>
               </Step>

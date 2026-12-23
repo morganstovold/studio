@@ -171,10 +171,6 @@ describe("score", () => {
     expect(assess({ ...listed, audit: { ...slightly, size: { is: "established", signs: [] } } }, now).fit).toBe("good");
     expect(assess({ ...ungraded, placeId: null }, now).fit).toBe("good");
   });
-  test("Claude's reading wins over the simple rules", () => {
-    const review = { summary: "", points: [], look: "modern" as const, size: "established" as const, sizeWhy: "" };
-    expect(assess({ ...business, audit: { ...business.audit!, gap: 0, review } }, now).fit).toBe("modern");
-  });
   test("never above each part's limit", () => {
     for (const category of [...Object.keys(BUSINESS), null])
       for (const revenue of [null, 1, 9e4, 3e6, 9e9]) {

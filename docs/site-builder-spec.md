@@ -250,6 +250,10 @@ Added 21 December, after the first test builds. The builder followed its rules a
 
 Workups and builds run in Claude Code on Morgan's machine, on the Max plan, not on API credit. GitHub (Actions or Cloudflare's Workers Builds) only checks and deploys; it runs no model. Cloud sessions are the way to build with the laptop closed, once the repository is on GitHub. Rough API cost if that ever changes, on the strongest model: about $4 to $6 a workup, $10 to $25 a first build, $0.50 to $2 a small change. These are estimates, not measurements.
 
+### Studio makes no AI calls (decided 22 December)
+
+Studio no longer calls the Claude API for anything: its Claude connection, the drafted emails, the website reviews, the website search and the search in plain words are removed. Where this spec or `site-creator-plan.md` has Studio making a Claude call (tidying the facts, proposing the site plan, "Apply with Claude"), that work is done in Claude Code in `studio-sites` instead, or by hand.
+
 ## The built site is the preview (decided 22 December)
 
 A business is no longer shown a one-page design made by Studio. A lead worth the effort gets a workup, three design directions made locally in Claude Code (`briefs/design.md`), and then the real site, built and deployed to its preview address. That address is what the first email links to. Studio's own design generator, its pages, its tables and its API spend are removed. A `/preview/<company>` link from an older email leads to the site's preview address.

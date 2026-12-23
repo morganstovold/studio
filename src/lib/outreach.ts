@@ -33,7 +33,6 @@ export function greeting(name: string | null | undefined): string {
 /**
  * A short first email: who is writing, why, and one question. It offers to make a preview; the preview itself is
  * made once they say yes. Only when their site is already built and has a preview does it carry the link instead.
- * Used when Claude is not connected.
  */
 /**
  * Most of these go to a shared inbox, where the reader is often not the one who decides. This tells them, in plain

@@ -2,14 +2,13 @@ import { env } from "cloudflare:workers";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 
 import { companies, deals, events, people, prospects } from "../db/schema.ts";
-import { type AuditResult, contactsIn, judge, type Page, pagesWorthReading, pageText } from "../lib/audit.ts";
+import { type AuditResult, contactsIn, judge, type Page, pagesWorthReading } from "../lib/audit.ts";
 import { DAY, titleCase } from "../lib/format.ts";
 import { irsReader, irsUrl } from "../lib/irs.ts";
 import { FOLLOW_UP_DAYS, footer, MAX_TOUCHES, plainDraft } from "../lib/outreach.ts";
 import { hostName } from "../lib/places.ts";
 import { assess, categoryOf, datedFrom, REVENUE_FLOOR } from "../lib/score.ts";
 import { registeredIn, registryUrl, signalsOf } from "../lib/signals.ts";
-import { claudeReady, findWebsite, reviewSite, writeOutreach } from "./claude.server.ts";
 import { db, found, log, Problem, profile, readSetting, sitePreview, writeSetting } from "./core.server.ts";
 import { isSuppressed, send } from "./gmail.server.ts";
 
@@ -225,8 +224,8 @@ async function contactPage(page: Page): Promise<string | undefined> {
   return contact?.status === 200 ? contactsIn(contact.html).email : undefined;
 }
 
-/** Opens a lead's website and grades it. Adds Claude's reading of it when asked. */
-export async function audit(id: string, withReview: boolean): Promise<void> {
+/** Opens a lead's website and grades it. */
+export async function audit(id: string): Promise<void> {
   const p = await getProspect(id);
   if (!p.website) throw new Problem("Add a website address first, or mark that there is none.");
   const keep = (values: Partial<Prospect>) =>
@@ -248,21 +247,8 @@ export async function audit(id: string, withReview: boolean): Promise<void> {
     throw new Problem(note);
   }
   const result = judge(page, p.kind, new Date(), p);
-  let review: AuditResult["review"] = p.audit?.review;
-  if (withReview && result.loads)
-    review = (
-      await reviewSite({
-        name: p.name,
-        kind: p.kind,
-        category: categoryOf(p),
-        url: page.url,
-        html: page.html,
-        text: pageText(page.html),
-        signs: result.dated?.signs ?? [],
-      })
-    ).value;
   const contacts = contactsIn(page.html);
-  let graded: AuditResult = { ...result, ...(review ? { review } : {}) };
+  let graded: AuditResult = result;
   if (result.loads) {
     // Only ask the registry about websites old enough to matter. The rest are set aside whatever it says.
     const since = datedFrom(graded) >= 4 ? await addressSince(p.host) : undefined;
@@ -310,7 +296,7 @@ async function gradeOne(id: string): Promise<void> {
     .from(prospects)
     .where(and(eq(prospects.id, id), waiting()));
   if (!still) return;
-  await audit(id, false).catch(async (error: unknown) => {
+  await audit(id).catch(async (error: unknown) => {
     if (error instanceof Problem) return;
     console.error("website check", error);
     await db()
@@ -465,32 +451,6 @@ export async function freeHost(website: string, self?: string): Promise<void> {
   if (other && other.id !== self) throw new Problem(`${other.name} is already a lead with that website.`);
 }
 
-/** Asks Claude to look for a lead's website, then checks what it found. */
-export async function discover(id: string): Promise<{ note: string }> {
-  const p = await getProspect(id);
-  const { value } = await findWebsite(p.name, p.city, p.state);
-  const website = value.website ? publicUrl(value.website).href : null;
-  if (website) await freeHost(website, id);
-  await db()
-    .update(prospects)
-    .set({
-      website,
-      host: hostName(website) ?? null,
-      websiteStatus: website ? "found" : "none",
-      audit: null,
-      checkedAt: null,
-      email: p.email ?? value.email?.toLowerCase() ?? null,
-      phone: p.phone ?? value.phone,
-    })
-    .where(eq(prospects.id, id));
-  await rescore(id);
-  if (website)
-    await audit(id, false).catch((error: unknown) => {
-      if (!(error instanceof Problem)) throw error;
-    });
-  return { note: value.note };
-}
-
 /**
  * Moves a lead into the CRM: a company, and a person when we know a name. From here on the company keeps
  * everything about winning it, and the lead is only what the lead finder found. Safe to repeat.
@@ -561,43 +521,30 @@ export async function setOutreach(companyId: string, state: "queued" | "not_now"
   else await log(companyId, "reopened", "Put back in outreach");
 }
 
-/** Writes the outreach email for a company. */
-export async function draft(companyId: string, useClaude: boolean): Promise<{ subject: string; body: string }> {
+/** Writes the outreach email for a company, fresh from the current settings each time. */
+export async function draft(companyId: string): Promise<{ subject: string; body: string }> {
   const c = await getCompany(companyId);
   const me = await profile();
   // The email links to the site built for them, once it has a preview.
   const url = await sitePreview(c.id);
   // What the lead finder learned about their website, when that is where they came from.
   const [lead] = await db()
-    .select({ websiteStatus: prospects.websiteStatus, audit: prospects.audit })
+    .select({ websiteStatus: prospects.websiteStatus })
     .from(prospects)
     .where(eq(prospects.companyId, c.id))
     .limit(1);
-  const shared = {
+  return plainDraft({
     // An email uses the name people call them by, when you have given one.
     name: c.knownAs ?? c.name,
     contactName: c.contactName,
     charity: c.kind === "charity",
     introducedBy: c.introducedBy,
     websiteStatus: lead?.websiteStatus ?? (c.website ? "found" : "none"),
-    audit: lead?.audit ?? null,
     conceptUrl: url,
     senderName: me.sender,
-    studio: me.studio,
     about: me.about ?? "",
     touch: c.touches,
-  };
-  const made =
-    useClaude && (await claudeReady())
-      ? (await writeOutreach({ ...shared, category: c.category ?? undefined, city: c.city, website: c.website })).value
-      : plainDraft(shared);
-  // Only a draft Claude wrote is kept. The plain one is free, so it is written fresh from the current settings each time.
-  const keep = useClaude && (await claudeReady());
-  await db()
-    .update(companies)
-    .set({ draftSubject: keep ? made.subject : null, draftBody: keep ? made.body : null })
-    .where(eq(companies.id, c.id));
-  return made;
+  });
 }
 
 export async function sentToday(): Promise<number> {
@@ -619,8 +566,6 @@ async function touched(c: Company, kind: string, title: string, detail: string) 
       lastTouchAt: Date.now(),
       // After the last follow-up, one more wait gives them time to answer before the company is set aside.
       nextTouchAt: Date.now() + FOLLOW_UP_DAYS * DAY,
-      draftSubject: null,
-      draftBody: null,
     })
     .where(eq(companies.id, c.id));
   await d

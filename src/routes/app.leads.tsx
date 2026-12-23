@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { ChevronLeft, ChevronRight, Compass, Pause, Play, Plus, Search, Sparkles, X } from "lucide-react";
-import { type SubmitEvent, useDeferredValue, useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Compass, Pause, Play, Plus, Search, X } from "lucide-react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 
 import { LeadFacts, Score } from "~/components/lead.tsx";
 import { Top } from "~/components/shell.tsx";
@@ -37,7 +37,6 @@ import {
   addProspect,
   auditProspect,
   gradingStatus,
-  describeSearch,
   findBusinesses,
   getLead,
   importCharities,
@@ -97,27 +96,11 @@ function LeadsPage() {
   const [open, setOpen] = useState<string>();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [modal, setModal] = useState<"find" | "add">();
-  const [ask, setAsk] = useState("");
   const [checking, setChecking] = useState<string>();
   const change = (values: Partial<LeadFilters>) => {
     setSelected(new Set());
     setF((now) => ({ ...now, page: 0, ...values }));
   };
-  const describe = useAct((text: string) => describeSearch({ data: { text } }), {
-    after: (out) => {
-      change({
-        ...NONE,
-        text: out.text,
-        cities: out.cities,
-        categories: out.categories,
-        minRevenue: out.minRevenue,
-        maxRevenue: out.maxRevenue,
-        website: out.website,
-        kind: out.kind,
-      });
-      toast("Filters set. Change them above if something is off.");
-    },
-  });
   const queue = useAct((ids: string[]) => queueProspects({ data: { ids } }), {
     done: "Added to outreach",
     after: () => setSelected(new Set()),
@@ -137,7 +120,7 @@ function LeadsPage() {
     let failed = 0;
     for (const [at, id] of ids.entries()) {
       setChecking(`Grading ${at + 1} of ${ids.length}`);
-      await auditProspect({ data: { id, review: d?.claude ?? false } }).catch(() => failed++);
+      await auditProspect({ data: { id } }).catch(() => failed++);
     }
     setChecking(undefined);
     setSelected(new Set());
@@ -182,27 +165,6 @@ function LeadsPage() {
       ) : (
         <div className="flex min-h-0 flex-1">
           <div className="relative flex min-w-0 flex-1 flex-col">
-            {d.claude && (
-              <form
-                className="flex h-11 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4"
-                onSubmit={(e: SubmitEvent) => {
-                  e.preventDefault();
-                  if (ask.trim()) describe.mutate(ask);
-                }}
-              >
-                <Sparkles className="size-4 shrink-0 text-accent" />
-                <input
-                  value={ask}
-                  onChange={(e) => setAsk(e.target.value)}
-                  aria-label="Describe the leads you want"
-                  placeholder="Describe who you want, such as contractors in Benicia with a dated website"
-                  className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none"
-                />
-                <Button type="submit" className="h-7" busy={describe.isPending} disabled={!ask.trim()}>
-                  Find
-                </Button>
-              </form>
-            )}
             <Toolbar>
               <SearchBox label="Search names" value={f.text} onChange={(text) => change({ text })} />
               <FilterMenu
@@ -404,7 +366,7 @@ function LeadsPage() {
               <SelectionBar count={selected.size} onClear={() => setSelected(new Set())}>
                 {checkable.length > 0 && (
                   <Button busy={!!checking} onClick={() => void checkAll(checkable)}>
-                    {checking ?? `Grade ${checkable.length}${d.claude ? " with Claude" : ""}`}
+                    {checking ?? `Grade ${checkable.length}`}
                   </Button>
                 )}
                 {f.status !== "company" && (
@@ -426,7 +388,7 @@ function LeadsPage() {
                 <Button look="ghost" aria-label="Close" icon={<X />} onClick={() => setOpen(undefined)} />
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                <LeadFacts key={lead.id} lead={lead} claude={d.claude} />
+                <LeadFacts key={lead.id} lead={lead} />
               </div>
             </aside>
           )}

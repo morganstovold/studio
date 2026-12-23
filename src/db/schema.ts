@@ -45,7 +45,7 @@ export const companies = sqliteTable(
     touches: integer().notNull().default(0),
     lastTouchAt: integer(),
     nextTouchAt: integer(),
-    /** An outreach email Claude wrote, kept until it is sent. */
+    // No longer used: the outreach email is written fresh from Settings each time it is opened.
     draftSubject: text(),
     draftBody: text(),
     /** The name as it reads in Studio's own addresses. Given the first time the company is opened. */

@@ -1,8 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
 import { ago, day, mid } from "~/lib/format.ts";
-import { load } from "~/lib/queries.ts";
 import { score } from "~/lib/score.ts";
 import { logTouch, setOutreach } from "~/server/fns.ts";
 
@@ -20,9 +18,6 @@ export interface Winning {
   readonly email: string | null;
   readonly phone: string | null;
   readonly contactName: string | null;
-  /** A draft Claude wrote, kept until it is sent. */
-  readonly draftSubject: string | null;
-  readonly draftBody: string | null;
 }
 
 /** Whether a company is yours to act on today, rather than waiting for a reply. */
@@ -146,7 +141,6 @@ export function OutreachSide({ lead, preview }: { lead: Winning; preview: string
 
 /** Why this company scored as it did, kept folded away until you want it. */
 export function LeadSide({ lead }: { lead: Lead }) {
-  const queue = useQuery(load.queue);
   return (
     <details className="group text-sm">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-muted hover:text-ink [&::-webkit-details-marker]:hidden">
@@ -155,7 +149,7 @@ export function LeadSide({ lead }: { lead: Lead }) {
         <span className="hidden group-open:inline">Hide</span>
       </summary>
       <div className="pt-4">
-        <LeadFacts lead={lead} claude={queue.data?.claude ?? false} inCompany />
+        <LeadFacts lead={lead} inCompany />
       </div>
     </details>
   );

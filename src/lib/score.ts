@@ -89,12 +89,9 @@ const UPSIDE: Record<string, number> = {
 export const REVENUE_FLOOR = 250_000;
 const REVENUE_CEILING = 10_000_000;
 
-/** Claude reads the whole page, so its view of the size wins over the plain rules. */
-export const sizeFrom = (p: Scorable): Size | undefined => p.audit?.review?.size ?? p.audit?.size?.is;
-const LOOK = { modern: 0, ageing: 4, dated: 8, "very dated": 10 } as const;
+export const sizeFrom = (p: Scorable): Size | undefined => p.audit?.size?.is;
 /** How old the website looks, from 0 to 10. */
-export const datedFrom = (audit: AuditResult): number =>
-  audit.review ? LOOK[audit.review.look] : (audit.dated?.points ?? 0);
+export const datedFrom = (audit: AuditResult): number => audit.dated?.points ?? 0;
 
 function websitePart(p: Scorable): ScorePart {
   const base = { label: "Website worth replacing", of: 40 };
@@ -140,7 +137,7 @@ function sizePart(p: Scorable): ScorePart {
           why: p.solo ? "This kind of work is often one person." : "Unknown until their website is graded.",
           known: false,
         };
-  const says = p.audit?.review?.sizeWhy ?? `${p.audit?.size?.signs.slice(0, 3).join(". ")}.`;
+  const says = `${p.audit?.size?.signs.slice(0, 3).join(". ")}.`;
   return {
     ...base,
     points: { tiny: 4, small: 17, established: 25, large: 5 }[size],

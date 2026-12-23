@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowUpRight, Building2, Copy, Download, MailOpen, Paperclip, Send, Sparkles, Wrench, X } from "lucide-react";
+import { ArrowUpRight, Building2, Copy, Download, MailOpen, Paperclip, Send, Wrench, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { footer, type MailTemplate } from "~/lib/outreach.ts";
 import { load } from "~/lib/queries.ts";
-import { draftOutreach, draftReply, getThread, sendEmail, sendOutreach, updateThread } from "~/server/fns.ts";
+import { draftOutreach, getThread, sendEmail, sendOutreach, updateThread } from "~/server/fns.ts";
 
 import { CompanyPicker, CreateRecord } from "./create.tsx";
 import type { Winning } from "./outreach.tsx";
@@ -191,29 +191,21 @@ export function Composer({
   const [from, setFrom] = useState<string | undefined>(lead ? OUTREACH : undefined);
   const queue = useQuery({ ...load.queue, enabled: !!lead });
   const q = queue.data;
-  // What the outreach text started as, and whether that was a draft Claude wrote, which is kept until it is sent.
+  // What the outreach text started as, so a change to it can be told apart.
   const [written, setWritten] = useState("");
-  const [saved, setSaved] = useState(false);
-  const draft = useAct((claude: boolean) => draftOutreach({ data: { id: lead!.id, claude } }), {
-    after: (made, claude) => {
+  const draft = useAct(() => draftOutreach({ data: { id: lead!.id } }), {
+    after: (made) => {
       setFrom(OUTREACH);
       setSubject(made.subject);
       setBody(made.body);
       setWritten(made.body);
-      setSaved(claude);
     },
   });
   const { mutate: writeDraft } = draft;
   const leadId = lead?.id;
   useEffect(() => {
-    if (!lead) return;
-    // A draft Claude wrote earlier is picked up where it was left. Otherwise the standard email is written fresh.
-    if (lead.draftBody) {
-      setSubject(lead.draftSubject ?? "");
-      setBody(lead.draftBody);
-      setWritten(lead.draftBody);
-      setSaved(true);
-    } else writeDraft(false);
+    // The standard email is written fresh from your settings each time.
+    if (lead) writeDraft(undefined);
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [leadId]);
   const outreach = !!lead && from === OUTREACH;
@@ -266,7 +258,7 @@ export function Composer({
               aria-pressed={outreach}
               className={outreach ? "border-accent!" : undefined}
               busy={draft.isPending}
-              onClick={() => (untouched ? writeDraft(false) : keep())}
+              onClick={() => (untouched ? writeDraft(undefined) : keep())}
             >
               {lead.touches === 0 ? "First email" : `Follow-up ${lead.touches}`}
             </Button>
@@ -286,16 +278,6 @@ export function Composer({
               {one.label}
             </Button>
           ))}
-          {outreach && q?.claude && (
-            <Button
-              icon={<Sparkles />}
-              className="ml-auto"
-              busy={draft.isPending}
-              onClick={() => (untouched ? writeDraft(true) : keep())}
-            >
-              Write with Claude
-            </Button>
-          )}
         </div>
       )}
       {outreach && (
@@ -310,23 +292,21 @@ export function Composer({
               title={
                 body !== written
                   ? "Your changes go out when you send. They are not kept if you leave this page."
-                  : saved
-                    ? "Claude wrote this one and it is kept until you send it or start over."
-                    : "Written from your settings each time you open it."
+                  : "Written from your settings each time you open it."
               }
             >
-              <Tag tone={body !== written ? "amber" : saved ? "violet" : "gray"}>
-                {body !== written ? "Edited, not saved" : saved ? "Saved draft by Claude" : "Standard email"}
+              <Tag tone={body !== written ? "amber" : "gray"}>
+                {body !== written ? "Edited, not saved" : "Standard email"}
               </Tag>
             </span>
           )}
-          {outreach && (saved || body !== written) && (
+          {outreach && body !== written && (
             <button
               type="button"
               className="shrink-0 py-1.5 text-sm whitespace-nowrap text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-50"
               title="Throws this one away and writes the standard email again."
               disabled={draft.isPending}
-              onClick={() => writeDraft(false)}
+              onClick={() => writeDraft(undefined)}
             >
               Start over
             </button>
@@ -487,7 +467,6 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
     refetchInterval: 30_000,
   });
   const [body, setBody] = useState("");
-  const [wishes, setWishes] = useState("");
   const [change, setChange] = useState(false);
   const mark = useAct((values: { unread?: boolean; companyId?: string | null }) =>
     updateThread({ data: { id, ...values } }),
@@ -513,7 +492,6 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
       },
     },
   );
-  const draft = useAct(() => draftReply({ data: { threadId: id, wishes } }), { after: (out) => setBody(out.body) });
 
   const unread = thread.data?.unread;
   const { mutate } = mark;
@@ -672,24 +650,10 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
                 Add Cc
               </Button>
             )}
-            {t.claude && (
-              <>
-                <input
-                  aria-label="What the reply should say"
-                  value={wishes}
-                  onChange={(e) => setWishes(e.target.value)}
-                  placeholder="What should it say? (optional)"
-                  className="h-8 min-w-0 flex-1 rounded-lg bg-hover px-2.5 text-sm outline-none focus:ring-2 focus:ring-accent"
-                />
-                <Button icon={<Sparkles />} busy={draft.isPending} onClick={() => draft.mutate(undefined)}>
-                  Draft with Claude
-                </Button>
-              </>
-            )}
             <Button
               look="primary"
               icon={<Send />}
-              className={cx(!t.claude && "ml-auto")}
+              className="ml-auto"
               busy={send.isPending}
               disabled={!body.trim() || !to}
               onClick={() => send.mutate({ to, cc, subject: /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}` })}

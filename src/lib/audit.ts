@@ -11,14 +11,6 @@ export interface AuditCheck {
 
 export type Size = "tiny" | "small" | "established" | "large";
 
-export interface SiteReview {
-  readonly summary: string;
-  readonly points: readonly string[];
-  readonly look: "modern" | "ageing" | "dated" | "very dated";
-  readonly size: Size;
-  readonly sizeWhy: string;
-}
-
 export interface AuditResult {
   readonly at: number;
   readonly url: string;
@@ -31,7 +23,6 @@ export interface AuditResult {
   /** 0 (recent) to 10 (from another era), with what gave it away. */
   readonly dated?: { readonly points: number; readonly signs: readonly string[] };
   readonly size?: { readonly is: Size; readonly signs: readonly string[] };
-  readonly review?: SiteReview;
   readonly signals?: Signals;
 }
 
@@ -214,7 +205,7 @@ export function sizeOf(html: string, known: Known = {}, now = new Date()): { is:
 const PARKED =
   /domain (?:name )?(?:is |may be )?(?:for sale|parked)|buy this domain|this domain has expired|website coming soon|site (?:is )?under construction|account (?:has been )?suspended|parkingcrew|sedoparking|hugedomains|future home of|default web page|welcome to nginx|apache2 (?:ubuntu|debian) default/i;
 
-export function judge(page: Page, kind: string, now = new Date(), known: Known = {}): Omit<AuditResult, "review"> {
+export function judge(page: Page, kind: string, now = new Date(), known: Known = {}): AuditResult {
   const { html } = page;
   const text = strip(html);
   // Frames and script-only pages hold their words elsewhere, so an empty body is not always a dead site.

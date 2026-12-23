@@ -1,4 +1,3 @@
-import Anthropic, { AuthenticationError } from "@anthropic-ai/sdk";
 import { env } from "cloudflare:workers";
 import { isNull } from "drizzle-orm";
 import { Stripe } from "stripe";
@@ -8,7 +7,6 @@ import { APP_URL, db, decrypt, encrypt, Problem, readSetting, writeSetting } fro
 
 /** Keys for outside services. One saved in Settings wins over the same key in .env. */
 const ENV = {
-  claude: "ANTHROPIC_API_KEY",
   stripe: "STRIPE_SECRET_KEY",
   stripeHook: "STRIPE_WEBHOOK_SECRET",
   googleId: "GOOGLE_CLIENT_ID",
@@ -68,19 +66,6 @@ export async function shown(name: Name) {
 
 export const isLive = (key: string) => /^(sk|rk)_live_/.test(key);
 const stripeFor = (key: string) => new Stripe(key, { httpClient: Stripe.createFetchHttpClient() });
-
-export async function connectClaude(key: string): Promise<void> {
-  if (!key.startsWith("sk-ant-")) throw new Problem("A Claude API key starts with sk-ant-.");
-  try {
-    await new Anthropic({ apiKey: key, maxRetries: 1 }).models.list({ limit: 1 });
-  } catch (error) {
-    if (error instanceof AuthenticationError)
-      throw new Problem("Claude did not accept this key. Copy it again, or make a new one.");
-    console.error("claude key check", error instanceof Error ? error.name : "failed");
-    throw new Problem("Claude could not be reached to check the key. Try again in a minute.");
-  }
-  await writeSetting("connections", { ...(await store()), claude: await seal(key) });
-}
 
 const EVENTS = [
   "customer.subscription.created",
@@ -191,11 +176,10 @@ export async function connectTurnstile(site: string, secret: string): Promise<vo
 }
 
 /** Forgets the keys saved here. A key in .env stays, because only the owner can remove that. */
-export async function forget(service: "claude" | "stripe" | "google" | "turnstile"): Promise<void> {
+export async function forget(service: "stripe" | "google" | "turnstile"): Promise<void> {
   const saved = await store();
   if (service === "stripe") await dropHook(saved);
   const gone = {
-    claude: ["claude"],
     stripe: ["stripe", "stripeHook", "stripeHookId"],
     google: ["googleId", "googleSecret"],
     turnstile: ["turnstileSite", "turnstileSecret"],

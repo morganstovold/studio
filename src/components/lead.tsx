@@ -1,23 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  CircleCheck,
-  CircleX,
-  ExternalLink,
-  Globe,
-  Plus,
-  RotateCcw,
-  ScanSearch,
-  Search,
-  ThumbsDown,
-} from "lucide-react";
+import { CircleCheck, CircleX, ExternalLink, Globe, Plus, RotateCcw, ScanSearch, ThumbsDown } from "lucide-react";
 
 import { hostOf } from "~/lib/format.ts";
 import { categoryOf, FIT, isQuiet, score, SIZE_LABEL, sizeFrom, websiteLook } from "~/lib/score.ts";
 import { hostingNow } from "~/lib/signals.ts";
 import { addressOf } from "~/lib/slugs.ts";
-import { auditProspect, discoverProspect, queueProspects, type listProspects, updateProspect } from "~/server/fns.ts";
+import { auditProspect, queueProspects, type listProspects, updateProspect } from "~/server/fns.ts";
 
-import { Button, ButtonLink, cx, Editable, Tag, toast, useAct } from "./ui.tsx";
+import { Button, ButtonLink, cx, Editable, Tag, useAct } from "./ui.tsx";
 
 export type Lead = Awaited<ReturnType<typeof listProspects>>["rows"][number];
 
@@ -43,11 +33,9 @@ export const websiteUrl = (url: string) => (/^https?:/i.test(url) ? url : `https
 /** What we know about one lead: contact details, the score and its reasons, and the website check. */
 export function LeadFacts({
   lead,
-  claude,
   inCompany,
 }: {
   lead: Lead;
-  claude: boolean;
   /**
    * Shown on the company's own page: a link to it would lead nowhere, and who to write to is kept on the company,
    * so only the score, the website grade and where the lead came from are left.
@@ -57,11 +45,8 @@ export function LeadFacts({
   const s = score(lead);
   const queries = useQueryClient();
   const save = useAct((values: Record<string, unknown>) => updateProspect({ data: { id: lead.id, values } }));
-  const check = useAct((review: boolean) => auditProspect({ data: { id: lead.id, review } }), {
+  const check = useAct(() => auditProspect({ data: { id: lead.id } }), {
     done: "Website graded",
-  });
-  const look = useAct(() => discoverProspect({ data: { id: lead.id } }), {
-    after: ({ note }) => toast(note || "Search finished"),
   });
   const queue = useAct(() => queueProspects({ data: { ids: [lead.id] } }), {
     done: "Added to outreach",
@@ -172,13 +157,8 @@ export function LeadFacts({
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           {lead.website && (
-            <Button icon={<ScanSearch />} busy={check.isPending} onClick={() => check.mutate(false)}>
+            <Button icon={<ScanSearch />} busy={check.isPending} onClick={() => check.mutate(undefined)}>
               {lead.audit ? "Grade again" : "Grade website"}
-            </Button>
-          )}
-          {!lead.website && claude && (
-            <Button icon={<Search />} busy={look.isPending} onClick={() => look.mutate(undefined)}>
-              Find with Claude
             </Button>
           )}
           {!lead.website && (
@@ -201,16 +181,6 @@ export function LeadFacts({
                   <li key={sign}>{sign}</li>
                 ))}
               </ul>
-            )}
-            {lead.audit.review && (
-              <div className="mt-3 rounded-lg bg-sunken p-3 text-sm leading-relaxed">
-                <p>{lead.audit.review.summary}</p>
-                <ul className="mt-2 list-disc space-y-1 pl-4 text-ink-2">
-                  {lead.audit.review.points.map((p) => (
-                    <li key={p}>{p}</li>
-                  ))}
-                </ul>
-              </div>
             )}
             <ul className="mt-3 space-y-2">
               {lead.audit.checks.map((c) => (

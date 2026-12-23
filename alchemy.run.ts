@@ -149,7 +149,6 @@ export const App = Cloudflare.Website.Vite(
         SITE_URL: siteDomain ? `https://${siteDomain}` : "http://site.localhost:1440",
         TURNSTILE_SITE_KEY: check ? check.sitekey : "",
         TURNSTILE_SECRET_KEY: check ? check.secret : Redacted.make(""),
-        ANTHROPIC_API_KEY: secret("ANTHROPIC_API_KEY"),
         GOOGLE_CLIENT_ID: text("GOOGLE_CLIENT_ID"),
         GOOGLE_CLIENT_SECRET: secret("GOOGLE_CLIENT_SECRET"),
         STRIPE_SECRET_KEY: secret("STRIPE_SECRET_KEY"),

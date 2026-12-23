@@ -216,11 +216,11 @@ describe("a lead that became a company", () => {
     expect(await won()).toMatchObject({ outreach: "queued", touches: 0, contactName: "Dana Reyes" });
     expect(await find.promote(lead)).toBe(company);
     expect(await core.db().select().from(t.companies)).toHaveLength(1);
-    expect((await find.draft(company, false)).body).toStartWith("Hi Dana,");
+    expect((await find.draft(company)).body).toStartWith("Hi Dana,");
   });
   test("the email greets whoever the company says to write to", async () => {
     await core.db().update(t.companies).set({ contactName: "Sam Ortiz", knownAs: "The Pantry" });
-    const made = await find.draft(company, false);
+    const made = await find.draft(company);
     expect(made.body).toStartWith("Hi Sam,");
     expect(made.subject).toContain("The Pantry");
   });

@@ -9,7 +9,6 @@ I built it to run my own business, [morgannstovold.com](https://morgannstovold.c
 - **It is one person's tool, not a product.** There is no support, no roadmap and no promise that anything stays the same.
 - **My details are built in.** The public page (`src/routes/index.tsx`, `src/routes/start.tsx`, `public/work`) is my own site, and `studio.morgannstovold.com` is set in `alchemy.run.ts`. See [Make it yours](#make-it-yours).
 - **The agreement wording is not legal advice.** It is what I send my own clients. Have yours checked.
-- **Some features cost money.** Email drafts and website reviews call the Claude API with your key. Grading leads does not.
 
 ## What it does
 
@@ -39,11 +38,10 @@ Database changes apply when `bun run dev` starts, so restart it after pulling on
 
 Open Settings → Connections and press Connect. Each one lists its steps. Keys are encrypted before they are stored, and only their last four characters are shown again. Keys in `.env` (see `.env.example`) also work, and ones saved in Settings win.
 
-| Service | What it turns on                                                       | How it connects                                          |
-| ------- | ---------------------------------------------------------------------- | -------------------------------------------------------- |
-| Gmail   | Reading, sending and filing client email                               | Google sign-in, after adding a client ID and secret once |
-| Stripe  | Plans, quotes and invoices                                             | A restricted or secret key                               |
-| Claude  | Email drafts, website reviews, finding websites, search in plain words | An API key                                               |
+| Service | What it turns on                         | How it connects                                          |
+| ------- | ---------------------------------------- | -------------------------------------------------------- |
+| Gmail   | Reading, sending and filing client email | Google sign-in, after adding a client ID and secret once |
+| Stripe  | Plans, quotes and invoices               | A restricted or secret key                               |
 
 **Gmail:** in Google Cloud, turn on the Gmail API, set the consent screen to Internal, and create a "Web application" OAuth client. Redirect addresses: `http://localhost:1440/api/google/callback` and the same path on your deployed studio address.
 
@@ -57,7 +55,7 @@ Settings → Agreement holds the standard wording. Fields such as `{{client}}` a
 
 **Find leads** adds the independent businesses of a city from the open [Overture Maps](https://overturemaps.org) list, or its charities from the IRS list. Neither needs a key. Chains, franchises, government and closed places are left out. Cities are located with OpenStreetMap's Nominatim.
 
-Each website is then opened once and graded for how old it looks and how big the organization seems. This runs while the Lead finder is open, a few at a time, and more slowly in the background. Grading never uses Claude. The list shows only strong leads: graded, reachable, with a clearly dated website and a score of at least 67 (`BAR` in `src/lib/score.ts`). Everyone else is kept but set aside: use the Fit filter to see them. Leads you add by hand always show.
+Each website is then opened once and graded for how old it looks and how big the organization seems. This runs while the Lead finder is open, a few at a time, and more slowly in the background. Grading uses plain rules and costs nothing. The list shows only strong leads: graded, reachable, with a clearly dated website and a score of at least 67 (`BAR` in `src/lib/score.ts`). Everyone else is kept but set aside: use the Fit filter to see them. Leads you add by hand always show.
 
 Grading also looks for recent dates and job openings, ad code, the company credited in the footer, and the year the web address was registered (from the public registry, for `.com`, `.net` and `.org`). A very old website whose newest date is five or more years back is marked "Check they’re open". When a strong lead has no email address, their contact page is read too. The rules are in `src/lib/audit.ts`, `src/lib/signals.ts` and `src/lib/score.ts`. After changing them, raise `RULES` in `src/server/prospects.server.ts` to score everyone again.
 
@@ -96,7 +94,7 @@ While developing, `localhost:1440` serves both. `studio.localhost:1440` and `sit
 
 - `src/routes` screens, `src/components` shared pieces
 - `src/server/fns.ts` everything the CRM can do, `portal.ts` everything a client can do
-- `src/server/*.server.ts` Gmail, Stripe, Claude, lead finder, intake
+- `src/server/*.server.ts` Gmail, Stripe, lead finder, intake
 - `src/lib` rules with no outside parts: scoring, website checks, agreement wording, plans
 - `src/db/schema.ts` the database. After a change: `bun run db:generate`
 - `docs` design notes and plans
