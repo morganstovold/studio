@@ -159,6 +159,8 @@ export const sites = sqliteTable("sites", {
   repo: text(),
   /** While on, no automated job may touch the site. */
   byHand: integer({ mode: "boolean" }).notNull().default(false),
+  /** While on, a link to this company's early design leads to the site's preview instead. Turned on by hand, once the preview has been looked at. */
+  replacesDesign: integer({ mode: "boolean" }).notNull().default(false),
   brief: text(),
   notifyEmail: text(),
   submissionKey: text()

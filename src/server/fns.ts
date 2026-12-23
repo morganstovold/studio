@@ -115,6 +115,7 @@ const FIELDS = {
     domain: optional,
     repo: optional,
     byHand: z.boolean(),
+    replacesDesign: z.boolean(),
     brief: z.string().max(50_000).nullable(),
     notifyEmail: optional,
   }),
@@ -151,6 +152,7 @@ const NICE: Record<string, string> = {
   contactName: "who to write to",
   notifyEmail: "form email",
   byHand: "working by hand",
+  replacesDesign: "shown in place of the early design",
 };
 
 async function check(table: Table, values: Record<string, unknown>, self?: string) {

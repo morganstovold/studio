@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowRight, Check, ExternalLink, Mail, Phone } from "lucide-react";
+import { ArrowRight, Check, Copy, ExternalLink, Mail, Phone, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 
@@ -22,10 +22,11 @@ import {
 import { agreementLines } from "~/lib/agreement.ts";
 import { day, money } from "~/lib/format.ts";
 import { dueToday, isPlan, PLANS, standard, type Terms } from "~/lib/plans.ts";
-import { canDecline, HEADLINE, ROAD, type Stage, stepsDone, type Want, WANTS } from "~/lib/portal.ts";
+import { canDecline, HEADLINE, ROAD, SITES_TARGET, type Stage, stepsDone, type Want, WANTS } from "~/lib/portal.ts";
 import {
   acceptQuote,
   approveDesign,
+  checkDomain,
   confirmPayment,
   declineDeal,
   getPortal,
@@ -131,6 +132,11 @@ function PortalPage() {
             {p.sites.map((site) => (
               <Site key={site.id} site={site} />
             ))}
+            {p.sites
+              .filter((site) => site.domain && site.status !== "paused")
+              .map((site) => (
+                <Domain key={site.id} token={token} siteId={site.id} domain={site.domain!} sender={p.sender} />
+              ))}
             {p.prototype && !client && <Preview token={p.prototype.token} changed={p.prototype.updatedAt} />}
             {p.stage === "design" && <Approve token={token} sender={p.sender} />}
             {p.quotes.map((x) => (
@@ -342,6 +348,107 @@ function Plan({ terms: t, sender, wants }: { terms: Terms | null; sender: string
 }
 
 /** One press to say the design is right, with room to say what else they would like. It commits them to nothing. */
+const Progress = ({ ok, almost }: { ok?: boolean; almost?: boolean }) => (
+  <Tag tone={ok ? "green" : almost ? "blue" : "gray"}>{ok ? "Done" : almost ? "Almost" : "Waiting"}</Tag>
+);
+
+/** One line of a DNS record, with a button that copies it exactly. */
+function Value({ label, children }: { label: string; children: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-2 border-b border-line py-2 text-sm last:border-0">
+      <span className="text-muted">{label}</span>
+      <code className="min-w-0 font-mono text-[0.8125rem] break-all">{children}</code>
+      <button
+        type="button"
+        className="flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-ink-2 hover:bg-line"
+        onClick={() =>
+          void navigator.clipboard.writeText(children).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          })
+        }
+      >
+        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Putting the site on the client's own domain. Their DNS stays where it is, so their email is not touched: they
+ * add one record for www and turn on forwarding for the address without www. The check reads only public DNS.
+ */
+function Domain({ token, siteId, domain, sender }: { token: string; siteId: string; domain: string; sender: string }) {
+  const q = useQuery({
+    queryKey: ["domain", token, siteId],
+    queryFn: () => checkDomain({ data: { token, siteId } }),
+    // Keeps looking by itself until everything is in place: new records take a few minutes to show.
+    refetchInterval: (query) => (query.state.data?.up && query.state.data.forwards ? false : 30_000),
+  });
+  const d = q.data;
+  const done = !!d?.up && d.forwards;
+  return (
+    <Card
+      title={done ? `${domain} is connected` : "Connect your domain"}
+      aside={
+        <Button icon={<RefreshCw />} busy={q.isFetching} onClick={() => void q.refetch()}>
+          Check now
+        </Button>
+      }
+    >
+      {done ? (
+        <p className="leading-relaxed text-ink-2">
+          Your new site answers at www.{domain}, and {domain} sends visitors there. There is nothing more to do.
+        </p>
+      ) : (
+        <>
+          <p className="leading-relaxed text-ink-2">
+            Two small changes where your domain is managed (the company you pay for {domain} each year). Your email is
+            not affected: nothing else is changed. If you would rather not do this yourself, reply to {sender} and we
+            will do it together on a call.
+          </p>
+          <div className="mt-5 space-y-5">
+            <div>
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="font-medium">1. Add one DNS record</h3>
+                <Progress ok={d?.up} almost={d?.record === "right"} />
+              </div>
+              <div className="mt-2 rounded-lg border border-line px-3">
+                <Value label="Type">CNAME</Value>
+                <Value label="Name">www</Value>
+                <Value label="Value">{SITES_TARGET}</Value>
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-muted">
+                {d?.record === "other"
+                  ? `Right now www.${domain} points at ${d.pointsAt}. Change that record to the value above instead of adding a second one.`
+                  : d?.record === "right" && !d.up
+                    ? "The record is in place. The secure certificate is being made, which takes a few minutes."
+                    : "If a www record already exists, change it to this instead of adding a second one. Leave any proxy or forwarding option on that record turned off."}
+              </p>
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="font-medium">2. Forward {domain} to www</h3>
+                <Progress ok={d?.forwards} />
+              </div>
+              <div className="mt-2 rounded-lg border border-line px-3">
+                <Value label="Forward">{domain}</Value>
+                <Value label="To">{`https://www.${domain}`}</Value>
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-muted">
+                It is usually called domain forwarding or a redirect. Choose permanent (301) if it asks.
+              </p>
+            </div>
+          </div>
+          {q.isError && <p className="mt-4 text-sm text-red-fg">{problemText(q.error)}</p>}
+        </>
+      )}
+    </Card>
+  );
+}
+
 function Approve({ token, sender }: { token: string; sender: string }) {
   const [wants, setWants] = useState<readonly Want[]>([]);
   const approve = useAct(() => approveDesign({ data: { token, wants: [...wants] } }), {

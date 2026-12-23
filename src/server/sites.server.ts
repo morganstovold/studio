@@ -89,13 +89,15 @@ export async function siteDeployed(slug: string, request: Request): Promise<Resp
             previewDeploy: deploy,
             status: site.status === "planning" || site.status === "building" ? "review" : site.status,
           }
-        : { liveDeploy: deploy, status: "live" },
+        : // The site's own files name its domain, so Studio's record follows them: one place to set it. The site is
+          // not called live yet. The client page's domain check does that, once their address really answers.
+          { liveDeploy: deploy, domain: new URL(note.url).hostname.replace(/^www\./, "") },
     )
     .where(eq(sites.id, site.id));
   await log(
     site.companyId,
     "site",
-    note.stage === "preview" ? `Preview updated: ${site.name}` : `Site went live: ${site.name}`,
+    note.stage === "preview" ? `Preview updated: ${site.name}` : `Deployed for its own domain: ${site.name}`,
     `${note.pages} pages at ${note.url}`,
     "Site builder",
   );

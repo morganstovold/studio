@@ -109,7 +109,7 @@ studio-sites/                 private, Bun workspaces
   2. **Add the records by hand.** For every other DNS company: the client page shows the one or two records to add, with a "check now" button, and Studio keeps checking until they appear. This is the fallback that always works, so it is built first.
   3. **Move DNS to Cloudflare**, for a client who wants it or whose DNS company cannot do what is needed. Studio copies every existing record first and compares before and after (see the email risk above). **Cloudflare Registrar** is supported for a client who wants to transfer or buy the domain there.
   - Routes 1 and 2 put the site on `www` through Cloudflare for SaaS, with the bare domain forwarded to `www` by their DNS company. Serving the bare domain itself from DNS held elsewhere needs a Cloudflare Enterprise add-on, so it is not offered.
-  - **Gap in what is built:** `packages/deploy` today gives the live stage a Worker custom domain, which only works for route 3 (domain in your Cloudflare account). Routes 1 and 2 need a custom hostname on a zone of yours pointing at the site's Worker. `site.json` already records `www`; it will also need to record which route the site uses.
+  - **Built (22 December), route 2 only:** a site with `"www": true` in `site.json` goes live at `www.<domain>` through Cloudflare for SaaS. Its live deploy registers the address on our zone and routes it to the site's Worker; `bun run setup` in studio-sites makes the one name every client points at (`sites.morgannstovold.com`). The client page shows a "Connect your domain" card with the one record and the forwarding step, each with a copy button, and checks public DNS by itself every 30 seconds and on "Check now". Route 3 is `"www": false`. Route 1 (Domain Connect) is not built. _Not yet run against a real domain._
 - **Going live is a deploy of the same commit to the live stage.** It is a rebuild of identical source, not a copy of the same files, so the checks run again on the live build.
 - **Going back** is a redeploy of the previous good commit. Alchemy has no rollback command in the installed version (2.0.0-beta.88), and using Cloudflare's own rollback behind Alchemy's back leaves its records out of step.
 
@@ -168,6 +168,7 @@ History is the only thing given up, and history is where the leaks are.
 ### 7. Forms
 
 - A plain HTML form that posts to Studio's existing endpoint, keyed per site. No per-site server code, so every site stays static.
+- **Built and deployed (22 December):** the frame's form posts to `/api/submissions/<slug>` (no key to copy between Studio and `site.json`) and carries no script beyond a timestamp, so it is identical on a preview address and on the client's domain. Studio answers the first post with a short page of its own that asks Cloudflare Turnstile whether a person is there and sends the message again with the answer; then it stores the message, keeps the phone number with it, and sends the visitor to the site's own thank-you page. Because the check runs on Studio's address, one Turnstile widget covers every site and no client domain is ever added to it. Not yet confirmed from a real browser.
 - The endpoint gains: a redirect to the site's own thank-you page, the ad click identifiers stored with the message, and a check that the form was on screen for a few seconds before it was sent.
 - **Turnstile is not on by default.** The free plan allows 20 widgets of 10 addresses each, about 200 addresses in total, so it cannot be one widget for everything. Start with the hidden-field trap, the timing check and the existing limit of 40 an hour. Add a pooled Turnstile widget to a site when it actually gets spam.
 
@@ -266,7 +267,7 @@ The one-page prototype is no longer what a business is shown. A lead worth the e
 - `POST /api/sites/<slug>/deploys`: the job's note that a site is served at an address, with the commit, the page count and the lowest Lighthouse scores. Signed with the key over the time, the site's name and the exact body; refused after five minutes. It can change only the site's `previewDeploy` or `liveDeploy` and its status, and adds a line to the company's timeline.
 - The site card on a company's page shows both deploys with a link to the build log.
 
-**Not built yet:** domains from Studio (attaching a client's domain, DNS records, the "check now" button). It needs a Cloudflare token in Studio and one site deployed to test against, so it follows the first preview.
+**Domains:** the records and the "check now" button are on the client page (see "Connecting a client's domain"). Studio needs no Cloudflare token for it: the site's own live deploy registers the address. The domain is typed once, in `site.json`: the live deploy's note sets it on Studio's record, and the client page's check marks the site live when the address answers. The steps for one client are in `client-steps.md`.
 
 **Not verified until the first run:** that Alchemy deploys from a GitHub runner with only a Cloudflare token and account id; that the runner's Chrome satisfies the checks; that Cloudflare Access lets `/api/sites/*` through as it does the Stripe address.
 

@@ -14,7 +14,7 @@ const say = (message: string, status: number) => Response.json({ message }, { st
  * Asks Cloudflare whether the visitor who sent the form passed its check. With no keys saved in
  * Settings there is no check, and the hidden field and the hourly limit are the only guards.
  */
-async function human(token: unknown, request: Request): Promise<boolean> {
+export async function human(token: unknown, request: Request): Promise<boolean> {
   const secret = await credential("turnstileSecret");
   if (!secret) return true;
   if (typeof token !== "string" || !token || token.length > 2048) return false;

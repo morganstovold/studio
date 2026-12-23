@@ -4,17 +4,18 @@
  */
 import handler from "@tanstack/react-start/server-entry";
 import { env, WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
-import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 
 import { agreements, companies, prototypes, prototypeVersions, sites, submissions } from "./db/schema.ts";
 import { authenticate, authModeFrom } from "./lib/auth.ts";
 import { siteOf } from "./lib/hosts.ts";
 import { PROTOTYPE_HEADERS, renderPrototype } from "./lib/prototype.ts";
 import { claudeReady } from "./server/claude.server.ts";
+import * as keys from "./server/connections.server.ts";
 import { APP_URL, DASH_URL, db, log, Problem, profile, secretToken, SITE_URL } from "./server/core.server.ts";
 import * as gmail from "./server/gmail.server.ts";
 import { sameOrigin } from "./server/guard.ts";
-import { intakePhoto, takeIntake } from "./server/intake.server.ts";
+import { human, intakePhoto, takeIntake } from "./server/intake.server.ts";
 import {
   type GradeMessage,
   gradeBatch,
@@ -76,6 +77,16 @@ async function prototype(url: URL, base: string, key: string, request: Request, 
   const asked = mine ? Number(url.searchParams.get("v")) : 0;
   const number = asked || (p.expiresAt > Date.now() || mine ? p.sharedVersion : null);
   if (!number && !mine) return gone();
+  // Once the real site's preview has been looked at and switched on, a link sent earlier opens it instead of the
+  // early design. Asking for a version by number still shows the design.
+  if (!asked) {
+    const [site] = await db()
+      .select({ preview: sites.previewDeploy })
+      .from(sites)
+      .where(and(eq(sites.companyId, p.companyId), eq(sites.replacesDesign, true), isNotNull(sites.previewDeploy)))
+      .limit(1);
+    if (site?.preview) return Response.redirect(site.preview.url, 302);
+  }
   const [version] = await db()
     .select({ html: prototypeVersions.html })
     .from(prototypeVersions)
@@ -188,12 +199,59 @@ export class PrototypeBuild extends WorkflowEntrypoint<Env, BuildJob> {
   }
 }
 
+const originOf = (address: string) => (URL.canParse(address) ? new URL(address).origin : "");
+const escape = (value: string) =>
+  value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const html = (body: string, status = 200) =>
+  new Response(body, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" },
+  });
+const plainPage = (title: string, body: string) =>
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:1.0625rem/1.6 system-ui,sans-serif;color:#1c1c1c;background:#faf9f6}main{max-width:28rem;padding:2rem;text-align:center}h1{font-size:1.375rem;margin:0 0 .5rem}p{margin:.5rem 0;color:#555}a{color:inherit}</style><main>${body}</main></html>`;
+
+/** The fields a frame form may send. Anything else is dropped before the message is sent again. */
+const FORM_FIELDS = ["name", "email", "phone", "message", "next", "page", "seen", "company_url"];
+
+/**
+ * Shown for a second or two between a site's form and its thank-you page. It holds the message, asks Cloudflare
+ * whether a person is here, and posts the message again with the answer. It is served from Studio's own address,
+ * which the Turnstile widget already covers, so a client's domain never has to be added anywhere.
+ */
+function checkingPage(siteName: string, action: string, fields: Record<string, unknown>, siteKey: string): string {
+  const kept = FORM_FIELDS.filter((name) => typeof fields[name] === "string")
+    .map((name) => `<input type="hidden" name="${name}" value="${escape((fields[name] as string).slice(0, 10_000))}">`)
+    .join("");
+  return plainPage(
+    `Sending your message to ${siteName}`,
+    `<h1>Sending your message</h1><p id="say">One moment.</p>
+<form id="f" method="post" action="${escape(action)}">${kept}<div id="check"></div></form>
+<noscript><p>This step needs JavaScript. Please call or email ${escape(siteName)} instead.</p></noscript>
+<script>
+function failed(){document.querySelector("h1").textContent="Your message was not sent";document.getElementById("say").innerHTML='We could not confirm that a person sent it. Please <a href="javascript:history.back()">go back</a> and try again, or call or email instead.'}
+function ready(){turnstile.render("#check",{sitekey:${JSON.stringify(siteKey)},callback:function(){document.getElementById("f").submit()},"error-callback":failed,"timeout-callback":failed})}
+setTimeout(function(){if(!document.querySelector('[name="cf-turnstile-response"]')||!document.querySelector('[name="cf-turnstile-response"]').value)failed()},20000);
+</script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=ready" async defer onerror="failed()"></script>`,
+  );
+}
+
+const notSentPage = (siteName: string, next: string) =>
+  plainPage(
+    "Your message was not sent",
+    `<h1>Your message was not sent</h1><p>We could not confirm that a person sent it. Please go back and try again, or call or email ${escape(siteName)} instead.</p>${next ? `<p><a href="${escape(new URL("/", next).href)}">Back to the site</a></p>` : ""}`,
+  );
+
 /** A message from a client site's form. The key only says which site it came from; it is not a secret. */
 async function submission(key: string, request: Request, ctx: ExecutionContext): Promise<Response> {
   if (request.method === "OPTIONS") return text("", 204, CORS);
   if (request.method !== "POST") return text("Use POST", 405, CORS);
   if (Number(request.headers.get("content-length") ?? 0) > 20_000) return text("Too long", 413, CORS);
-  const [site] = await db().select().from(sites).where(eq(sites.submissionKey, key));
+  // A site built from the frame is known by its slug; a form pasted by hand carries the site's key.
+  const [site] = await db()
+    .select()
+    .from(sites)
+    .where(or(eq(sites.submissionKey, key), eq(sites.slug, key)));
   if (!site) return text("Unknown site", 404, CORS);
   const raw = await request.text();
   if (raw.length > 20_000) return text("Too long", 413, CORS);
@@ -208,9 +266,40 @@ async function submission(key: string, request: Request, ctx: ExecutionContext):
   const field = (name: string, max: number) =>
     typeof fields[name] === "string" ? (fields[name] as string).trim().slice(0, max) : "";
   // "company_url" is a hidden field people never see. Only bots fill it in.
-  if (field("company_url", 10)) return text("ok", 200, CORS);
-  const message = { name: field("name", 200), email: field("email", 200), message: field("message", 10_000) };
-  if (!message.message) return text("Write a message first", 400, CORS);
+  // The frame's form names the page to show afterwards. Only a page of this site is accepted.
+  const next = field("next", 300);
+  const own = [
+    site.previewDeploy?.url,
+    site.liveDeploy?.url,
+    site.domain && `https://${site.domain}`,
+    site.domain && `https://www.${site.domain}`,
+  ]
+    .filter((one): one is string => !!one)
+    .map((one) => new URL(one).origin);
+  const done = () =>
+    next && URL.canParse(next) && own.includes(new URL(next).origin)
+      ? Response.redirect(next, 303)
+      : text("ok", 200, CORS);
+  if (field("company_url", 10)) return done();
+  // A frame form sends "seen", the moment it was drawn. Those messages must come with Cloudflare's answer that a
+  // person sent them. The form itself carries no check, so it works on any address the site is served at: the first
+  // post gets a short page from Studio that asks Cloudflare and sends the same message again with the answer.
+  if ("seen" in fields && (await keys.has("turnstileSecret"))) {
+    const answer = fields["cf-turnstile-response"];
+    if (typeof answer !== "string" || !answer)
+      return html(
+        checkingPage(site.name, new URL(request.url).pathname, fields, await keys.credential("turnstileSite")),
+      );
+    if (!(await human(answer, request)))
+      return html(notSentPage(site.name, next && own.includes(originOf(next)) ? next : ""), 403);
+  }
+  const phone = field("phone", 40);
+  const message = {
+    name: field("name", 200),
+    email: field("email", 200),
+    message: [field("message", 10_000), phone && `Phone: ${phone}`].filter(Boolean).join("\n\n"),
+  };
+  if (!field("message", 10_000)) return text("Write a message first", 400, CORS);
   const [recent] = await db()
     .select({ n: sql<number>`count(*)` })
     .from(submissions)
@@ -238,7 +327,7 @@ async function submission(key: string, request: Request, ctx: ExecutionContext):
       });
     })().catch((error: unknown) => console.error("form alert", error)),
   );
-  return text("ok", 200, CORS);
+  return done();
 }
 
 const STATE = "studio_google_state";
@@ -389,7 +478,7 @@ export default {
           (found && (await agreementFile(found.agreement, found.company, bindings.FILES))) ?? text("Not found", 404)
         );
       }
-      const form = /^\/api\/submissions\/(\w{32})$/.exec(pathname);
+      const form = /^\/api\/submissions\/([\w-]{1,64})$/.exec(pathname);
       if (form) return await submission(form[1]!, request, ctx);
       if (pathname === "/api/stripe/webhook" && request.method === "POST") return await webhook(request);
       // The site builder's deploy job: a note that a site was deployed. Locked by SITES_KEY.

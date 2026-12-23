@@ -103,3 +103,6 @@ export const isWant = (value: string): value is Want => WANTS.some((want) => wan
 
 /** The stages at which a client can still say no with one press. */
 export const canDecline = (stage: Stage) => stage === "design" || stage === "price" || stage === "agreement";
+
+/** Where a client points `www` when their site goes on their own domain. Every site answers behind this one name. */
+export const SITES_TARGET = "sites.morgannstovold.com";

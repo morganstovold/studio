@@ -6,7 +6,7 @@ import { z } from "zod";
 import * as t from "../db/schema.ts";
 import { DAY } from "../lib/format.ts";
 import type { Terms } from "../lib/plans.ts";
-import { isWant, stageOf, WANTS } from "../lib/portal.ts";
+import { isWant, SITES_TARGET, stageOf, WANTS } from "../lib/portal.ts";
 import { db, firstDeal, log, Problem, profile, readSetting, sha256 } from "./core.server.ts";
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
@@ -293,4 +293,75 @@ export const requestChange = createServerFn({ method: "POST" })
     const title = data.text.split("\n")[0]!.slice(0, 120);
     await d.insert(t.changeRequests).values({ companyId: c.id, title, detail: data.text, source: "client page" });
     await log(c.id, "change", `Change requested: ${title}`, null, c.name);
+  });
+
+const dotless = (name: string) => name.toLowerCase().replace(/\.$/, "");
+
+/** One public DNS question, asked of Cloudflare's resolver so the answer is what the world sees, not a local copy. */
+async function dns(name: string, type: "CNAME" | "A"): Promise<string[]> {
+  try {
+    const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${type}`, {
+      headers: { accept: "application/dns-json" },
+      signal: AbortSignal.timeout(6000),
+    });
+    const body = (await res.json()) as { Answer?: { type: number; data: string }[] };
+    return (body.Answer ?? []).filter((a) => a.type === (type === "CNAME" ? 5 : 1)).map((a) => dotless(a.data));
+  } catch {
+    return [];
+  }
+}
+
+/** Where an address sends a visitor, without following it. Empty when it does not answer. */
+async function answers(url: string): Promise<{ status: number; to: string }> {
+  try {
+    const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8000) });
+    return { status: res.status, to: res.headers.get("location") ?? "" };
+  } catch {
+    return { status: 0, to: "" };
+  }
+}
+
+/**
+ * Whether a client's domain is connected yet: the one record they add for `www`, their site answering there, and
+ * the bare domain sending visitors on to `www`. It only reads public facts about the domain on the site's record.
+ */
+export const checkDomain = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token, siteId: z.string().max(60) }))
+  .handler(async ({ data }) => {
+    const c = await companyOf(data.token);
+    const [site] = await db()
+      .select({ domain: t.sites.domain, name: t.sites.name, status: t.sites.status })
+      .from(t.sites)
+      .where(and(eq(t.sites.id, data.siteId), eq(t.sites.companyId, c.id)));
+    if (!site?.domain) throw new Problem("This site has no domain yet.");
+    const www = `www.${site.domain}`;
+    const [points, page, bare, plain] = await Promise.all([
+      dns(www, "CNAME"),
+      answers(`https://${www}/`),
+      answers(`https://${site.domain}/`),
+      answers(`http://${site.domain}/`),
+    ]);
+    const forwards = [bare, plain].some(
+      (a) => a.status >= 300 && a.status < 400 && dotless(a.to).startsWith(`https://${www}`),
+    );
+    const up = page.status === 200;
+    // The first time everything is in place, the site is live. Nobody has to remember to say so.
+    if (up && forwards && site.status !== "live" && site.status !== "paused") {
+      await db().update(t.sites).set({ status: "live" }).where(eq(t.sites.id, data.siteId));
+      await log(c.id, "site", `Site went live: ${site.name}`, `Answering at https://${www}/`, "Domain check");
+    }
+    return {
+      /** The `www` record: right, pointing somewhere else, or not there. */
+      record: points.includes(SITES_TARGET)
+        ? ("right" as const)
+        : points.length
+          ? ("other" as const)
+          : ("none" as const),
+      pointsAt: points[0] ?? null,
+      /** Their site answers at www with a certificate. This follows the record by a few minutes. */
+      up,
+      /** The address without www sends visitors to www. */
+      forwards,
+    };
   });

@@ -1,0 +1,1 @@
+ALTER TABLE `sites` ADD `replacesDesign` integer DEFAULT false NOT NULL;

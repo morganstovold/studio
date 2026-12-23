@@ -196,6 +196,23 @@ export function SiteCard({ site: s, appUrl }: { site: Site; appUrl: string }) {
             <span className="text-xs text-muted">{s.byHand ? "Automated work must leave this site alone" : "Off"}</span>
           </span>
         </div>
+        {s.previewDeploy && (
+          <div className={row}>
+            <span className="text-muted">Replace design</span>
+            <span className="flex items-center gap-2.5">
+              <Toggle
+                label="Show the preview in place of the early design"
+                on={s.replacesDesign}
+                onChange={(replacesDesign) => update.mutate({ replacesDesign })}
+              />
+              <span className="text-xs text-muted">
+                {s.replacesDesign
+                  ? "The link they were sent now opens this preview"
+                  : "The link they were sent still opens the early design"}
+              </span>
+            </span>
+          </div>
+        )}
         <div className={row}>
           <span className="text-muted">Send forms to</span>
           <Editable
