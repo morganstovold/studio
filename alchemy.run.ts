@@ -12,6 +12,7 @@
  * database, or set them here through .env. Without a key, that feature is off.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as GitHub from "@alchemy.run/github";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
@@ -89,6 +90,14 @@ export const App = Cloudflare.Website.Vite(
     const check = siteDomain
       ? yield* Cloudflare.Turnstile.Widget("EnquiryCheck", { domains: [siteDomain], mode: "invisible" })
       : undefined;
+    // What lets the site pages start a deploy of a client site on GitHub. GitHub has no way to make a token for
+    // us, so the deploy keeps the one this machine is already signed in with (`gh auth login`), checks it still
+    // works on every deploy, and takes a fresh one if it was revoked. To hold a narrower token instead, one that can
+    // only run Actions on the sites repository, put it in .env as SITES_GITHUB_TOKEN.
+    const narrow = yield* secret("SITES_GITHUB_TOKEN");
+    const github = isProd
+      ? yield* GitHub.PersonalAccessToken("SitesDeploy", Redacted.value(narrow) ? { token: narrow } : {})
+      : undefined;
     return {
       main: "src/server.ts",
       // Always the same local address, so the Gmail redirect keeps working.
@@ -126,6 +135,9 @@ export const App = Cloudflare.Website.Vite(
         STRIPE_WEBHOOK_SECRET: secret("STRIPE_WEBHOOK_SECRET"),
         // Shared with the site builder's repository and nowhere else. Empty means its addresses answer "not found".
         SITES_KEY: secret("SITES_KEY"),
+        // Starts deploys in the sites repository. Empty while developing: the buttons then say so.
+        SITES_GITHUB_TOKEN: github ? github.value : Redacted.make(""),
+        SITES_REPO: text("SITES_REPO", "morganstovold/studio-sites"),
       },
     };
   }).pipe(Effect.orDie),
@@ -136,7 +148,7 @@ export type WorkerEnv = Cloudflare.InferEnv<typeof App>;
 export default Alchemy.Stack(
   "studio",
   {
-    providers: Layer.mergeAll(Cloudflare.providers()),
+    providers: Layer.mergeAll(Cloudflare.providers(), GitHub.providers()),
     // Local work keeps its records in .alchemy, so running the app never touches the Cloudflare account.
     state: process.argv.includes("dev") ? Alchemy.localState() : Cloudflare.state(),
     secrets: Alchemy.Secrets.DotEnv(),

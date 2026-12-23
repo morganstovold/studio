@@ -9,7 +9,7 @@ import { Avatar, Button, Empty, Failed, Loading, Pick, Tag } from "~/components/
 import { SITE_STATUS } from "~/lib/plans.ts";
 import { load } from "~/lib/queries.ts";
 
-export const Route = createFileRoute("/app/sites")({ component: SitesPage });
+export const Route = createFileRoute("/app/sites/")({ component: SitesPage });
 
 function SitesPage() {
   const { create } = useShell();
@@ -33,10 +33,7 @@ function SitesPage() {
           noun="sites"
           search={(s) => `${s.name} ${s.companyName} ${s.domain}`}
           filters={[{ label: "Status", options: SITE_STATUS, of: (s) => s.status }]}
-          onOpen={(s) =>
-            s.companyId &&
-            void navigate({ to: "/app/companies/$id", params: { id: s.companyId }, search: { tab: "site" } })
-          }
+          onOpen={(s) => void navigate({ to: "/app/sites/$id", params: { id: s.id } })}
           empty={
             <Empty
               icon={<Globe />}
@@ -57,23 +54,12 @@ function SitesPage() {
               icon: <Globe />,
               width: 250,
               sort: (s) => s.name,
-              cell: (s) =>
-                s.companyId ? (
-                  <Link
-                    to="/app/companies/$id"
-                    params={{ id: s.companyId }}
-                    search={{ tab: "site" }}
-                    className="flex items-center gap-2 font-medium"
-                  >
-                    <Avatar name={s.name} />
-                    <span className="truncate">{s.name}</span>
-                  </Link>
-                ) : (
-                  <span className="flex items-center gap-2 font-medium">
-                    <Avatar name={s.name} />
-                    {s.name}
-                  </span>
-                ),
+              cell: (s) => (
+                <Link to="/app/sites/$id" params={{ id: s.id }} className="flex items-center gap-2 font-medium">
+                  <Avatar name={s.name} />
+                  <span className="truncate">{s.name}</span>
+                </Link>
+              ),
             },
             {
               key: "company",

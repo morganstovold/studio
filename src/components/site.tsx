@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { Copy, Globe, MoreHorizontal, Plus } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { ArrowRight, Globe, MoreHorizontal, Plus } from "lucide-react";
+import { type ReactNode } from "react";
 
 import { ago } from "~/lib/format.ts";
 import { CHANGE_SIZE, CHANGE_STATUS, SITE_STATUS } from "~/lib/plans.ts";
@@ -10,7 +11,7 @@ import { type getCompany, type listSites, type Table } from "~/server/fns.ts";
 import { MakePrototype, PrototypeRow } from "./prototype.tsx";
 import { useDelete, useSave } from "./records.ts";
 import { useShell } from "./shell.tsx";
-import { Button, Confirm, Editable, Empty, Menu, MenuItem, Pick, toast, Toggle } from "./ui.tsx";
+import { Button, Empty, Menu, MenuItem, Pick, Tag, toast } from "./ui.tsx";
 
 type Company = Awaited<ReturnType<typeof getCompany>>;
 type Site = Omit<Awaited<ReturnType<typeof listSites>>[number], "companyName" | "plan" | "forms">;
@@ -49,7 +50,7 @@ export function SiteTab({ record: r }: { record: Company }) {
         )}
         <div className="space-y-4">
           {r.sites.map((s) => (
-            <SiteCard key={s.id} site={s} appUrl={r.appUrl} />
+            <SiteCard key={s.id} site={s} />
           ))}
         </div>
       </Block>
@@ -103,7 +104,7 @@ function Prototypes({ record: r }: { record: Company }) {
 }
 
 /** Where a site is being served and what its last deploy measured, as the site builder reported it. */
-function Deployed({ label, deploy: d }: { label: string; deploy: Site["previewDeploy"] }) {
+export function Deployed({ label, deploy: d }: { label: string; deploy: Site["previewDeploy"] }) {
   if (!d) return null;
   const lowest = Math.min(d.scores.performance, d.scores.accessibility, d.scores.bestPractices, d.scores.seo);
   return (
@@ -130,125 +131,27 @@ function Deployed({ label, deploy: d }: { label: string; deploy: Site["previewDe
   );
 }
 
-export function SiteCard({ site: s, appUrl }: { site: Site; appUrl: string }) {
-  const [deleting, setDeleting] = useState(false);
-  const edit = useSave("sites");
-  const update = { mutate: (values: Record<string, unknown>) => edit.mutate({ id: s.id, values }) };
-  const remove = useDelete("sites", "Site deleted");
-  const save = (key: string) => (value: string) => update.mutate({ [key]: value || null });
-  const row = "grid min-h-8 grid-cols-[8rem_1fr] items-center gap-2 text-sm";
-  const form = `<form action="${appUrl}/api/submissions/${s.submissionKey}" method="post">
-  <input name="name" required>
-  <input name="email" type="email" required>
-  <textarea name="message" required></textarea>
-  <input name="company_url" tabindex="-1" autocomplete="off" hidden>
-  <button>Send</button>
-</form>`;
+/** A site on its company's page: where it is, how it stands, and the way to its own page. */
+export function SiteCard({ site: s }: { site: Site }) {
   return (
     <article className="rounded-xl shadow-card">
       <div className="flex items-center gap-3 border-b border-line px-4 py-3">
         <Globe className="size-4 text-muted" />
-        <div className="min-w-0 flex-1 font-medium">
-          <Editable label="Name" value={s.name} onSave={(name) => name && update.mutate({ name })} />
-        </div>
-        <Pick label="Status" value={s.status} options={SITE_STATUS} onPick={save("status")} />
-        <Menu trigger={<Button look="ghost" aria-label="Site options" icon={<MoreHorizontal />} />}>
-          <MenuItem danger onSelect={() => setDeleting(true)}>
-            Delete site
-          </MenuItem>
-        </Menu>
+        <span className="min-w-0 flex-1 truncate font-medium">{s.name}</span>
+        <Tag>{SITE_STATUS.find((o) => o.value === s.status)?.label ?? s.status}</Tag>
+        <Link
+          to="/app/sites/$id"
+          params={{ id: s.id }}
+          className="flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
+        >
+          Open site <ArrowRight className="size-3.5" />
+        </Link>
       </div>
       <div className="px-4 py-3">
-        <div className={row}>
-          <span className="text-muted">Preview name</span>
-          <span className="flex min-w-0 items-center gap-2">
-            <Editable label="Preview name" value={s.slug} onSave={save("slug")} />
-            {s.slug && <span className="truncate text-muted">.morgannstovold.com</span>}
-          </span>
-        </div>
         <Deployed label="Preview" deploy={s.previewDeploy} />
-        <Deployed label="Live" deploy={s.liveDeploy} />
-        <div className={row}>
-          <span className="text-muted">Own domain</span>
-          <Editable label="Own domain" value={s.domain} placeholder="Add when they go live" onSave={save("domain")} />
-        </div>
-        <div className={row}>
-          <span className="text-muted">GitHub repository</span>
-          <Editable label="GitHub repository" value={s.repo} placeholder="owner/name" onSave={save("repo")} />
-        </div>
-        {s.repo && (
-          <div className={row}>
-            <span className="text-muted">Work on it</span>
-            <button
-              type="button"
-              onClick={() => copy(`git clone git@github.com:${s.repo}.git`, "Command copied")}
-              className="flex min-w-0 items-center gap-2 rounded-md bg-sunken px-2 py-1 text-left font-mono text-xs hover:bg-hover"
-            >
-              <span className="truncate">git clone git@github.com:{s.repo}.git</span>
-              <Copy className="size-3 shrink-0 text-muted" />
-            </button>
-          </div>
-        )}
-        <div className={row}>
-          <span className="text-muted">Working by hand</span>
-          <span className="flex items-center gap-2.5">
-            <Toggle label="Working by hand" on={s.byHand} onChange={(byHand) => update.mutate({ byHand })} />
-            <span className="text-xs text-muted">{s.byHand ? "Automated work must leave this site alone" : "Off"}</span>
-          </span>
-        </div>
-        {s.previewDeploy && (
-          <div className={row}>
-            <span className="text-muted">Replace design</span>
-            <span className="flex items-center gap-2.5">
-              <Toggle
-                label="Show the preview in place of the early design"
-                on={s.replacesDesign}
-                onChange={(replacesDesign) => update.mutate({ replacesDesign })}
-              />
-              <span className="text-xs text-muted">
-                {s.replacesDesign
-                  ? "The link they were sent now opens this preview"
-                  : "The link they were sent still opens the early design"}
-              </span>
-            </span>
-          </div>
-        )}
-        <div className={row}>
-          <span className="text-muted">Send forms to</span>
-          <Editable
-            label="Send forms to"
-            value={s.notifyEmail}
-            placeholder="Client's email address"
-            onSave={save("notifyEmail")}
-          />
-        </div>
-        <details className="mt-2 text-sm">
-          <summary className="w-fit text-muted hover:text-ink">Contact form code</summary>
-          <pre className="mt-2 overflow-x-auto rounded-lg bg-sunken p-3 text-xs leading-relaxed">{form}</pre>
-          <Button className="mt-2" icon={<Copy />} onClick={() => copy(form)}>
-            Copy code
-          </Button>
-        </details>
-        <div className="mt-3">
-          <span className="text-sm text-muted">Brief</span>
-          <textarea
-            defaultValue={s.brief ?? ""}
-            rows={4}
-            aria-label="Brief"
-            placeholder="Pages, style, what matters to them"
-            onBlur={(e) => e.target.value !== (s.brief ?? "") && save("brief")(e.target.value)}
-            className="mt-1 block w-full resize-y rounded-lg border border-line bg-transparent px-2.5 py-2 text-sm leading-relaxed outline-none focus:border-accent"
-          />
-        </div>
+        <Deployed label="Own domain" deploy={s.liveDeploy} />
+        {!s.previewDeploy && !s.liveDeploy && <p className="text-sm text-muted">Not deployed yet.</p>}
       </div>
-      <Confirm
-        open={deleting}
-        onClose={() => setDeleting(false)}
-        title={`Delete ${s.name}?`}
-        text="This removes the record and its form messages from Studio. The code and the live site are not touched. This cannot be undone."
-        action="Delete site"
-        onConfirm={() => remove.mutate([s.id])}
-      />
     </article>
   );
 }

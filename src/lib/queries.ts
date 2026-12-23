@@ -17,7 +17,7 @@ import {
   listPeople,
   listPrototypes,
   listSites,
-  listSubmissions,
+  getSite,
   listTasks,
   listThreads,
 } from "~/server/fns.ts";
@@ -54,7 +54,7 @@ export const load = {
       refetchInterval: 2000,
     }),
   changes: queryOptions({ queryKey: ["changes"], queryFn: () => listChanges() }),
-  forms: queryOptions({ queryKey: ["forms"], queryFn: () => listSubmissions() }),
+  site: (id: string) => queryOptions({ queryKey: ["sites", id], queryFn: () => getSite({ data: { id } }) }),
   intakes: queryOptions({ queryKey: ["intakes"], queryFn: () => listIntakes(), refetchInterval: 60_000 }),
   threads: queryOptions({ queryKey: ["threads"], queryFn: () => listThreads(), refetchInterval: 60_000 }),
   money: queryOptions({ queryKey: ["money"], queryFn: () => getMoney() }),

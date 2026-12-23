@@ -12,7 +12,7 @@ import { siteOf } from "./lib/hosts.ts";
 import { PROTOTYPE_HEADERS, renderPrototype } from "./lib/prototype.ts";
 import { claudeReady } from "./server/claude.server.ts";
 import * as keys from "./server/connections.server.ts";
-import { APP_URL, DASH_URL, db, log, Problem, profile, secretToken, SITE_URL } from "./server/core.server.ts";
+import { APP_URL, DASH_URL, db, Problem, profile, secretToken, SITE_URL } from "./server/core.server.ts";
 import * as gmail from "./server/gmail.server.ts";
 import { sameOrigin } from "./server/guard.ts";
 import { human, intakePhoto, takeIntake } from "./server/intake.server.ts";
@@ -311,13 +311,6 @@ async function submission(key: string, request: Request, ctx: ExecutionContext):
     .values({ siteId: site.id, ...message });
   ctx.waitUntil(
     (async () => {
-      await log(
-        site.companyId,
-        "form",
-        `${message.name || "Someone"} sent a message through ${site.name}`,
-        message.message.slice(0, 200),
-        message.name || "Visitor",
-      );
       if (!site.notifyEmail || !(await gmail.connection())) return;
       await gmail.send({
         to: site.notifyEmail,

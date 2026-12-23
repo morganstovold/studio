@@ -22,7 +22,6 @@ import {
   Inbox,
   type LucideIcon,
   Menu as MenuIcon,
-  MessageSquareText,
   Monitor,
   Moon,
   PanelLeftClose,
@@ -80,7 +79,6 @@ const GROUPS: {
     items: [
       { to: "/app/sites", label: "Sites", icon: Globe },
       { to: "/app/changes", label: "Change requests", icon: Wrench, count: "changes" },
-      { to: "/app/forms", label: "Form messages", icon: MessageSquareText },
       { to: "/app/money", label: "Money", icon: CircleDollarSign },
     ],
   },

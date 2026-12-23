@@ -15,20 +15,20 @@ import { Route as StartRouteImport } from './routes/start'
 import { Route as AppIndexRouteImport } from './routes/app.index'
 import { Route as AppChangesRouteImport } from './routes/app.changes'
 import { Route as AppDealsRouteImport } from './routes/app.deals'
-import { Route as AppFormsRouteImport } from './routes/app.forms'
 import { Route as AppInboxRouteImport } from './routes/app.inbox'
 import { Route as AppIntakeRouteImport } from './routes/app.intake'
 import { Route as AppLeadsRouteImport } from './routes/app.leads'
 import { Route as AppMoneyRouteImport } from './routes/app.money'
 import { Route as AppPeopleRouteImport } from './routes/app.people'
 import { Route as AppSettingsRouteImport } from './routes/app.settings'
-import { Route as AppSitesRouteImport } from './routes/app.sites'
 import { Route as AppTasksRouteImport } from './routes/app.tasks'
 import { Route as PortalTokenRouteImport } from './routes/portal.$token'
 import { Route as AppCompaniesIndexRouteImport } from './routes/app.companies.index'
 import { Route as AppCompaniesIdRouteImport } from './routes/app.companies.$id'
 import { Route as AppPrototypesIndexRouteImport } from './routes/app.prototypes.index'
 import { Route as AppPrototypesIdRouteImport } from './routes/app.prototypes.$id'
+import { Route as AppSitesIndexRouteImport } from './routes/app.sites.index'
+import { Route as AppSitesIdRouteImport } from './routes/app.sites.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -58,11 +58,6 @@ const AppChangesRoute = AppChangesRouteImport.update({
 const AppDealsRoute = AppDealsRouteImport.update({
   id: '/deals',
   path: '/deals',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppFormsRoute = AppFormsRouteImport.update({
-  id: '/forms',
-  path: '/forms',
   getParentRoute: () => AppRoute,
 } as any)
 const AppInboxRoute = AppInboxRouteImport.update({
@@ -95,11 +90,6 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
-const AppSitesRoute = AppSitesRouteImport.update({
-  id: '/sites',
-  path: '/sites',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppTasksRoute = AppTasksRouteImport.update({
   id: '/tasks',
   path: '/tasks',
@@ -130,6 +120,16 @@ const AppPrototypesIdRoute = AppPrototypesIdRouteImport.update({
   path: '/prototypes/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSitesIndexRoute = AppSitesIndexRouteImport.update({
+  id: '/sites/',
+  path: '/sites/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSitesIdRoute = AppSitesIdRouteImport.update({
+  id: '/sites/$id',
+  path: '/sites/$id',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -137,42 +137,42 @@ export interface FileRoutesByFullPath {
   '/start': typeof StartRoute
   '/app/changes': typeof AppChangesRoute
   '/app/deals': typeof AppDealsRoute
-  '/app/forms': typeof AppFormsRoute
   '/app/inbox': typeof AppInboxRoute
   '/app/intake': typeof AppIntakeRoute
   '/app/leads': typeof AppLeadsRoute
   '/app/money': typeof AppMoneyRoute
   '/app/people': typeof AppPeopleRoute
   '/app/settings': typeof AppSettingsRoute
-  '/app/sites': typeof AppSitesRoute
   '/app/tasks': typeof AppTasksRoute
   '/portal/$token': typeof PortalTokenRoute
   '/app/': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
   '/app/prototypes/$id': typeof AppPrototypesIdRoute
+  '/app/sites/$id': typeof AppSitesIdRoute
   '/app/companies/': typeof AppCompaniesIndexRoute
   '/app/prototypes/': typeof AppPrototypesIndexRoute
+  '/app/sites/': typeof AppSitesIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/start': typeof StartRoute
   '/app/changes': typeof AppChangesRoute
   '/app/deals': typeof AppDealsRoute
-  '/app/forms': typeof AppFormsRoute
   '/app/inbox': typeof AppInboxRoute
   '/app/intake': typeof AppIntakeRoute
   '/app/leads': typeof AppLeadsRoute
   '/app/money': typeof AppMoneyRoute
   '/app/people': typeof AppPeopleRoute
   '/app/settings': typeof AppSettingsRoute
-  '/app/sites': typeof AppSitesRoute
   '/app/tasks': typeof AppTasksRoute
   '/portal/$token': typeof PortalTokenRoute
   '/app': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
   '/app/prototypes/$id': typeof AppPrototypesIdRoute
+  '/app/sites/$id': typeof AppSitesIdRoute
   '/app/companies': typeof AppCompaniesIndexRoute
   '/app/prototypes': typeof AppPrototypesIndexRoute
+  '/app/sites': typeof AppSitesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -181,21 +181,21 @@ export interface FileRoutesById {
   '/start': typeof StartRoute
   '/app/changes': typeof AppChangesRoute
   '/app/deals': typeof AppDealsRoute
-  '/app/forms': typeof AppFormsRoute
   '/app/inbox': typeof AppInboxRoute
   '/app/intake': typeof AppIntakeRoute
   '/app/leads': typeof AppLeadsRoute
   '/app/money': typeof AppMoneyRoute
   '/app/people': typeof AppPeopleRoute
   '/app/settings': typeof AppSettingsRoute
-  '/app/sites': typeof AppSitesRoute
   '/app/tasks': typeof AppTasksRoute
   '/portal/$token': typeof PortalTokenRoute
   '/app/': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
   '/app/prototypes/$id': typeof AppPrototypesIdRoute
+  '/app/sites/$id': typeof AppSitesIdRoute
   '/app/companies/': typeof AppCompaniesIndexRoute
   '/app/prototypes/': typeof AppPrototypesIndexRoute
+  '/app/sites/': typeof AppSitesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -205,42 +205,42 @@ export interface FileRouteTypes {
     | '/start'
     | '/app/changes'
     | '/app/deals'
-    | '/app/forms'
     | '/app/inbox'
     | '/app/intake'
     | '/app/leads'
     | '/app/money'
     | '/app/people'
     | '/app/settings'
-    | '/app/sites'
     | '/app/tasks'
     | '/portal/$token'
     | '/app/'
     | '/app/companies/$id'
     | '/app/prototypes/$id'
+    | '/app/sites/$id'
     | '/app/companies/'
     | '/app/prototypes/'
+    | '/app/sites/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/start'
     | '/app/changes'
     | '/app/deals'
-    | '/app/forms'
     | '/app/inbox'
     | '/app/intake'
     | '/app/leads'
     | '/app/money'
     | '/app/people'
     | '/app/settings'
-    | '/app/sites'
     | '/app/tasks'
     | '/portal/$token'
     | '/app'
     | '/app/companies/$id'
     | '/app/prototypes/$id'
+    | '/app/sites/$id'
     | '/app/companies'
     | '/app/prototypes'
+    | '/app/sites'
   id:
     | '__root__'
     | '/'
@@ -248,21 +248,21 @@ export interface FileRouteTypes {
     | '/start'
     | '/app/changes'
     | '/app/deals'
-    | '/app/forms'
     | '/app/inbox'
     | '/app/intake'
     | '/app/leads'
     | '/app/money'
     | '/app/people'
     | '/app/settings'
-    | '/app/sites'
     | '/app/tasks'
     | '/portal/$token'
     | '/app/'
     | '/app/companies/$id'
     | '/app/prototypes/$id'
+    | '/app/sites/$id'
     | '/app/companies/'
     | '/app/prototypes/'
+    | '/app/sites/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -316,13 +316,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDealsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/app/forms': {
-      id: '/app/forms'
-      path: '/forms'
-      fullPath: '/app/forms'
-      preLoaderRoute: typeof AppFormsRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/app/inbox': {
       id: '/app/inbox'
       path: '/inbox'
@@ -363,13 +356,6 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/app/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/sites': {
-      id: '/app/sites'
-      path: '/sites'
-      fullPath: '/app/sites'
-      preLoaderRoute: typeof AppSitesRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/tasks': {
@@ -414,45 +400,59 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppPrototypesIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/sites/': {
+      id: '/app/sites/'
+      path: '/sites'
+      fullPath: '/app/sites/'
+      preLoaderRoute: typeof AppSitesIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/sites/$id': {
+      id: '/app/sites/$id'
+      path: '/sites/$id'
+      fullPath: '/app/sites/$id'
+      preLoaderRoute: typeof AppSitesIdRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
 interface AppRouteChildren {
   AppChangesRoute: typeof AppChangesRoute
   AppDealsRoute: typeof AppDealsRoute
-  AppFormsRoute: typeof AppFormsRoute
   AppInboxRoute: typeof AppInboxRoute
   AppIntakeRoute: typeof AppIntakeRoute
   AppLeadsRoute: typeof AppLeadsRoute
   AppMoneyRoute: typeof AppMoneyRoute
   AppPeopleRoute: typeof AppPeopleRoute
   AppSettingsRoute: typeof AppSettingsRoute
-  AppSitesRoute: typeof AppSitesRoute
   AppTasksRoute: typeof AppTasksRoute
   AppIndexRoute: typeof AppIndexRoute
   AppCompaniesIdRoute: typeof AppCompaniesIdRoute
   AppPrototypesIdRoute: typeof AppPrototypesIdRoute
+  AppSitesIdRoute: typeof AppSitesIdRoute
   AppCompaniesIndexRoute: typeof AppCompaniesIndexRoute
   AppPrototypesIndexRoute: typeof AppPrototypesIndexRoute
+  AppSitesIndexRoute: typeof AppSitesIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppChangesRoute: AppChangesRoute,
   AppDealsRoute: AppDealsRoute,
-  AppFormsRoute: AppFormsRoute,
   AppInboxRoute: AppInboxRoute,
   AppIntakeRoute: AppIntakeRoute,
   AppLeadsRoute: AppLeadsRoute,
   AppMoneyRoute: AppMoneyRoute,
   AppPeopleRoute: AppPeopleRoute,
   AppSettingsRoute: AppSettingsRoute,
-  AppSitesRoute: AppSitesRoute,
   AppTasksRoute: AppTasksRoute,
   AppIndexRoute: AppIndexRoute,
   AppCompaniesIdRoute: AppCompaniesIdRoute,
   AppPrototypesIdRoute: AppPrototypesIdRoute,
+  AppSitesIdRoute: AppSitesIdRoute,
   AppCompaniesIndexRoute: AppCompaniesIndexRoute,
   AppPrototypesIndexRoute: AppPrototypesIndexRoute,
+  AppSitesIndexRoute: AppSitesIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

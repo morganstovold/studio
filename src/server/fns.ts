@@ -63,6 +63,7 @@ import { openverseState, pexelsAccepts, pixabayAccepts } from "./photos.server.t
 import * as places from "./places.server.ts";
 import * as find from "./prospects.server.ts";
 import * as prototypes from "./prototypes.server.ts";
+import { bareDomain, canDeploy, domainState, startDeploy } from "./sites.server.ts";
 import { invoiceQuote, stripeLive, stripeReady } from "./stripe.server.ts";
 import { keepWith, offerFor, payingNow, saveOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
 
@@ -404,24 +405,61 @@ export const listChanges = createServerFn({ method: "GET" })
       .then((rows) => rows.map(({ change, ...more }) => ({ ...change, ...more }))),
   );
 
-export const listSubmissions = createServerFn({ method: "GET" })
+/** One site with everything its own page shows: where it is served, its company, and its form messages. */
+export const getSite = createServerFn({ method: "GET" })
   .middleware([owner])
-  .handler(() =>
-    db()
-      .select({
-        id: t.submissions.id,
-        name: t.submissions.name,
-        email: t.submissions.email,
-        message: t.submissions.message,
-        createdAt: t.submissions.createdAt,
-        siteName: t.sites.name,
-        companyId: t.sites.companyId,
-      })
+  .validator(z.object({ id: z.string().max(60) }))
+  .handler(async ({ data }) => {
+    const [row] = await db()
+      .select({ site: t.sites, companyName: t.companies.name, portalToken: t.companies.portalToken })
+      .from(t.sites)
+      .leftJoin(t.companies, eq(t.sites.companyId, t.companies.id))
+      .where(eq(t.sites.id, data.id));
+    const { site, companyName, portalToken } = found(row, "That site");
+    const messages = await db()
+      .select()
       .from(t.submissions)
-      .innerJoin(t.sites, eq(t.submissions.siteId, t.sites.id))
+      .where(eq(t.submissions.siteId, site.id))
       .orderBy(desc(t.submissions.createdAt))
-      .limit(300),
-  );
+      .limit(300);
+    return {
+      site,
+      companyName,
+      portalUrl: portalToken ? `${APP_URL()}/portal/${portalToken}` : null,
+      messages,
+      canDeploy: canDeploy(),
+    };
+  });
+
+/** Starts a deploy of the site as it stands in the sites repository. */
+export const deploySite = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(z.object({ id: z.string().max(60), stage: z.enum(["preview", "live"]) }))
+  .handler(({ data }) => startDeploy(data.id, data.stage));
+
+/**
+ * Sets a client's domain and deploys the site for it. This is the only place a domain is typed: the deploy is
+ * built for it and registers www.<domain> with Cloudflare, and the client then adds one record on their side.
+ */
+export const setSiteDomain = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(z.object({ id: z.string().max(60), domain: z.string().max(260) }))
+  .handler(async ({ data }) => {
+    const domain = bareDomain(data.domain);
+    const [taken] = await db()
+      .select({ name: t.sites.name })
+      .from(t.sites)
+      .where(and(eq(t.sites.domain, domain), ne(t.sites.id, data.id)));
+    if (taken) throw new Problem(`${domain} is already the domain of ${taken.name}.`);
+    await db().update(t.sites).set({ domain, updatedAt: Date.now() }).where(eq(t.sites.id, data.id));
+    return { domain, ...(await startDeploy(data.id, "live")) };
+  });
+
+/** The same check the client's page runs on their domain, from the site's own page. */
+export const checkSiteDomain = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(z.object({ id: z.string().max(60) }))
+  .handler(({ data }) => domainState(data.id));
 
 export const searchAll = createServerFn({ method: "GET" })
   .middleware([owner])
