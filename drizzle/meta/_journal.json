@@ -71,6 +71,13 @@
       "when": 1797975239043,
       "tag": "0009_wet_nova",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797998052194,
+      "tag": "0010_daffy_black_tom",
+      "breakpoints": true
     }
   ]
 }

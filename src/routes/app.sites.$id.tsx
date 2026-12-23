@@ -1,230 +1,620 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Check, ChevronRight, Copy, Globe, MoreHorizontal, RefreshCw, Rocket, X } from "lucide-react";
-import { useState } from "react";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import {
+  BarChart3,
+  Building2,
+  Check,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Globe,
+  Link2,
+  LoaderCircle,
+  MessageSquareText,
+  MoreHorizontal,
+  RefreshCw,
+  Rocket,
+  Settings2,
+  X,
+} from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { z } from "zod";
 
 import { useDelete, useSave } from "~/components/records.ts";
 import { Top } from "~/components/shell.tsx";
-import { Block, copy, Deployed } from "~/components/site.tsx";
+import { copy } from "~/components/site.tsx";
 import {
   Avatar,
   Button,
   Confirm,
+  cx,
   Editable,
+  Empty,
   Failed,
   Loading,
   Menu,
   MenuItem,
   Pick,
-  Toggle,
   problemText,
+  Segmented,
+  Tag,
   toast,
+  Toggle,
 } from "~/components/ui.tsx";
 import { ago, mid } from "~/lib/format.ts";
 import { SITE_STATUS } from "~/lib/plans.ts";
 import { SITES_TARGET } from "~/lib/portal.ts";
 import { load } from "~/lib/queries.ts";
-import { checkSiteDomain, deploySite, type getSite, setSiteDomain } from "~/server/fns.ts";
+import {
+  checkSiteDomain,
+  deploySite,
+  getDeployLog,
+  getHostname,
+  type getSite,
+  getVisitors,
+  setSiteDomain,
+} from "~/server/fns.ts";
 
-export const Route = createFileRoute("/app/sites/$id")({ component: SitePage });
+const TABS = [
+  ["deploys", "Deploys", Rocket],
+  ["domain", "Domain", Link2],
+  ["messages", "Form messages", MessageSquareText],
+  ["visitors", "Visitors", BarChart3],
+  ["settings", "Settings", Settings2],
+] as const;
+type Tab = (typeof TABS)[number][0];
+
+export const Route = createFileRoute("/app/sites/$id")({
+  validateSearch: z.object({
+    tab: z.enum(["deploys", "domain", "messages", "visitors", "settings"]).optional().catch(undefined),
+  }),
+  component: SitePage,
+});
 
 type Loaded = Awaited<ReturnType<typeof getSite>>;
-const row = "grid min-h-8 grid-cols-[9rem_1fr] items-center gap-2 text-sm";
+type Deploy = Loaded["deploys"][number];
+type Stage = "preview" | "live";
+
+const busy = (d: Deploy) => d.status === "queued" || d.status === "running";
+const host = (url: string) => url.replace(/^https:\/\//, "").replace(/\/$/, "");
+const STATE: Record<Deploy["status"], { label: string; tone: "gray" | "blue" | "green" | "red" | "amber" }> = {
+  queued: { label: "Starting", tone: "blue" },
+  running: { label: "Deploying", tone: "blue" },
+  passed: { label: "Deployed", tone: "green" },
+  failed: { label: "Failed", tone: "red" },
+  lost: { label: "No word back", tone: "amber" },
+};
+
+const Row = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="grid min-h-9 grid-cols-[7.5rem_1fr] items-center gap-2 text-sm">
+    <span className="text-muted">{label}</span>
+    <div className="min-w-0">{children}</div>
+  </div>
+);
 
 function SitePage() {
   const { id } = Route.useParams();
-  // After a deploy is started, look again every 15 seconds for five minutes: the job's note updates the record.
-  const [watching, setWatching] = useState(0);
-  const found = useQuery({ ...load.site(id), refetchInterval: Date.now() < watching ? 15_000 : false });
-  const watch = () => setWatching(Date.now() + 5 * 60_000);
-  const deploy = useDeploy(id, watch);
-  const navigate = useNavigate();
+  const tab: Tab = Route.useSearch().tab ?? "deploys";
+  const navigate = useNavigate({ from: Route.fullPath });
+  const queries = useQueryClient();
+  // While a deploy is under way the page asks again every few seconds, so its steps turn over by themselves.
+  const found = useQuery({
+    ...load.site(id),
+    refetchInterval: (query) => (query.state.data?.deploys.some(busy) ? 4000 : false),
+  });
   const [deleting, setDeleting] = useState(false);
   const edit = useSave("sites");
   const remove = useDelete("sites", "Site deleted", () => void navigate({ to: "/app/sites" }));
-  const s = found.data?.site;
+  const deploy = useMutation({
+    mutationFn: (stage: Stage) => deploySite({ data: { id, stage } }),
+    onSuccess: () => void navigate({ search: { tab: "deploys" } }),
+    onError: (error) => toast(problemText(error), true),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["sites"] }),
+  });
+
+  if (found.isError)
+    return (
+      <>
+        <Top title="Site" />
+        <Failed error={found.error} />
+      </>
+    );
+  if (!found.data)
+    return (
+      <>
+        <Top title="Site" />
+        <Loading />
+      </>
+    );
+  const r = found.data;
+  const s = r.site;
   const update = (values: Record<string, unknown>) => edit.mutate({ id, values });
-  const save = (key: string) => (value: string) => update({ [key]: value || null });
+  const running = (stage: Stage) => deploy.isPending || r.deploys.some((d) => d.stage === stage && busy(d));
+  const now = r.deploys.find(busy);
+  const last = r.deploys[0];
+
   return (
     <>
       <Top
         icon={<Globe />}
-        title={s?.name ?? "Site"}
+        title={s.name}
         trail={
           <>
-            <Link to="/app/sites" className="text-sm text-muted hover:text-ink max-sm:hidden">
-              Sites
-            </Link>
+            {s.companyId ? (
+              <Link
+                to="/app/companies/$id"
+                params={{ id: s.companyId }}
+                search={{ tab: "site" }}
+                className="max-w-48 truncate text-sm text-muted hover:text-ink max-sm:hidden"
+              >
+                {r.companyName}
+              </Link>
+            ) : (
+              <Link to="/app/sites" className="text-sm text-muted hover:text-ink max-sm:hidden">
+                Sites
+              </Link>
+            )}
             <ChevronRight className="size-3.5 shrink-0 text-muted max-sm:hidden" />
           </>
         }
       >
-        {s && (
-          <>
-            <Pick label="Status" value={s.status} options={SITE_STATUS} onPick={save("status")} />
-            <Menu trigger={<Button look="ghost" aria-label="Site options" icon={<MoreHorizontal />} />}>
-              <MenuItem danger onSelect={() => setDeleting(true)}>
-                Delete site
-              </MenuItem>
-            </Menu>
-          </>
-        )}
+        <Menu trigger={<Button look="ghost" aria-label="Site options" icon={<MoreHorizontal />} />}>
+          <MenuItem danger onSelect={() => setDeleting(true)}>
+            Delete site
+          </MenuItem>
+        </Menu>
       </Top>
-      {found.isError ? (
-        <Failed error={found.error} />
-      ) : !found.data || !s ? (
-        <Loading />
-      ) : (
-        <div className="overflow-y-auto">
-          <div className="mx-auto max-w-3xl">
-            <Block
-              title="Where it is served"
-              action={
-                <Button
-                  icon={<Rocket />}
-                  disabled={deploy.isPending || !found.data.canDeploy || !s.slug}
-                  onClick={() => deploy.mutate("preview")}
-                >
-                  Deploy preview
-                </Button>
-              }
-            >
-              <div className={row}>
-                <span className="text-muted">Company</span>
-                {s.companyId ? (
-                  <Link
-                    to="/app/companies/$id"
-                    params={{ id: s.companyId }}
-                    search={{ tab: "site" }}
-                    className="w-fit text-accent hover:underline"
-                  >
-                    {found.data.companyName}
-                  </Link>
-                ) : (
-                  <span className="text-muted">None</span>
-                )}
-              </div>
-              <div className={row}>
-                <span className="text-muted">Name on the site</span>
+      <div className="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto">
+        <aside
+          className="w-full shrink-0 border-line max-lg:border-b lg:w-96 lg:overflow-y-auto lg:border-r"
+          aria-label="Details"
+        >
+          <div className="px-5 pt-6 pb-5">
+            <div className="flex items-center gap-3.5">
+              <Avatar name={s.name} size={44} />
+              <div className="min-w-0 flex-1 font-serif text-2xl leading-7 tracking-tight">
                 <Editable label="Name" value={s.name} onSave={(name) => name && update({ name })} />
               </div>
-              <div className={row}>
-                <span className="text-muted">Preview name</span>
-                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                  <span className="font-mono text-xs">{s.slug ?? "none"}</span>
-                  <span className="text-xs text-muted">
-                    The site's folder, preview address and form address. It is not changed here.
+            </div>
+            <div
+              className={cx(
+                "mt-5 flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm",
+                now ? "bg-blue-bg text-blue-fg" : last?.status === "failed" ? "bg-red-bg text-red-fg" : "bg-sunken",
+              )}
+            >
+              {now ? (
+                <>
+                  <LoaderCircle className="size-4 shrink-0 animate-spin" />
+                  <span>
+                    {now.stage === "preview" ? "Preview" : "Production"}:{" "}
+                    {now.status === "queued" ? "waiting for the job to start" : "checking and deploying"}, started{" "}
+                    {mid(ago(now.startedAt))}
+                  </span>
+                </>
+              ) : last ? (
+                <span>
+                  Last deploy {STATE[last.status].label.toLowerCase()}, {mid(ago(last.endedAt ?? last.startedAt))} (
+                  {last.stage === "preview" ? "preview" : "own domain"})
+                </span>
+              ) : (
+                <span className="text-muted">Never deployed from a job Studio heard from.</span>
+              )}
+            </div>
+          </div>
+          {s.domain && !(s.liveDeploy && new URL(s.liveDeploy.url).hostname === `www.${s.domain}`) && (
+            <div className="border-t border-line bg-amber-bg px-5 py-4 text-sm text-amber-fg">
+              <p className="font-medium">Not yet deployed for www.{s.domain}</p>
+              <p className="mt-1">
+                This is our half of connecting the domain, and it does not need the client's records. Until it passes,
+                their address shows an error.
+              </p>
+              <div className="mt-3">
+                <Button
+                  look="primary"
+                  icon={running("live") ? <LoaderCircle className="animate-spin" /> : <Rocket />}
+                  disabled={running("live") || !r.canDeploy}
+                  onClick={() => deploy.mutate("live")}
+                >
+                  {running("live") ? `Deploying for ${s.domain}` : `Deploy for ${s.domain}`}
+                </Button>
+              </div>
+            </div>
+          )}
+          <div className="border-t border-line px-5 py-4">
+            <Row label="Company">
+              {s.companyId ? (
+                <Link
+                  to="/app/companies/$id"
+                  params={{ id: s.companyId }}
+                  search={{ tab: "site" }}
+                  className="flex w-fit items-center gap-1.5 text-accent hover:underline"
+                >
+                  <Building2 className="size-3.5" />
+                  {r.companyName}
+                </Link>
+              ) : (
+                <span className="text-muted">None</span>
+              )}
+            </Row>
+            <Row label="Status">
+              <Pick label="Status" value={s.status} options={SITE_STATUS} onPick={(status) => update({ status })} />
+            </Row>
+            <Row label="Preview">
+              {s.previewDeploy ? (
+                <Out href={s.previewDeploy.url} />
+              ) : (
+                <span className="text-muted">{s.slug ? `${s.slug}.morgannstovold.com, not deployed` : "None"}</span>
+              )}
+            </Row>
+            <Row label="Own domain">
+              {s.liveDeploy ? (
+                <Out href={s.liveDeploy.url} />
+              ) : (
+                <button
+                  type="button"
+                  className="text-accent hover:underline"
+                  onClick={() => void navigate({ search: { tab: "domain" } })}
+                >
+                  {s.domain ? `www.${s.domain}, not deployed` : "Add a domain"}
+                </button>
+              )}
+            </Row>
+            {s.previewDeploy && (
+              <Row label="Scores">
+                <Scores scores={s.previewDeploy.scores} />{" "}
+                <span className="text-muted">{s.previewDeploy.pages} pages</span>
+              </Row>
+            )}
+            <Row label="Form messages">
+              <button
+                type="button"
+                className="hover:underline"
+                onClick={() => void navigate({ search: { tab: "messages" } })}
+              >
+                {r.messages.length || "None yet"}
+              </button>
+            </Row>
+          </div>
+          {s.previewDeploy && (
+            <div className="border-t border-line px-5 py-4">
+              <div className="flex items-start gap-3 text-sm">
+                <Toggle
+                  label="Show the preview in place of the early design"
+                  on={s.replacesDesign}
+                  onChange={(replacesDesign) => update({ replacesDesign })}
+                />
+                <span>
+                  Replace the early design
+                  <span className="block text-xs text-muted">
+                    {s.replacesDesign
+                      ? "The link they were emailed opens this preview."
+                      : "The link they were emailed still opens the one-page design."}
                   </span>
                 </span>
               </div>
-              <Deployed label="Preview" deploy={s.previewDeploy} />
-              <Deployed label="Own domain" deploy={s.liveDeploy} />
-              {!found.data.canDeploy && (
-                <p className="mt-2 text-sm text-muted">
-                  Deploying from here works on the deployed Studio, which holds the GitHub token.
-                </p>
-              )}
-              {s.previewDeploy && (
-                <div className={row}>
-                  <span className="text-muted">Replace design</span>
-                  <span className="flex items-center gap-2.5">
-                    <Toggle
-                      label="Show the preview in place of the early design"
-                      on={s.replacesDesign}
-                      onChange={(replacesDesign) => update({ replacesDesign })}
-                    />
-                    <span className="text-xs text-muted">
-                      {s.replacesDesign
-                        ? "The link they were sent now opens this preview"
-                        : "The link they were sent still opens the early design"}
+            </div>
+          )}
+        </aside>
+        <Tabs
+          value={tab}
+          onValueChange={(next) => next && void navigate({ search: { tab: next as Tab } })}
+          className="flex min-w-0 flex-1 flex-col"
+        >
+          <TabsList
+            aria-label="Site"
+            className="flex h-12 shrink-0 gap-2 scrollbar-none overflow-x-auto overflow-y-hidden border-b border-line px-4"
+          >
+            {TABS.map(([name, label, Icon]) => (
+              <TabsTab
+                key={name}
+                value={name}
+                className="-mb-px flex items-center gap-1.5 border-b-2 border-transparent px-2 text-sm font-medium whitespace-nowrap text-muted hover:text-ink data-[selected]:border-accent data-[selected]:text-ink"
+              >
+                <Icon className="size-4" />
+                {label}
+                {name === "messages" && r.messages.length > 0 && (
+                  <span className="min-w-4.5 rounded-md bg-gray-bg px-1 text-center text-xs leading-4.5 text-gray-fg tabular-nums">
+                    {r.messages.length}
+                  </span>
+                )}
+              </TabsTab>
+            ))}
+          </TabsList>
+          <TabsPanel value={tab} className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto">
+            {tab === "deploys" && <Deploys r={r} running={running} deploy={(stage) => deploy.mutate(stage)} />}
+            {tab === "domain" && <Domain r={r} running={running("live")} deploy={() => deploy.mutate("live")} />}
+            {tab === "messages" && (
+              <Messages r={r} save={(notifyEmail) => update({ notifyEmail: notifyEmail || null })} />
+            )}
+            {tab === "visitors" && <Visitors r={r} />}
+            {tab === "settings" && (
+              <div className="max-w-2xl p-6">
+                <div className="flex items-start gap-3 text-sm">
+                  <Toggle label="Working by hand" on={s.byHand} onChange={(byHand) => update({ byHand })} />
+                  <span>
+                    Working by hand
+                    <span className="block text-xs text-muted">
+                      While on, nothing automated may touch this site, and it cannot be deployed from here.
                     </span>
                   </span>
                 </div>
-              )}
-            </Block>
-            <Domain loaded={found.data} watch={watch} />
-            <Block title={`Form messages${found.data.messages.length ? ` (${found.data.messages.length})` : ""}`}>
-              <div className={row}>
-                <span className="text-muted">Email a copy to</span>
-                <Editable
-                  label="Email a copy to"
-                  value={s.notifyEmail}
-                  placeholder="Client's email address"
-                  onSave={save("notifyEmail")}
-                />
-              </div>
-              {found.data.messages.length === 0 ? (
-                <p className="mt-2 text-sm text-muted">
-                  Nothing yet. Messages sent through this site's contact form are kept here.
+                <label className="mt-6 block text-sm">
+                  <span className="text-muted">Brief</span>
+                  <textarea
+                    defaultValue={s.brief ?? ""}
+                    rows={6}
+                    placeholder="Pages, style, what matters to them"
+                    onBlur={(e) => e.target.value !== (s.brief ?? "") && update({ brief: e.target.value || null })}
+                    className="mt-1 block w-full resize-y rounded-lg border border-line bg-transparent px-2.5 py-2 leading-relaxed outline-none focus:border-accent"
+                  />
+                </label>
+                <p className="mt-6 text-xs text-muted">
+                  Preview name <span className="font-mono">{s.slug ?? "none"}</span>. It is the site's folder, its
+                  preview address and its form address, so it is not changed here.
                 </p>
-              ) : (
-                <ul className="mt-3 divide-y divide-line rounded-xl shadow-card">
-                  {found.data.messages.map((m) => (
-                    <li key={m.id} className="flex gap-3 px-4 py-3 text-sm">
-                      <Avatar round size={28} name={m.name || "Visitor"} />
-                      <div className="min-w-0 flex-1">
-                        <p className="flex flex-wrap items-baseline gap-x-2">
-                          <span className="font-medium">{m.name || "No name"}</span>
-                          {m.email && (
-                            <a href={`mailto:${m.email}`} className="text-muted hover:underline">
-                              {m.email}
-                            </a>
-                          )}
-                          <span className="ml-auto text-xs text-muted">{mid(ago(m.createdAt))}</span>
-                        </p>
-                        <p className="mt-1 max-w-prose leading-relaxed break-words whitespace-pre-line text-ink-2">
-                          {m.message}
-                        </p>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Block>
-            <Block title="Working on it">
-              <div className={row}>
-                <span className="text-muted">Working by hand</span>
-                <span className="flex items-center gap-2.5">
-                  <Toggle label="Working by hand" on={s.byHand} onChange={(byHand) => update({ byHand })} />
-                  <span className="text-xs text-muted">
-                    {s.byHand ? "Automated work must leave this site alone" : "Off"}
-                  </span>
-                </span>
               </div>
-              <div className="mt-3">
-                <span className="text-sm text-muted">Brief</span>
-                <textarea
-                  defaultValue={s.brief ?? ""}
-                  rows={4}
-                  aria-label="Brief"
-                  placeholder="Pages, style, what matters to them"
-                  onBlur={(e) => e.target.value !== (s.brief ?? "") && save("brief")(e.target.value)}
-                  className="mt-1 block w-full resize-y rounded-lg border border-line bg-transparent px-2.5 py-2 text-sm leading-relaxed outline-none focus:border-accent"
-                />
-              </div>
-            </Block>
-          </div>
-        </div>
-      )}
-      {s && (
-        <Confirm
-          open={deleting}
-          onClose={() => setDeleting(false)}
-          title={`Delete ${s.name}?`}
-          text="This removes the record and its form messages from Studio. The code and the live site are not touched. This cannot be undone."
-          action="Delete site"
-          onConfirm={() => remove.mutate([s.id])}
-        />
-      )}
+            )}
+          </TabsPanel>
+        </Tabs>
+      </div>
+      <Confirm
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        title={`Delete ${s.name}?`}
+        text="This removes the record, its deploy history and its form messages from Studio. The code and the live site are not touched. This cannot be undone."
+        action="Delete site"
+        onConfirm={() => remove.mutate([s.id])}
+      />
     </>
   );
 }
 
-function Step({ done, children }: { done: boolean | undefined; children: React.ReactNode }) {
+const Out = ({ href }: { href: string }) => (
+  <a
+    href={href}
+    target="_blank"
+    rel="noreferrer"
+    className="flex w-fit max-w-full items-center gap-1.5 text-accent hover:underline"
+  >
+    <span className="truncate">{host(href)}</span>
+    <ExternalLink className="size-3 shrink-0" />
+  </a>
+);
+
+function Scores({ scores }: { scores: NonNullable<Deploy["scores"]> }) {
+  const lowest = Math.min(scores.performance, scores.accessibility, scores.bestPractices, scores.seo);
+  return (
+    <span
+      title={`Speed ${scores.performance}, accessibility ${scores.accessibility}, best practices ${scores.bestPractices}, search ${scores.seo}`}
+    >
+      <Tag tone={lowest >= 100 ? "green" : lowest >= 90 ? "amber" : "red"}>
+        {lowest === 100 ? "All 100" : `Lowest ${lowest}`}
+      </Tag>
+    </span>
+  );
+}
+
+// ── Deploys ───────────────────────────────────────────────────────────────────────────────────────
+
+function Target({
+  title,
+  about,
+  address,
+  last,
+  action,
+  busy: going,
+  disabled,
+  onDeploy,
+}: {
+  title: string;
+  about: string;
+  address: ReactNode;
+  last: { at: number } | null | undefined;
+  action: string;
+  busy: boolean;
+  disabled: boolean;
+  onDeploy: () => void;
+}) {
+  return (
+    <div className="flex flex-col rounded-xl p-4 shadow-card">
+      <h2 className="font-semibold">{title}</h2>
+      <p className="mt-0.5 text-xs text-muted">{about}</p>
+      <div className="mt-3 min-h-5 text-sm">{address}</div>
+      <p className="mt-1 text-xs text-muted">{last ? `Deployed ${mid(ago(last.at))}` : "Not deployed yet"}</p>
+      <div className="mt-4">
+        <Button
+          look="primary"
+          icon={going ? <LoaderCircle className="animate-spin" /> : <Rocket />}
+          disabled={going || disabled}
+          onClick={onDeploy}
+        >
+          {going ? "Deploying" : action}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Deploys({
+  r,
+  running,
+  deploy,
+}: {
+  r: Loaded;
+  running: (stage: Stage) => boolean;
+  deploy: (stage: Stage) => void;
+}) {
+  const [open, setOpen] = useState<string>();
+  const s = r.site;
+  const targets = (
+    <div className="grid gap-4 border-b border-line p-5 sm:grid-cols-2">
+      <Target
+        title="Preview"
+        about="Where changes are looked at first. Hidden from search engines. Never touches their own domain."
+        address={
+          s.previewDeploy ? (
+            <Out href={s.previewDeploy.url} />
+          ) : (
+            <span className="text-muted">{s.slug}.morgannstovold.com</span>
+          )
+        }
+        last={s.previewDeploy}
+        action="Deploy preview"
+        busy={running("preview")}
+        disabled={!r.canDeploy || !s.slug}
+        onDeploy={() => deploy("preview")}
+      />
+      <Target
+        title="Production"
+        about="Their own domain, the site the public sees. Changes only when this is pressed."
+        address={
+          s.domain ? (
+            s.liveDeploy ? (
+              <Out href={s.liveDeploy.url} />
+            ) : (
+              <span className="text-muted">www.{s.domain}</span>
+            )
+          ) : (
+            <span className="text-muted">No domain yet. Add one on the Domain tab.</span>
+          )
+        }
+        last={s.liveDeploy}
+        action="Deploy production"
+        busy={running("live")}
+        disabled={!r.canDeploy || !s.domain}
+        onDeploy={() => deploy("live")}
+      />
+    </div>
+  );
+  if (r.deploys.length === 0)
+    return (
+      <>
+        {targets}
+        <Empty icon={<Rocket />} title="No deploys recorded yet">
+          Every deploy from now on is listed here with its steps and its log, whether it was started here or by a push.
+          {!r.canDeploy && " Deploying from here works on the deployed Studio, which holds the GitHub token."}
+        </Empty>
+      </>
+    );
+  return (
+    <>
+      {targets}
+      <ul>
+        {r.deploys.map((d) => (
+          <li key={d.id} className="border-b border-line">
+            <button
+              type="button"
+              aria-expanded={open === d.id}
+              onClick={() => setOpen(open === d.id ? undefined : d.id)}
+              className="flex w-full items-center gap-3 px-5 py-3 text-left text-sm hover:bg-sunken"
+            >
+              <span className="w-28 shrink-0">
+                <Tag tone={STATE[d.status].tone} dot>
+                  {STATE[d.status].label}
+                </Tag>
+              </span>
+              <span className="w-24 shrink-0 font-medium">{d.stage === "preview" ? "Preview" : "Production"}</span>
+              <span className="min-w-0 flex-1 truncate text-muted">
+                {d.status === "passed" && d.pages != null
+                  ? `${d.pages} pages${d.url ? ` at ${host(d.url)}` : ""}`
+                  : d.status === "failed"
+                    ? "Open to see which step stopped it"
+                    : d.status === "lost"
+                      ? "The job never reported back"
+                      : "About two minutes"}
+              </span>
+              {d.scores && <Scores scores={d.scores} />}
+              {d.commit && <span className="font-mono text-xs text-muted max-sm:hidden">{d.commit.slice(0, 7)}</span>}
+              <span className="w-28 shrink-0 text-right text-xs text-muted">
+                {mid(ago(d.startedAt))}
+                {d.endedAt ? `, ${Math.max(1, Math.round((d.endedAt - d.startedAt) / 1000))}s` : ""}
+              </span>
+            </button>
+            {open === d.id && <DeployLog deploy={d} />}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function DeployLog({ deploy: d }: { deploy: Deploy }) {
+  const log = useQuery({
+    queryKey: ["deploy-log", d.id, d.status],
+    queryFn: () => getDeployLog({ data: { id: d.id } }),
+    enabled: !!d.run,
+    retry: false,
+    refetchInterval: busy(d) ? 5000 : false,
+  });
+  return (
+    <div className="bg-sunken px-5 py-4 text-sm">
+      <p className="text-xs text-muted">
+        Started {d.by === "studio" ? "from Studio" : "by a push to the sites repository"}
+        {d.run && (
+          <>
+            {" · "}
+            <a href={log.data?.url ?? d.run} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+              Open on GitHub
+            </a>
+          </>
+        )}
+      </p>
+      {!d.run ? (
+        <p className="mt-2 text-muted">The job has not reported in yet.</p>
+      ) : log.isError ? (
+        <p className="mt-2 text-red-fg">{problemText(log.error)}</p>
+      ) : !log.data ? (
+        <p className="mt-2 text-muted">Reading the log from GitHub.</p>
+      ) : (
+        <>
+          <ol className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
+            {log.data.steps.map((step) => (
+              <li key={step.name} className="flex items-center gap-1.5">
+                {step.result === "success" ? (
+                  <Check className="size-3.5 text-green-fg" />
+                ) : step.result === "failure" ? (
+                  <X className="size-3.5 text-red-fg" />
+                ) : step.result === null ? (
+                  <LoaderCircle className="size-3.5 animate-spin text-blue-fg" />
+                ) : (
+                  <span className="size-3.5 text-center text-muted">·</span>
+                )}
+                <span
+                  className={
+                    step.result === "failure"
+                      ? "font-medium text-red-fg"
+                      : step.result === "skipped"
+                        ? "text-muted"
+                        : ""
+                  }
+                >
+                  {step.name}
+                </span>
+              </li>
+            ))}
+          </ol>
+          {log.data.tail && (
+            <pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-ink p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-white/90">
+              {log.data.tail}
+            </pre>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Domain ────────────────────────────────────────────────────────────────────────────────────────
+
+function Step({ done, children }: { done: boolean | undefined; children: ReactNode }) {
   return (
     <li className="flex items-start gap-2.5 py-1.5 text-sm">
       <span
-        className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded-full ${done ? "bg-accent text-white" : "bg-sunken text-muted"}`}
+        className={cx(
+          "mt-0.5 grid size-4 shrink-0 place-items-center rounded-full",
+          done ? "bg-accent text-white" : "bg-sunken text-muted",
+        )}
       >
         {done ? <Check className="size-3" /> : done === false ? <X className="size-3" /> : null}
       </span>
@@ -233,84 +623,93 @@ function Step({ done, children }: { done: boolean | undefined; children: React.R
   );
 }
 
-/** Starts a deploy and says so. The page then looks again every 15 seconds for the job's note. */
-function useDeploy(id: string, watch: () => void) {
-  return useMutation({
-    mutationFn: (stage: "preview" | "live") => deploySite({ data: { id, stage } }),
-    onSuccess: () => {
-      toast("Deploy started. It takes about two minutes.");
-      watch();
-    },
-    onError: (error) => toast(problemText(error), true),
-  });
-}
-
-/** The client's own domain: set it, see whether it is connected, and get the link to send them. */
-function Domain({ loaded: { site: s, portalUrl, canDeploy }, watch }: { loaded: Loaded; watch: () => void }) {
+function Domain({ r, running, deploy }: { r: Loaded; running: boolean; deploy: () => void }) {
+  const s = r.site;
   const queries = useQueryClient();
   const check = useMutation({
     mutationFn: () => checkSiteDomain({ data: { id: s.id } }),
-    onSuccess: () => void queries.invalidateQueries(),
+    onSuccess: () => void queries.invalidateQueries({ queryKey: ["sites"] }),
     onError: (error) => toast(problemText(error), true),
   });
   const set = useMutation({
     mutationFn: (domain: string) => setSiteDomain({ data: { id: s.id, domain } }),
-    onSuccess: ({ domain }) => {
-      toast(`Deploying for ${domain}. It takes about two minutes.`);
-      watch();
-      void queries.invalidateQueries();
-    },
+    onSuccess: ({ domain }) => toast(`Deploying for ${domain}.`),
     onError: (error) => toast(problemText(error), true),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["sites"] }),
   });
-  const deploy = useDeploy(s.id, watch);
+  const cloud = useQuery({
+    queryKey: ["hostname", s.id, s.domain, s.liveDeploy?.at],
+    queryFn: () => getHostname({ data: { id: s.id } }),
+    enabled: !!s.domain,
+    retry: false,
+  });
   const state = check.data;
   // The deploy that is live was built for the domain on the record. After a change of domain it is not, yet.
-  const deployedFor = s.liveDeploy ? new URL(s.liveDeploy.url).hostname.replace(/^www\./, "") : null;
-  const current = !!s.domain && deployedFor === s.domain;
+  const current = !!s.domain && !!s.liveDeploy && new URL(s.liveDeploy.url).hostname === `www.${s.domain}`;
+  const again = () => {
+    check.mutate();
+    void cloud.refetch();
+  };
   return (
-    <Block
-      title="Own domain"
-      action={
-        s.domain && (
-          <Button icon={<RefreshCw />} disabled={check.isPending} onClick={() => check.mutate()}>
-            {check.isPending ? "Checking" : "Check now"}
-          </Button>
-        )
-      }
-    >
-      <div className={row}>
-        <span className="text-muted">Domain</span>
+    <div className="max-w-2xl p-6">
+      <Row label="Domain">
         <Editable
           label="Domain"
           value={s.domain}
-          placeholder={canDeploy ? "example.com, when they have paid" : "Needs Studio's GitHub token"}
+          placeholder={r.canDeploy ? "example.com, when they have paid" : "Needs the deployed Studio"}
           onSave={(domain) => domain && domain !== s.domain && set.mutate(domain)}
         />
-      </div>
+      </Row>
       {!s.domain ? (
-        <p className="mt-1 text-sm text-muted">
-          Typing a domain deploys the site for it and registers <code className="font-mono text-xs">www</code> with
-          Cloudflare. Nothing changes for visitors until the client adds one record at their domain company.
+        <p className="mt-2 text-sm text-muted">
+          Typing a domain deploys the site for it and registers its <span className="font-mono text-xs">www</span>{" "}
+          address with Cloudflare. Nothing changes for visitors until the client adds one record at their domain
+          company. This is the only place a domain is typed.
         </p>
       ) : (
         <>
-          <ul className="mt-2">
-            <Step done={current ? true : set.isPending || deploy.isPending ? undefined : false}>
-              The site is deployed for www.{s.domain}
-              {!current && (
-                <button
-                  type="button"
-                  disabled={deploy.isPending || !canDeploy}
-                  onClick={() => deploy.mutate("live")}
-                  className="ml-2 text-accent hover:underline disabled:opacity-50"
-                >
-                  Deploy it
-                </button>
+          <div className="mt-5 flex items-center justify-between">
+            <h2 className="font-semibold">Connection</h2>
+            <Button icon={<RefreshCw />} disabled={check.isPending || cloud.isFetching} onClick={again}>
+              {check.isPending ? "Checking" : "Check now"}
+            </Button>
+          </div>
+          <ul className="mt-1">
+            <Step done={current ? true : running || set.isPending ? undefined : false}>
+              Built and deployed for www.{s.domain}
+              {!current &&
+                (running || set.isPending ? (
+                  <span className="text-muted"> (deploying now)</span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!r.canDeploy}
+                    onClick={deploy}
+                    className="ml-2 text-accent hover:underline"
+                  >
+                    Deploy it
+                  </button>
+                ))}
+            </Step>
+            <Step done={cloud.data ? cloud.data.registered : undefined}>
+              Registered with Cloudflare
+              {cloud.data?.registered && (
+                <span className="text-muted">
+                  {" "}
+                  (address {cloud.data.status.replaceAll("_", " ")}, certificate{" "}
+                  {cloud.data.certificate.replaceAll("_", " ")})
+                </span>
               )}
+              {cloud.isError && <span className="text-muted"> ({problemText(cloud.error)})</span>}
+              {cloud.data?.registered &&
+                cloud.data.problems.map((problem) => (
+                  <span key={problem} className="block text-xs text-red-fg">
+                    {problem}
+                  </span>
+                ))}
             </Step>
             <Step done={state && state.record === "right"}>
-              The client's <code className="font-mono text-xs">www</code> record points at{" "}
-              <code className="font-mono text-xs">{SITES_TARGET}</code>
+              Their <span className="font-mono text-xs">www</span> record points at us
               {state?.record === "other" && <span className="text-muted"> (now: {state.pointsAt})</span>}
             </Step>
             <Step done={state?.up}>The site answers at www.{s.domain}</Step>
@@ -319,24 +718,201 @@ function Domain({ loaded: { site: s, portalUrl, canDeploy }, watch }: { loaded: 
             </Step>
           </ul>
           {!state && <p className="mt-1 text-xs text-muted">Press Check now to look at the last three.</p>}
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            {portalUrl ? (
-              <Button icon={<Copy />} onClick={() => copy(portalUrl, "Client page link copied")}>
+
+          <h2 className="mt-6 font-semibold">What the client does at their domain company</h2>
+          <div className="mt-2 overflow-x-auto rounded-xl shadow-card">
+            <table className="w-full text-left text-sm">
+              <thead className="text-xs text-muted">
+                <tr className="border-b border-line">
+                  <th className="px-3 py-2 font-medium">Type</th>
+                  <th className="px-3 py-2 font-medium">Name</th>
+                  <th className="px-3 py-2 font-medium">Value</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono text-xs">
+                <tr className="border-b border-line">
+                  <td className="px-3 py-2">CNAME</td>
+                  <td className="px-3 py-2">www</td>
+                  <td className="px-3 py-2">
+                    <button type="button" className="hover:underline" onClick={() => copy(SITES_TARGET)}>
+                      {SITES_TARGET}
+                    </button>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2">Forward</td>
+                  <td className="px-3 py-2">{s.domain}</td>
+                  <td className="px-3 py-2">https://www.{s.domain}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-xs text-muted">
+            Their domain's records are theirs, so Studio shows what is there and cannot change it. Their email is not
+            touched.
+          </p>
+          <div className="mt-4">
+            {r.portalUrl ? (
+              <Button icon={<Copy />} onClick={() => copy(r.portalUrl!, "Client page link copied")}>
                 Copy the client's page link
               </Button>
             ) : (
-              <span className="text-xs text-muted">
-                The client has no page yet. Make one on the company's page; it shows them these steps.
-              </span>
-            )}
-            {current && (
-              <Button icon={<Rocket />} disabled={deploy.isPending || !canDeploy} onClick={() => deploy.mutate("live")}>
-                Deploy again
-              </Button>
+              <p className="text-xs text-muted">
+                The client has no page yet. Make one on the company's page; it walks them through these two records.
+              </p>
             )}
           </div>
         </>
       )}
-    </Block>
+    </div>
+  );
+}
+
+// ── Form messages ─────────────────────────────────────────────────────────────────────────────────
+
+function Messages({ r, save }: { r: Loaded; save: (email: string) => void }) {
+  return (
+    <>
+      <div className="border-b border-line px-5 py-2">
+        <Row label="Email a copy to">
+          <Editable
+            label="Email a copy to"
+            value={r.site.notifyEmail}
+            placeholder="Client's email address"
+            onSave={save}
+          />
+        </Row>
+      </div>
+      {r.messages.length === 0 ? (
+        <Empty icon={<MessageSquareText />} title="No messages yet">
+          Messages sent through this site's contact form are kept here.
+        </Empty>
+      ) : (
+        <ul>
+          {r.messages.map((m) => (
+            <li key={m.id} className="flex gap-3 border-b border-line px-5 py-4 text-sm">
+              <Avatar round size={28} name={m.name || "Visitor"} />
+              <div className="min-w-0 flex-1">
+                <p className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-medium">{m.name || "No name"}</span>
+                  {m.email && (
+                    <a href={`mailto:${m.email}`} className="text-muted hover:underline">
+                      {m.email}
+                    </a>
+                  )}
+                  <span className="ml-auto text-xs text-muted">{mid(ago(m.createdAt))}</span>
+                </p>
+                <p className="mt-1 max-w-prose leading-relaxed break-words whitespace-pre-line text-ink-2">
+                  {m.message}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+// ── Visitors ──────────────────────────────────────────────────────────────────────────────────────
+
+const RANGES = [
+  { value: "7", label: "7 days" },
+  { value: "30", label: "30 days" },
+  { value: "90", label: "90 days" },
+] as const;
+
+function Visitors({ r }: { r: Loaded }) {
+  const s = r.site;
+  const [where, setWhere] = useState<Stage>(s.liveDeploy ? "live" : "preview");
+  const [days, setDays] = useState<(typeof RANGES)[number]["value"]>("30");
+  const seen = useQuery({
+    queryKey: ["visitors", s.id, where, days],
+    queryFn: () => getVisitors({ data: { id: s.id, where, days: Number(days) } }),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const total = (key: "views" | "visits") => seen.data?.byDay.reduce((sum, day) => sum + day[key], 0) ?? 0;
+  const most = Math.max(1, ...(seen.data?.byDay.map((day) => day.views) ?? []));
+  return (
+    <div className="max-w-3xl p-6">
+      <div className="flex flex-wrap items-center gap-2">
+        {s.domain && (
+          <Segmented
+            label="Address"
+            value={where}
+            onPick={setWhere}
+            options={[
+              { value: "live", label: "Own domain" },
+              { value: "preview", label: "Preview" },
+            ]}
+          />
+        )}
+        <Segmented label="Period" value={days} onPick={setDays} options={RANGES} />
+      </div>
+      {seen.isError ? (
+        <p className="mt-4 text-sm text-red-fg">{problemText(seen.error)}</p>
+      ) : !seen.data ? (
+        <p className="mt-4 text-sm text-muted">Asking Cloudflare.</p>
+      ) : (
+        <>
+          <p className="mt-1 text-xs text-muted">
+            {seen.data.host}, people only. Counted by Cloudflare without cookies.
+          </p>
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:max-w-sm">
+            <div className="rounded-xl p-4 shadow-card">
+              <p className="text-xs text-muted">Visits</p>
+              <p className="mt-1 font-serif text-3xl tabular-nums">{total("visits").toLocaleString()}</p>
+            </div>
+            <div className="rounded-xl p-4 shadow-card">
+              <p className="text-xs text-muted">Page views</p>
+              <p className="mt-1 font-serif text-3xl tabular-nums">{total("views").toLocaleString()}</p>
+            </div>
+          </div>
+          {seen.data.byDay.length === 0 ? (
+            <p className="mt-6 text-sm text-muted">Nobody has visited this address in that time.</p>
+          ) : (
+            <>
+              <h2 className="mt-6 font-semibold">Page views by day</h2>
+              <div className="mt-3 flex h-32 items-end gap-px">
+                <span className="sr-only">Page views by day, {total("views")} in all.</span>
+                {seen.data.byDay.map((day) => (
+                  <div
+                    key={day.key}
+                    title={`${day.key}: ${day.views} views, ${day.visits} visits`}
+                    className="min-w-1 flex-1 rounded-t-sm bg-accent/80 hover:bg-accent"
+                    style={{ height: `${Math.max(2, (day.views / most) * 100)}%` }}
+                  />
+                ))}
+              </div>
+              <div className="mt-1 flex justify-between text-xs text-muted">
+                <span>{seen.data.byDay[0]!.key}</span>
+                <span>{seen.data.byDay.at(-1)!.key}</span>
+              </div>
+              <div className="mt-6 grid gap-6 sm:grid-cols-2">
+                <Top10 title="Pages" rows={seen.data.byPage} />
+                <Top10 title="Came from" rows={seen.data.byReferer} blank="Typed in or unknown" />
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Top10({ title, rows, blank = "" }: { title: string; rows: { key: string; views: number }[]; blank?: string }) {
+  return (
+    <div>
+      <h2 className="font-semibold">{title}</h2>
+      <ul className="mt-2 divide-y divide-line text-sm">
+        {rows.map((row) => (
+          <li key={row.key} className="flex justify-between gap-3 py-1.5">
+            <span className="truncate">{row.key || blank}</span>
+            <span className="text-muted tabular-nums">{row.views.toLocaleString()}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

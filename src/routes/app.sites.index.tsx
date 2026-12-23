@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Building2, CircleDot, GitBranch, Globe, Hand, Link2, MessageSquareText, Plus } from "lucide-react";
+import { Building2, CircleDot, Gauge, Globe, Link2, MessageSquareText, Plus, Rocket } from "lucide-react";
 
 import { useSave } from "~/components/records.ts";
 import { Top, useShell } from "~/components/shell.tsx";
 import { None, Table } from "~/components/table.tsx";
 import { Avatar, Button, Empty, Failed, Loading, Pick, Tag } from "~/components/ui.tsx";
+import { ago } from "~/lib/format.ts";
 import { SITE_STATUS } from "~/lib/plans.ts";
 import { load } from "~/lib/queries.ts";
 
@@ -14,7 +15,8 @@ export const Route = createFileRoute("/app/sites/")({ component: SitesPage });
 function SitesPage() {
   const { create } = useShell();
   const navigate = useNavigate();
-  const list = useQuery(load.sites);
+  // Kept fresh, so a deploy started anywhere shows here.
+  const list = useQuery({ ...load.sites, refetchInterval: 15_000 });
   const update = useSave("sites");
   return (
     <>
@@ -44,7 +46,7 @@ function SitesPage() {
                 </Button>
               }
             >
-              Every client site lives here with its address, code and forms.
+              A site appears here the first time it is deployed, with its addresses, deploys and form messages.
             </Empty>
           }
           columns={[
@@ -67,7 +69,20 @@ function SitesPage() {
               icon: <Building2 />,
               width: 200,
               sort: (s) => s.companyName,
-              cell: (s) => s.companyName ?? <None />,
+              cell: (s) =>
+                s.companyId ? (
+                  <Link
+                    to="/app/companies/$id"
+                    params={{ id: s.companyId }}
+                    search={{ tab: "site" }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="hover:underline"
+                  >
+                    {s.companyName}
+                  </Link>
+                ) : (
+                  <None />
+                ),
             },
             {
               key: "status",
@@ -85,38 +100,76 @@ function SitesPage() {
               ),
             },
             {
-              key: "address",
-              label: "Address",
+              key: "preview",
+              label: "Preview",
               icon: <Link2 />,
-              width: 260,
-              cell: (s) => s.domain ?? (s.slug ? `${s.slug}.morgannstovold.com` : <None />),
-            },
-            {
-              key: "repo",
-              label: "Code",
-              icon: <GitBranch />,
-              width: 220,
+              width: 250,
               cell: (s) =>
-                s.repo ? (
+                s.previewDeploy ? (
                   <a
-                    href={`https://github.com/${s.repo}`}
+                    href={s.previewDeploy.url}
                     target="_blank"
                     rel="noreferrer"
                     onClick={(e) => e.stopPropagation()}
                     className="text-accent hover:underline"
                   >
-                    {s.repo}
+                    {s.previewDeploy.url.replace(/^https:\/\//, "").replace(/\/$/, "")}
                   </a>
                 ) : (
                   <None />
                 ),
             },
             {
-              key: "hand",
-              label: "By hand",
-              icon: <Hand />,
-              width: 110,
-              cell: (s) => (s.byHand ? <Tag tone="amber">By hand</Tag> : <None />),
+              key: "domain",
+              label: "Own domain",
+              icon: <Globe />,
+              width: 190,
+              sort: (s) => s.domain ?? "",
+              cell: (s) => (s.domain ? `www.${s.domain}` : <None />),
+            },
+            {
+              key: "deploy",
+              label: "Last deploy",
+              icon: <Rocket />,
+              width: 170,
+              sort: (s) => Math.max(s.previewDeploy?.at ?? 0, s.liveDeploy?.at ?? 0),
+              cell: (s) => {
+                const at = Math.max(s.previewDeploy?.at ?? 0, s.liveDeploy?.at ?? 0);
+                return s.building ? (
+                  <Tag tone="blue" dot>
+                    Deploying
+                  </Tag>
+                ) : s.lastFailed ? (
+                  <Tag tone="red" dot>
+                    Failed
+                  </Tag>
+                ) : at ? (
+                  ago(at)
+                ) : (
+                  <None />
+                );
+              },
+            },
+            {
+              key: "scores",
+              label: "Scores",
+              icon: <Gauge />,
+              width: 120,
+              cell: (s) => {
+                const d = s.liveDeploy ?? s.previewDeploy;
+                if (!d) return <None />;
+                const low = Math.min(
+                  d.scores.performance,
+                  d.scores.accessibility,
+                  d.scores.bestPractices,
+                  d.scores.seo,
+                );
+                return (
+                  <Tag tone={low >= 100 ? "green" : low >= 90 ? "amber" : "red"}>
+                    {low === 100 ? "All 100" : `Lowest ${low}`}
+                  </Tag>
+                );
+              },
             },
             {
               key: "forms",

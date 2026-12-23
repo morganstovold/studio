@@ -231,7 +231,9 @@
 /* The client's private page reads like a document: the same ivory, ink and brass as the rest of Studio, with
    hairlines in place of shadows. */
 .portal {
-  --edge-card: 0 0 0 1px var(--color-line-2);
+  /* Light only, whatever the visitor's device prefers: the dark values were tuned for the dashboard. */
+  color-scheme: light;
+  --edge-card: 0 0 0 1px var(--color-line);
   --edge-btn: none;
   color: var(--color-ink);
 }

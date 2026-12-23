@@ -138,6 +138,15 @@ export function SiteCard({ site: s }: { site: Site }) {
       <div className="flex items-center gap-3 border-b border-line px-4 py-3">
         <Globe className="size-4 text-muted" />
         <span className="min-w-0 flex-1 truncate font-medium">{s.name}</span>
+        {s.building ? (
+          <Tag tone="blue" dot>
+            Deploying
+          </Tag>
+        ) : s.lastFailed ? (
+          <Tag tone="red" dot>
+            Last deploy failed
+          </Tag>
+        ) : null}
         <Tag>{SITE_STATUS.find((o) => o.value === s.status)?.label ?? s.status}</Tag>
         <Link
           to="/app/sites/$id"

@@ -349,6 +349,31 @@ export const invoices = sqliteTable("invoices", {
 });
 
 /** Form messages from every client site. */
+/** Every deploy of a site, from the moment it is asked for: the build history its page shows. */
+export const siteDeploys = sqliteTable(
+  "site_deploys",
+  {
+    id: id(),
+    siteId: text()
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    stage: text().$type<"preview" | "live">().notNull(),
+    /** queued: asked for here, the job has not said it started. running, then passed or failed, as the job reports. */
+    status: text().$type<"queued" | "running" | "passed" | "failed">().notNull(),
+    /** Who asked: a button in Studio, or a push to the sites repository. */
+    by: text().$type<"studio" | "push">().notNull().default("push"),
+    url: text(),
+    commit: text(),
+    pages: integer(),
+    scores: text({ mode: "json" }).$type<SiteDeploy["scores"]>(),
+    /** The job's page on GitHub. */
+    run: text(),
+    startedAt: created(),
+    endedAt: integer(),
+  },
+  (t) => [index("site_deploys_site").on(t.siteId, t.startedAt)],
+);
+
 export const submissions = sqliteTable(
   "submissions",
   {

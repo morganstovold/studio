@@ -98,6 +98,32 @@ export const App = Cloudflare.Website.Vite(
     const github = isProd
       ? yield* GitHub.PersonalAccessToken("SitesDeploy", Redacted.value(narrow) ? { token: narrow } : {})
       : undefined;
+    // Lets the site pages read, and only read, two things from Cloudflare: visitor counts, and whether a client's
+    // www address is registered and has its certificate. Made by the deploy, like the GitHub token above.
+    const reader = isProd
+      ? yield* Effect.gen(function* () {
+          const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
+          const token = yield* Cloudflare.ApiToken.AccountApiToken("ReadToken", {
+            name: "studio reads analytics and hostnames",
+            accountId,
+            policies: [
+              {
+                effect: "allow",
+                permissionGroups: ["Account Analytics Read"],
+                resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
+              },
+              {
+                effect: "allow",
+                permissionGroups: ["Zone Read", "SSL and Certificates Read", "Analytics Read"],
+                resources: {
+                  [`com.cloudflare.api.account.${accountId}`]: { "com.cloudflare.api.account.zone.*": "*" },
+                },
+              },
+            ],
+          });
+          return { accountId, token: token.value };
+        })
+      : undefined;
     return {
       main: "src/server.ts",
       // Always the same local address, so the Gmail redirect keeps working.
@@ -138,6 +164,8 @@ export const App = Cloudflare.Website.Vite(
         // Starts deploys in the sites repository. Empty while developing: the buttons then say so.
         SITES_GITHUB_TOKEN: github ? github.value : Redacted.make(""),
         SITES_REPO: text("SITES_REPO", "morganstovold/studio-sites"),
+        CF_READ_TOKEN: reader ? reader.token : Redacted.make(""),
+        CF_ACCOUNT_ID: reader ? reader.accountId : "",
       },
     };
   }).pipe(Effect.orDie),

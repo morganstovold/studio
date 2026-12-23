@@ -63,7 +63,16 @@ import { openverseState, pexelsAccepts, pixabayAccepts } from "./photos.server.t
 import * as places from "./places.server.ts";
 import * as find from "./prospects.server.ts";
 import * as prototypes from "./prototypes.server.ts";
-import { bareDomain, canDeploy, domainState, startDeploy } from "./sites.server.ts";
+import {
+  bareDomain,
+  canDeploy,
+  DEPLOY_WAIT,
+  deployLog,
+  domainState,
+  hostnameState,
+  startDeploy,
+  visitors,
+} from "./sites.server.ts";
 import { invoiceQuote, stripeLive, stripeReady } from "./stripe.server.ts";
 import { keepWith, offerFor, payingNow, saveOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
 
@@ -377,6 +386,12 @@ export const listTasks = createServerFn({ method: "GET" })
       ),
   );
 
+/** Whether a site is being deployed right now, and whether its latest deploy failed. */
+const deployState = {
+  building: sql<number>`(select count(*) from site_deploys d where d.siteId = ${t.sites.id} and d.status in ('queued','running') and d.startedAt > (unixepoch() * 1000 - ${DEPLOY_WAIT}))`,
+  lastFailed: sql<number>`coalesce((select d.status = 'failed' from site_deploys d where d.siteId = ${t.sites.id} order by d.startedAt desc limit 1), 0)`,
+};
+
 export const listSites = createServerFn({ method: "GET" })
   .middleware([owner])
   .handler(() =>
@@ -386,6 +401,7 @@ export const listSites = createServerFn({ method: "GET" })
         ...companyCols,
         plan: t.companies.plan,
         forms: sql<number>`(select count(*) from submissions where submissions.siteId = ${t.sites.id})`,
+        ...deployState,
       })
       .from(t.sites)
       .leftJoin(t.companies, eq(t.sites.companyId, t.companies.id))
@@ -422,8 +438,22 @@ export const getSite = createServerFn({ method: "GET" })
       .where(eq(t.submissions.siteId, site.id))
       .orderBy(desc(t.submissions.createdAt))
       .limit(300);
+    const deploys = await db()
+      .select()
+      .from(t.siteDeploys)
+      .where(eq(t.siteDeploys.siteId, site.id))
+      .orderBy(desc(t.siteDeploys.startedAt))
+      .limit(40);
     return {
       site,
+      // A deploy that never reported back is shown as lost, not as running forever.
+      deploys: deploys.map((one) => ({
+        ...one,
+        status:
+          (one.status === "queued" || one.status === "running") && one.startedAt < Date.now() - DEPLOY_WAIT
+            ? ("lost" as const)
+            : one.status,
+      })),
       companyName,
       portalUrl: portalToken ? `${APP_URL()}/portal/${portalToken}` : null,
       messages,
@@ -453,6 +483,36 @@ export const setSiteDomain = createServerFn({ method: "POST" })
     if (taken) throw new Problem(`${domain} is already the domain of ${taken.name}.`);
     await db().update(t.sites).set({ domain, updatedAt: Date.now() }).where(eq(t.sites.id, data.id));
     return { domain, ...(await startDeploy(data.id, "live")) };
+  });
+
+/** One deploy's steps and the end of its log, from GitHub. */
+export const getDeployLog = createServerFn({ method: "GET" })
+  .middleware([owner])
+  .validator(z.object({ id: z.string().max(60) }))
+  .handler(({ data }) => deployLog(data.id));
+
+/** What Cloudflare holds for a site's own domain: the registration of its www address and its certificate. */
+export const getHostname = createServerFn({ method: "GET" })
+  .middleware([owner])
+  .validator(z.object({ id: z.string().max(60) }))
+  .handler(async ({ data }) => {
+    const [site] = await db().select({ domain: t.sites.domain }).from(t.sites).where(eq(t.sites.id, data.id));
+    if (!site?.domain) throw new Problem("This site has no domain yet.");
+    return hostnameState(site.domain);
+  });
+
+/** Visitors to one of a site's two addresses. */
+export const getVisitors = createServerFn({ method: "GET" })
+  .middleware([owner])
+  .validator(
+    z.object({ id: z.string().max(60), where: z.enum(["preview", "live"]), days: z.number().int().min(1).max(90) }),
+  )
+  .handler(async ({ data }) => {
+    const [site] = await db().select().from(t.sites).where(eq(t.sites.id, data.id));
+    const host =
+      data.where === "live" ? site?.domain && `www.${site.domain}` : site?.slug && `${site.slug}.morgannstovold.com`;
+    if (!host) throw new Problem("This site has no such address yet.");
+    return visitors(host, data.days);
   });
 
 /** The same check the client's page runs on their domain, from the site's own page. */
@@ -591,7 +651,12 @@ export const getCompany = createServerFn({ method: "GET" })
         .where(by(t.tasks))
         .orderBy(sql`${t.tasks.doneAt} is not null`, asc(t.tasks.dueAt)),
       d.select().from(t.notes).where(by(t.notes)).orderBy(desc(t.notes.updatedAt)),
-      d.select().from(t.sites).where(by(t.sites)).orderBy(desc(t.sites.createdAt)),
+      d
+        .select({ site: t.sites, ...deployState })
+        .from(t.sites)
+        .where(by(t.sites))
+        .orderBy(desc(t.sites.createdAt))
+        .then((rows) => rows.map(({ site, ...more }) => ({ ...site, ...more }))),
       prototypes.list(by(t.prototypes)),
       d.select().from(t.changeRequests).where(by(t.changeRequests)).orderBy(desc(t.changeRequests.createdAt)),
       d.select().from(t.threads).where(by(t.threads)).orderBy(desc(t.threads.lastAt)).limit(100),
