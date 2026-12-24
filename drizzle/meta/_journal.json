@@ -120,6 +120,13 @@
       "when": 1798014760074,
       "tag": "0016_early_thor",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798066150217,
+      "tag": "0017_clever_alex_power",
+      "breakpoints": true
     }
   ]
 }

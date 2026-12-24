@@ -519,8 +519,11 @@ export const prospects = sqliteTable(
   },
   (t) => [
     index("prospects_score").on(t.status, t.fit, t.score),
-    // Finds the websites still waiting for a grade without reading every lead. Asked after each grading batch.
-    index("prospects_waiting").on(t.status, t.fit, t.checkedAt),
+    // Finds the websites still waiting for a grade without reading every lead, best score first, so the next batch
+    // comes out already in order. Asked after each grading batch.
+    index("prospects_waiting").on(t.status, t.fit, t.checkedAt, t.score),
+    // The leads a company came from, looked up on its page and when companies are listed.
+    index("prospects_company").on(t.companyId),
     index("prospects_city").on(t.city),
     index("prospects_revenue").on(t.revenue),
   ],
