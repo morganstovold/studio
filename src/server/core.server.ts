@@ -1,9 +1,10 @@
 import { env } from "cloudflare:workers";
-import { and, desc, eq, isNotNull, isNull, like, or } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, like, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 
 import * as schema from "../db/schema.ts";
 import { dashUrl } from "../lib/hosts.ts";
+import { byAPerson, deviceOf, ONE_LOOK, OPENED } from "../lib/opens.ts";
 import { HARD_DAILY_LIMIT } from "../lib/outreach.ts";
 
 export const db = () => drizzle(env.DB, { schema });
@@ -99,6 +100,42 @@ export async function log(
   await db()
     .insert(schema.events)
     .values({ companyId: companyId ?? null, kind, title, detail: detail ?? null, actor });
+}
+
+/**
+ * A company opened a link sent to them: the preview of their site, or their own page. One line on their timeline
+ * for each look, however many times the page is loaded during it. Never throws: counting must not stand between
+ * a person and the page they asked for.
+ */
+export async function opened(
+  company: { id: string; name: string },
+  what: keyof typeof OPENED,
+  request: Request,
+): Promise<void> {
+  try {
+    if (!byAPerson(request.method, request.headers)) return;
+    const [recent] = await db()
+      .select({ id: schema.events.id })
+      .from(schema.events)
+      .where(
+        and(
+          eq(schema.events.companyId, company.id),
+          eq(schema.events.kind, OPENED[what]),
+          gt(schema.events.createdAt, Date.now() - ONE_LOOK),
+        ),
+      )
+      .limit(1);
+    if (recent) return;
+    await log(
+      company.id,
+      OPENED[what],
+      what === "preview" ? "Opened the preview link" : "Opened their page",
+      deviceOf(request.headers.get("user-agent") ?? ""),
+      company.name,
+    );
+  } catch (error) {
+    console.error("counting an open", error);
+  }
 }
 
 /**

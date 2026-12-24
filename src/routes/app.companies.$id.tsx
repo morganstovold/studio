@@ -8,6 +8,7 @@ import {
   CheckSquare,
   ChevronRight,
   CircleDollarSign,
+  Copy,
   Download,
   ExternalLink,
   Globe,
@@ -38,7 +39,7 @@ import {
 } from "~/components/outreach.tsx";
 import { useDelete, useSave } from "~/components/records.ts";
 import { Top, useShell } from "~/components/shell.tsx";
-import { SiteTab } from "~/components/site.tsx";
+import { copy, SiteTab } from "~/components/site.tsx";
 import { TaskList } from "~/components/tasks.tsx";
 import {
   Avatar,
@@ -60,6 +61,7 @@ import {
   useAct,
 } from "~/components/ui.tsx";
 import { ago, compactDollars, hostOf, money } from "~/lib/format.ts";
+import { OPENED, opensLine } from "~/lib/opens.ts";
 import { type MailTemplate, mailTemplates } from "~/lib/outreach.ts";
 import { COMPANY_KIND, COMPANY_STATUS, STAGES } from "~/lib/plans.ts";
 import { ROAD, type Stage, stepsDone } from "~/lib/portal.ts";
@@ -251,6 +253,11 @@ function CompanyPage() {
                 stage={r.stage}
                 site={r.sites[0]}
                 portalUrl={r.portalUrl}
+                previewLink={r.previewLink}
+                opens={{
+                  preview: r.events.filter((e) => e.kind === OPENED.preview).map((e) => e.createdAt),
+                  page: r.events.filter((e) => e.kind === OPENED.page).map((e) => e.createdAt),
+                }}
                 companyId={c.id}
                 go={(to) => void navigate({ search: { tab: to } })}
               />
@@ -741,15 +748,37 @@ function NotesTab({ record: r }: { record: CompanyRecord }) {
   );
 }
 
+/** A link to send a company, with a button to copy it and whether they have opened it. */
+function SentLink({ label, link, times, what }: { label: string; link: string; times: number[]; what: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="min-w-0">
+        <dt className="font-medium">{label}</dt>
+        <dd className={cx("truncate", times.length > 0 ? "text-green-fg" : "text-muted")}>
+          {opensLine(times, ago) ?? "Not opened yet"}
+        </dd>
+      </div>
+      <Button look="ghost" icon={<Copy />} onClick={() => copy(link, what)}>
+        Copy
+      </Button>
+    </div>
+  );
+}
+
 /** The same six steps the client sees on their page, with what is yours to do next. */
 function Journey({
   stage,
   site,
   portalUrl,
+  previewLink,
+  opens,
   companyId,
   go,
 }: {
   companyId: string;
+  previewLink: string | null;
+  /** When they opened each link, as the timeline has it. */
+  opens: { preview: number[]; page: number[] };
   stage: Stage;
   site: { id: string; domain: string | null; status: string; downSince: number | null } | undefined;
   portalUrl: string | null;
@@ -760,7 +789,7 @@ function Journey({
     declined: "They said no. Reopen the deal on the Billing tab if that changes.",
     waiting: "A site exists but it has no preview or client page yet.",
     design:
-      "The preview is up. Yours: send them the address or their page link, then follow up until they say it looks right.",
+      "The preview is up. Yours: send them the preview link or their page link below, then follow up until they say it looks right.",
     price: "They like the site. Yours: set the price and send the agreement.",
     agreement: "The agreement is with them. Waiting for a signature.",
     payment: "Signed. Waiting for them to start the plan on their page.",
@@ -790,6 +819,16 @@ function Journey({
         ))}
       </div>
       <p className="mt-3 leading-relaxed text-muted">{move[stage]}</p>
+      {(previewLink || portalUrl) && (
+        <dl className="mt-3 space-y-2 border-t border-line pt-3">
+          {previewLink && (
+            <SentLink label="Preview link" link={previewLink} times={opens.preview} what="Preview link copied" />
+          )}
+          {portalUrl && (
+            <SentLink label="Their page" link={portalUrl} times={opens.page} what="Their page link copied" />
+          )}
+        </dl>
+      )}
       <div className="mt-3 flex flex-wrap gap-2">
         {(stage === "price" || stage === "agreement" || stage === "payment" || stage === "design") && (
           <Button onClick={() => go("billing")}>Price and agreement</Button>

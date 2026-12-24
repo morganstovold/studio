@@ -8,7 +8,7 @@ import { DAY } from "../lib/format.ts";
 import type { Terms } from "../lib/plans.ts";
 import { isWant, stageOf, WANTS } from "../lib/portal.ts";
 import { contentSite } from "./content.server.ts";
-import { db, firstDeal, log, Problem, profile, readSetting, settleTasks, sha256 } from "./core.server.ts";
+import { db, firstDeal, log, opened, Problem, profile, readSetting, settleTasks, sha256 } from "./core.server.ts";
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { visitor } from "./guard.ts";
@@ -42,6 +42,8 @@ export const getPortal = createServerFn({ method: "GET" })
       return { locked: true as const, name: company.name, studio: (await profile()).studio };
     }
     const c = who.company;
+    // Someone with only the link, so not you and not a client who signed in: a company looking at what you sent.
+    if (who.role === "link") await opened(c, "page", getRequest());
     const d = db();
     const [agreements, quotes, invoices, changes, sites, liked, declined] = await Promise.all([
       d

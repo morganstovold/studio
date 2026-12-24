@@ -2,6 +2,7 @@ import {
   Ban,
   CheckSquare,
   CircleDollarSign,
+  Eye,
   FileSignature,
   Footprints,
   Inbox,
@@ -42,6 +43,8 @@ const ICON: Record<string, LucideIcon> = {
   change: Wrench,
   form: MessageSquareText,
   blocked: Ban,
+  opened_preview: Eye,
+  opened_page: Eye,
 };
 
 export function EventIcon({ kind }: { kind: string }) {

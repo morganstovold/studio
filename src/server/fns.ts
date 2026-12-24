@@ -696,6 +696,9 @@ export const getCompany = createServerFn({ method: "GET" })
     return {
       company,
       portalUrl: portalToken ? `${APP_URL()}/portal/${portalToken}` : null,
+      /** The link to send them to see their new site. It leads to the preview and notes each time it is opened. */
+      previewLink:
+        company.slug && sites.some((site) => site.previewDeploy) ? `${APP_URL()}/preview/${company.slug}` : null,
       /** Where they stand on the way to a live site: the same reading their own page gives them. */
       stage: stageOf({
         preview: sites.some((site) => site.previewDeploy),

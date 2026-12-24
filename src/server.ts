@@ -10,7 +10,7 @@ import { authenticate, authModeFrom } from "./lib/auth.ts";
 import { siteOf } from "./lib/hosts.ts";
 import * as keys from "./server/connections.server.ts";
 import * as content from "./server/content.server.ts";
-import { APP_URL, DASH_URL, db, Problem, profile, secretToken, SITE_URL } from "./server/core.server.ts";
+import { APP_URL, DASH_URL, db, opened, Problem, profile, secretToken, SITE_URL } from "./server/core.server.ts";
 import * as gmail from "./server/gmail.server.ts";
 import { sameOrigin } from "./server/guard.ts";
 import { human, intakePhoto, takeIntake } from "./server/intake.server.ts";
@@ -42,18 +42,27 @@ const json = (body: unknown) =>
 const gone = () => html(plainPage("Page not found", "<h1>This page is no longer available.</h1>"), 404);
 
 /**
- * `/preview/<company>` on the main address was emailed to real businesses, so it keeps working. It leads to the
- * preview of the site built for that company, and says so plainly when there is none.
+ * `/preview/<company>`: the link to send a company. It leads to the preview of the site built for them, and says so
+ * plainly when there is none. On the way it notes on their timeline that the link was opened, unless it is you,
+ * signed in to Studio, trying your own link.
  */
-async function preview(slug: string): Promise<Response> {
-  const [site] = await db()
-    .select({ preview: sites.previewDeploy })
+async function preview(slug: string, request: Request, auth: string, ctx: ExecutionContext): Promise<Response> {
+  const [found] = await db()
+    .select({ preview: sites.previewDeploy, id: companies.id, name: companies.name })
     .from(sites)
     .innerJoin(companies, eq(sites.companyId, companies.id))
     .where(and(eq(companies.slug, slug), isNotNull(sites.previewDeploy)))
     .orderBy(desc(sites.createdAt))
     .limit(1);
-  return site?.preview ? Response.redirect(site.preview.url, 302) : gone();
+  if (!found?.preview) return gone();
+  ctx.waitUntil(
+    (async () => {
+      const me = await authenticate(request, authModeFrom(auth)).catch(() => null);
+      if (!me) await opened(found, "preview", request);
+    })(),
+  );
+  // Not kept by a browser or a mail service: every look comes back through here.
+  return new Response(null, { status: 302, headers: { location: found.preview.url, "cache-control": "no-store" } });
 }
 
 const originOf = (address: string) => (URL.canParse(address) ? new URL(address).origin : "");
@@ -307,9 +316,9 @@ export default {
     if (site === "studio" && (pathname === "/app" || pathname.startsWith("/app/")))
       return Response.redirect(`${url.origin}${pathname.slice(4) || "/"}${url.search}`, 301);
     try {
-      // A link from an email sent before sites had previews of their own.
+      // The link sent to a company to see their new site.
       const old = /^\/preview\/([\w-]{1,64})\/?$/.exec(pathname);
-      if (old) return await preview(old[1]!);
+      if (old) return await preview(old[1]!, request, bindings.AUTH as string, ctx);
       // A client's own copy of their agreement, from their private page. The page's secret link is the key.
       const copy = /^\/portal\/([\w-]{20,64})\/agreement\/([\w-]+)$/.exec(pathname);
       if (copy) {
