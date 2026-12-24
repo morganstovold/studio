@@ -146,3 +146,40 @@ export const addPicture = createServerFn({ method: "POST" })
     return { token: token.parse(form.get("token")), file };
   })
   .handler(async ({ data }) => content.addPicture(await members.actor(data.token, "content"), data.file));
+
+// ── Bringing in an old site's articles and projects. Studio's own person only: content.server.ts says why and how.
+
+const oldPicture = z.object({
+  id: z.string().max(80),
+  width: z.number().positive().max(20000),
+  height: z.number().positive().max(20000),
+  widths: z.array(z.number().int().positive()).min(1).max(8),
+  alt: z.string().max(1000).optional(),
+  caption: z.string().max(1000).optional(),
+});
+const oldEntry = z.object({
+  slug: z.string().max(80),
+  title: z.string().max(300),
+  summary: z.string().max(2000).nullish(),
+  body: z.string().max(400_000).nullish(),
+  cover: oldPicture.nullish(),
+  author: z.string().max(200).nullish(),
+  town: z.string().max(200).nullish(),
+  year: z.string().max(40).nullish(),
+  kind: z.string().max(200).nullish(),
+  position: z.number().int().nullish(),
+  photos: z.array(oldPicture).max(300).nullish(),
+  publishedAt: z.number().int().positive(),
+});
+
+export const bringPicture = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token, picture: oldPicture }))
+  .handler(async ({ data }) => content.bringPicture(await members.actor(data.token, "content"), data.picture));
+
+export const bringEntry = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token, kind, entry: oldEntry, kept: z.record(z.string().max(80), picture) }))
+  .handler(async ({ data }) =>
+    content.bringEntry(await members.actor(data.token, "content"), data.kind, data.entry, data.kept),
+  );

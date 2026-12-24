@@ -10,6 +10,7 @@ import { and, asc, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
 
 import * as t from "../db/schema.ts";
 import type { Doc, Picture, SiteContent } from "../db/schema.ts";
+import { fromHtml, namesIn } from "../lib/bring.ts";
 import {
   described,
   describedDoc,
@@ -481,7 +482,8 @@ export async function restoreVersion(who: Actor, kind: Kind, id: string, version
 // ── Pictures ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The widths a page asks for. A photo is never made larger than it arrived. */
-const WIDTHS = [480, 960, 1600, 2400];
+// 720 is the step a phone asks for: a 412-wide screen at 1.75 density wants 721, and without it took the 960 file.
+const WIDTHS = [480, 720, 960, 1600, 2400];
 const MAX_BYTES = 20 * 1024 * 1024;
 const KINDS = /^image\/(jpeg|png|webp|avif|heic|heif|gif)$/;
 
@@ -548,6 +550,180 @@ export async function addPicture(who: Actor, file: File): Promise<Picture> {
       who: who.name,
     });
   return { id, ...size, alt: "", widths };
+}
+
+// ── Bringing in an old site's articles and projects ──────────────────────────────────────────────────────────────
+
+/**
+ * A site's workup carries the client's old articles and projects over as a file, content.json, with their pictures
+ * already made in every size and deployed with the preview. Studio's own person brings them in from the client's
+ * content page: each picture's files are copied as they are (no second round of compression), each body is read back
+ * into the editor's document, and each entry is put on the site with the date it first had.
+ *
+ * It is done one picture and one entry at a time, called by the page, so no single request does more work than a
+ * Worker allows and a run that stops halfway is finished by running it again: what is already here is left alone.
+ */
+const OLD_NAME = /^[A-Za-z0-9_-]{1,80}$/;
+const OLD_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export interface OldPicture {
+  id: string;
+  width: number;
+  height: number;
+  widths: number[];
+  alt?: string;
+  caption?: string;
+}
+
+export interface OldEntry {
+  slug: string;
+  title: string;
+  summary?: string | null;
+  body?: string | null;
+  cover?: OldPicture | null;
+  author?: string | null;
+  town?: string | null;
+  year?: string | null;
+  kind?: string | null;
+  position?: number | null;
+  photos?: OldPicture[] | null;
+  publishedAt: number;
+}
+
+function studioOnly(who: Actor) {
+  if (who.role !== "studio") throw new Problem("Only Studio can bring in a site's old content.");
+}
+
+const importName = (old: string) => `import:${old}`;
+
+/** Copies one picture of the old site into this company's pictures. Asked again, it answers with the copy it made. */
+export async function bringPicture(who: Actor, old: OldPicture): Promise<Picture> {
+  studioOnly(who);
+  const site = await contentSite(who.company.id);
+  if (!site) throw new Problem("This site has no blog or gallery yet.");
+  if (!site.origin) throw new Problem("This site has no preview yet, so there is nowhere to copy its pictures from.");
+  const widths = [...new Set(old.widths)]
+    .filter((w) => Number.isInteger(w) && w > 0 && w <= 5000)
+    .sort((a, b) => a - b);
+  if (!OLD_NAME.test(old.id) || !widths.length || widths.length > 8)
+    throw new Problem(`The picture ${String(old.id).slice(0, 80)} is not written as this page expects.`);
+  const [had] = await db()
+    .select()
+    .from(t.media)
+    .where(and(eq(t.media.companyId, who.company.id), eq(t.media.name, importName(old.id))));
+  if (had) return { id: had.id, width: had.width, height: had.height, alt: "", widths: had.widths };
+  const id = crypto.randomUUID();
+  let total = 0;
+  for (const width of widths) {
+    const from = `${site.origin}/media/${old.id}/${width}.webp`;
+    // One more try after a moment: a preview that has just been deployed sometimes drops a request.
+    let why = "";
+    const ask = () =>
+      fetch(from, { redirect: "manual" }).catch((error: unknown) => {
+        why = error instanceof Error ? error.message : String(error);
+        return null;
+      });
+    let response = await ask();
+    if (!response?.ok) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      response = await ask();
+    }
+    const type = response?.headers.get("content-type") ?? "";
+    if (!response?.ok || !type.startsWith("image/webp"))
+      throw new Problem(
+        `The picture ${old.id} could not be read at ${width} wide from the site's preview (${response ? `it answered ${response.status} ${type}` : why || "no answer"}).`,
+      );
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength > MAX_BYTES) throw new Problem(`The picture ${old.id} is larger than 20 MB.`);
+    total += bytes.byteLength;
+    await bindings().MEDIA.put(`${site.slug}/${id}/${width}.webp`, bytes, {
+      httpMetadata: { contentType: "image/webp", cacheControl: "public, max-age=31536000, immutable" },
+    });
+  }
+  const size = { width: Math.round(old.width), height: Math.round(old.height) };
+  if (!(size.width > 0 && size.height > 0)) throw new Problem(`The picture ${old.id} has no size.`);
+  await db()
+    .insert(t.media)
+    .values({
+      id,
+      companyId: who.company.id,
+      site: site.slug,
+      name: importName(old.id),
+      ...size,
+      widths,
+      bytes: total,
+      who: who.name,
+    });
+  return { id, ...size, alt: "", widths };
+}
+
+/** The old names of every picture an entry needs: its cover, its photos and the ones in its body. */
+export const oldPictures = (old: OldEntry): string[] => [
+  ...new Set([
+    ...(old.cover ? [old.cover.id] : []),
+    ...(old.photos ?? []).map((p) => p.id),
+    ...namesIn(old.body ?? ""),
+  ]),
+];
+
+/**
+ * Brings in one article or project and puts it on the site, dated as it was. `kept` gives, for each old picture name,
+ * the copy bringPicture made. An entry whose address is already taken is left as it is.
+ */
+export async function bringEntry(who: Actor, kind: Kind, old: OldEntry, kept: Record<string, Picture>) {
+  studioOnly(who);
+  const site = await need(who, kind);
+  const table = tableOf(kind);
+  const title = old.title.trim().slice(0, 140);
+  if (!OLD_SLUG.test(old.slug) || old.slug.length > 80 || title.length < 3)
+    throw new Problem(`The ${wordOf(kind)} ${String(old.slug).slice(0, 80)} is not written as this page expects.`);
+  const [had] = await db()
+    .select({ id: table.id })
+    .from(table)
+    .where(and(eq(table.site, site.slug), eq(table.slug, old.slug)));
+  if (had) return { id: had.id, brought: false };
+  const mine = (p: OldPicture | null | undefined): Picture | null => {
+    const found = p && kept[p.id];
+    if (!found || !isPicture(found)) return null;
+    const caption = p.caption?.trim().slice(0, 300);
+    return { ...found, alt: (p.alt ?? "").trim().slice(0, 300), ...(caption ? { caption } : {}) };
+  };
+  const doc = fromHtml(old.body ?? "", (name) => kept[name]);
+  const photos = (old.photos ?? []).flatMap((p) => mine(p) ?? []).slice(0, 300);
+  const at =
+    Number.isInteger(old.publishedAt) && old.publishedAt > 0 && old.publishedAt < Date.now()
+      ? old.publishedAt
+      : Date.now();
+  const row = {
+    companyId: who.company.id,
+    site: site.slug,
+    slug: old.slug,
+    title,
+    summary: (old.summary ?? "").trim().slice(0, 300),
+    doc,
+    cover: mine(old.cover),
+    // Set before it is published, so the site shows the day it first went up on the old site, and its address stays.
+    publishedAt: at,
+    createdAt: at,
+    updatedBy: who.name,
+    ...(kind === "post"
+      ? { author: old.author?.trim().slice(0, 80) || null }
+      : {
+          town: old.town?.trim().slice(0, 80) || null,
+          year: old.year?.trim().slice(0, 20) || null,
+          kind: old.kind?.trim().slice(0, 80) || null,
+          position: Number.isInteger(old.position) ? old.position! : 0,
+          photos,
+        }),
+  };
+  const gaps = missing(kind, { title, doc, photos, cover: row.cover });
+  if (gaps.length) throw new Problem(`${title}: ${gaps.join(" ")}`);
+  const [made] = await db()
+    .insert(table)
+    .values(row as never)
+    .returning({ id: table.id });
+  await publishEntry(who, kind, made!.id);
+  return { id: made!.id, brought: true };
 }
 
 /** One size of one picture, for Studio's own pages. Anyone may read it who has its address, as on the client's site. */

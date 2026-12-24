@@ -17,8 +17,8 @@ import {
 } from "@dnd-kit/sortable";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ExternalLink, FileText, Images, Plus, UserPlus } from "lucide-react";
-import { useState } from "react";
+import { ExternalLink, FileText, Images, Plus, Upload, UserPlus } from "lucide-react";
+import { useRef, useState } from "react";
 import { z } from "zod";
 
 import { Frame, needsSignIn, Pic, SignIn, StateTag } from "~/components/content.tsx";
@@ -37,8 +37,18 @@ import {
   Tag,
   useAct,
 } from "~/components/ui.tsx";
+import type { Picture } from "~/db/schema.ts";
+import { namesIn } from "~/lib/bring.ts";
 import { ago } from "~/lib/format.ts";
-import { getContent, newEntry, orderAlbums, removeMember, setMember } from "~/server/content.ts";
+import {
+  bringEntry,
+  bringPicture,
+  getContent,
+  newEntry,
+  orderAlbums,
+  removeMember,
+  setMember,
+} from "~/server/content.ts";
 import { getPortal } from "~/server/portal.ts";
 
 const TABS = ["posts", "albums", "people", "activity"] as const;
@@ -100,6 +110,7 @@ function ContentPage() {
           {tab === "people" && <People token={token} c={c} />}
           {tab === "activity" && <Activity c={c} />}
         </div>
+        {c.me.role === "studio" && c.site && (tab === "posts" || tab === "albums") && <BringIn token={token} c={c} />}
       </main>
     </Frame>
   );
@@ -446,6 +457,156 @@ function Activity({ c }: { c: Content }) {
           </Row>
         ))}
       </ul>
+    </section>
+  );
+}
+
+// ── Bringing in the old site's articles and projects. Shown to Studio's own person only. ─────────────────────────
+
+interface OldPicture {
+  id: string;
+  width: number;
+  height: number;
+  widths: number[];
+  alt?: string;
+  caption?: string;
+}
+interface OldEntry {
+  slug: string;
+  title: string;
+  summary?: string | null;
+  body?: string | null;
+  cover?: OldPicture | null;
+  photos?: OldPicture[] | null;
+  publishedAt: number;
+  [more: string]: unknown;
+}
+interface OldContent {
+  posts: OldEntry[];
+  albums: OldEntry[];
+}
+
+/** Every picture the file describes, by its old name. A body names its pictures only by address, so its sizes are read from there. */
+function picturesOf(file: OldContent): Map<string, OldPicture> {
+  const all = new Map<string, OldPicture>();
+  for (const entry of [...file.posts, ...file.albums]) {
+    for (const one of [entry.cover, ...(entry.photos ?? [])]) if (one) all.set(one.id, one);
+    for (const tag of (entry.body ?? "").match(/<img\b[^>]*>/gi) ?? []) {
+      const id = namesIn(tag)[0];
+      if (!id || all.has(id)) continue;
+      const widths = [...tag.matchAll(/\/media\/[A-Za-z0-9_-]+\/(\d+)\.webp/g)].map((found) => Number(found[1]));
+      const width = Number(/\swidth="(\d+)"/.exec(tag)?.[1]);
+      const height = Number(/\sheight="(\d+)"/.exec(tag)?.[1]);
+      if (widths.length && width && height) all.set(id, { id, width, height, widths: [...new Set(widths)] });
+    }
+  }
+  return all;
+}
+
+function BringIn({ token, c }: { token: string; c: Content }) {
+  const client = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<OldContent | null>(null);
+  const [problem, setProblem] = useState("");
+  const [progress, setProgress] = useState<{ done: number; of: number; doing: string } | null>(null);
+  const [result, setResult] = useState("");
+
+  async function read(chosen: File | undefined) {
+    setProblem("");
+    setResult("");
+    setFile(null);
+    if (!chosen) return;
+    try {
+      const found = JSON.parse(await chosen.text()) as Partial<OldContent>;
+      if (!Array.isArray(found.posts) && !Array.isArray(found.albums)) throw new Error("no lists");
+      setFile({ posts: found.posts ?? [], albums: found.albums ?? [] });
+    } catch {
+      setProblem("That is not a site's content.json file.");
+    }
+  }
+
+  async function run() {
+    if (!file) return;
+    setProblem("");
+    const posts = c.site?.posts ? file.posts : [];
+    const albums = c.site?.albums ? file.albums : [];
+    const pictures = picturesOf({ posts, albums });
+    const total = pictures.size + posts.length + albums.length;
+    let done = 0;
+    const kept: Record<string, Picture> = {};
+    try {
+      for (const picture of pictures.values()) {
+        setProgress({ done, of: total, doing: `Copying the picture ${picture.id}` });
+        kept[picture.id] = await bringPicture({ data: { token, picture } });
+        done++;
+      }
+      let brought = 0;
+      let here = 0;
+      // Oldest first, so the newest ends up newest in every list that goes by when a thing was added.
+      const entries = [
+        ...posts.map((entry) => ({ kind: "post" as const, entry })),
+        ...albums.map((entry) => ({ kind: "album" as const, entry })),
+      ].toSorted((a, b) => a.entry.publishedAt - b.entry.publishedAt);
+      for (const { kind, entry } of entries) {
+        setProgress({ done, of: total, doing: `Bringing in ${entry.title}` });
+        const mine = Object.fromEntries(
+          [entry.cover?.id, ...(entry.photos ?? []).map((p) => p.id), ...namesIn(entry.body ?? "")]
+            .filter((id): id is string => !!id && !!kept[id])
+            .map((id) => [id, kept[id]!]),
+        );
+        const answer = await bringEntry({ data: { token, kind, entry: entry as never, kept: mine } });
+        if (answer.brought) brought++;
+        else here++;
+        done++;
+      }
+      setResult(
+        `${brought} brought in and put on the site${here ? `, ${here} already here and left as they were` : ""}.`,
+      );
+      setFile(null);
+    } catch (error) {
+      setProblem(`${problemText(error)} What was brought in before this is kept: run it again to finish.`);
+    } finally {
+      setProgress(null);
+      void client.invalidateQueries({ queryKey: ["content", token] });
+    }
+  }
+
+  return (
+    <section className="mt-8 rounded-2xl border border-dashed border-line p-4">
+      <h2 className="font-medium">Bring in the old site's articles and projects</h2>
+      <p className="mt-1 text-sm text-muted">
+        Only you see this. Choose the site's content.json file from its folder. Each article and project is added here
+        with its pictures and its first date, and goes on the site straight away. Ones already here are left alone.
+      </p>
+      <input
+        ref={input}
+        type="file"
+        accept="application/json,.json"
+        className="sr-only"
+        aria-label="The site's content.json file"
+        onChange={(event) => void read(event.target.files?.[0])}
+      />
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button icon={<Upload />} disabled={!!progress} onClick={() => input.current?.click()}>
+          Choose content.json
+        </Button>
+        {file && !progress && (
+          <Button look="primary" onClick={() => void run()}>
+            Bring in {c.site?.posts ? file.posts.length : 0} articles and {c.site?.albums ? file.albums.length : 0}{" "}
+            projects
+          </Button>
+        )}
+      </div>
+      {progress && (
+        <output className="mt-3 block" aria-live="polite">
+          <progress className="w-full" value={progress.done} max={progress.of} />
+          <p className="mt-1 text-sm text-muted">
+            {progress.doing} ({progress.done} of {progress.of})
+          </p>
+        </output>
+      )}
+      {result && <p className="mt-3 text-sm">{result}</p>}
+      {problem && <p className="mt-3 text-sm text-red-fg">{problem}</p>}
     </section>
   );
 }
