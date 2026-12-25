@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { Doc, DocNode, Picture } from "../db/schema.ts";
-import { fromHtml, namesIn } from "./bring.ts";
+import { bringPlan, fromHtml, namesIn, type OldEntry, oldContent, oldPictures } from "./bring.ts";
 import { toHtml } from "./doc.ts";
 
 const photo = (id: string, over: Partial<Picture> = {}): Picture => ({
@@ -167,5 +167,54 @@ describe("a body carried over from an old site", () => {
   test("the pictures a body shows are named once each, in order", () => {
     const html = toHtml(whole, "/media");
     expect(namesIn(html)).toEqual(["photo-0001", "photo-0002", "photo-0003"]);
+  });
+});
+
+describe("a site's content.json", () => {
+  const entry = (slug: string, publishedAt: number, more: Partial<OldEntry> = {}): OldEntry => ({
+    slug,
+    title: slug,
+    publishedAt,
+    ...more,
+  });
+  const logo = { id: "logo-acme", width: 480, height: 62, widths: [120, 480] };
+  const file = oldContent({
+    note: "Stands in for the database.",
+    posts: [entry("newer-post", 1768046400), entry("older-post", 1756728000000)],
+    events: [entry("walk", 1760000000, { cover: { ...logo, id: "photo-walk" } })],
+    sponsors: [entry("zeta", 1780000000, { logo, position: 0 }), entry("acme", 1780000000, { logo, position: 1 })],
+  })!;
+
+  test("is read whichever of its lists it has, and anything else is not one", () => {
+    expect(file.albums).toEqual([]);
+    expect(file.sponsors).toHaveLength(2);
+    expect(oldContent({ name: "package" })).toBeNull();
+    expect(oldContent(null)).toBeNull();
+    expect(oldContent({ sponsors: [] })).toEqual({ posts: [], albums: [], events: [], sponsors: [] });
+  });
+
+  test("is brought oldest first, whether a date is in seconds or thousandths, with sponsors last in their own order", () => {
+    const plan = bringPlan(file, { posts: true, events: true, sponsors: true });
+    expect(plan.entries.map((one) => `${one.kind} ${one.entry.slug}`)).toEqual([
+      "post older-post",
+      "event walk",
+      "post newer-post",
+      "sponsor zeta",
+      "sponsor acme",
+    ]);
+    // A picture two entries share is copied once.
+    expect([...plan.pictures.keys()]).toEqual(["photo-walk", "logo-acme"]);
+    expect(plan.skipped).toEqual([]);
+    expect(oldPictures(file.sponsors[0]!)).toEqual(["logo-acme"]);
+  });
+
+  test("leaves out what the site has no page for, with its pictures, and says how many", () => {
+    const plan = bringPlan(file, { posts: true });
+    expect(plan.entries.map((one) => one.entry.slug)).toEqual(["older-post", "newer-post"]);
+    expect(plan.pictures.size).toBe(0);
+    expect(plan.skipped).toEqual([
+      { kind: "event", count: 1 },
+      { kind: "sponsor", count: 2 },
+    ]);
   });
 });

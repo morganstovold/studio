@@ -29,6 +29,7 @@ import { Route as AppSitesIndexRouteImport } from './routes/app.sites.index'
 import { Route as AppSitesIdRouteImport } from './routes/app.sites.$id'
 import { Route as PortalTokenContentRouteImport } from './routes/portal.$token_.content'
 import { Route as PortalTokenAlbumIdRouteImport } from './routes/portal.$token_.album.$id'
+import { Route as PortalTokenEventIdRouteImport } from './routes/portal.$token_.event.$id'
 import { Route as PortalTokenPostIdRouteImport } from './routes/portal.$token_.post.$id'
 
 const IndexRoute = IndexRouteImport.update({
@@ -131,6 +132,11 @@ const PortalTokenAlbumIdRoute = PortalTokenAlbumIdRouteImport.update({
   path: '/portal/$token/album/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PortalTokenEventIdRoute = PortalTokenEventIdRouteImport.update({
+  id: '/portal/$token_/event/$id',
+  path: '/portal/$token/event/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PortalTokenPostIdRoute = PortalTokenPostIdRouteImport.update({
   id: '/portal/$token_/post/$id',
   path: '/portal/$token/post/$id',
@@ -158,6 +164,7 @@ export interface FileRoutesByFullPath {
   '/app/companies/': typeof AppCompaniesIndexRoute
   '/app/sites/': typeof AppSitesIndexRoute
   '/portal/$token/album/$id': typeof PortalTokenAlbumIdRoute
+  '/portal/$token/event/$id': typeof PortalTokenEventIdRoute
   '/portal/$token/post/$id': typeof PortalTokenPostIdRoute
 }
 export interface FileRoutesByTo {
@@ -180,6 +187,7 @@ export interface FileRoutesByTo {
   '/app/companies': typeof AppCompaniesIndexRoute
   '/app/sites': typeof AppSitesIndexRoute
   '/portal/$token/album/$id': typeof PortalTokenAlbumIdRoute
+  '/portal/$token/event/$id': typeof PortalTokenEventIdRoute
   '/portal/$token/post/$id': typeof PortalTokenPostIdRoute
 }
 export interface FileRoutesById {
@@ -204,6 +212,7 @@ export interface FileRoutesById {
   '/app/companies/': typeof AppCompaniesIndexRoute
   '/app/sites/': typeof AppSitesIndexRoute
   '/portal/$token_/album/$id': typeof PortalTokenAlbumIdRoute
+  '/portal/$token_/event/$id': typeof PortalTokenEventIdRoute
   '/portal/$token_/post/$id': typeof PortalTokenPostIdRoute
 }
 export interface FileRouteTypes {
@@ -229,6 +238,7 @@ export interface FileRouteTypes {
     | '/app/companies/'
     | '/app/sites/'
     | '/portal/$token/album/$id'
+    | '/portal/$token/event/$id'
     | '/portal/$token/post/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -251,6 +261,7 @@ export interface FileRouteTypes {
     | '/app/companies'
     | '/app/sites'
     | '/portal/$token/album/$id'
+    | '/portal/$token/event/$id'
     | '/portal/$token/post/$id'
   id:
     | '__root__'
@@ -274,6 +285,7 @@ export interface FileRouteTypes {
     | '/app/companies/'
     | '/app/sites/'
     | '/portal/$token_/album/$id'
+    | '/portal/$token_/event/$id'
     | '/portal/$token_/post/$id'
   fileRoutesById: FileRoutesById
 }
@@ -284,6 +296,7 @@ export interface RootRouteChildren {
   PortalTokenRoute: typeof PortalTokenRoute
   PortalTokenContentRoute: typeof PortalTokenContentRoute
   PortalTokenAlbumIdRoute: typeof PortalTokenAlbumIdRoute
+  PortalTokenEventIdRoute: typeof PortalTokenEventIdRoute
   PortalTokenPostIdRoute: typeof PortalTokenPostIdRoute
 }
 
@@ -429,6 +442,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalTokenAlbumIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/portal/$token_/event/$id': {
+      id: '/portal/$token_/event/$id'
+      path: '/portal/$token/event/$id'
+      fullPath: '/portal/$token/event/$id'
+      preLoaderRoute: typeof PortalTokenEventIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/portal/$token_/post/$id': {
       id: '/portal/$token_/post/$id'
       path: '/portal/$token/post/$id'
@@ -482,6 +502,7 @@ const rootRouteChildren: RootRouteChildren = {
   PortalTokenRoute: PortalTokenRoute,
   PortalTokenContentRoute: PortalTokenContentRoute,
   PortalTokenAlbumIdRoute: PortalTokenAlbumIdRoute,
+  PortalTokenEventIdRoute: PortalTokenEventIdRoute,
   PortalTokenPostIdRoute: PortalTokenPostIdRoute,
 }
 export const routeTree = rootRouteImport

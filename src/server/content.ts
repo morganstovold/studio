@@ -1,5 +1,5 @@
 /**
- * What the client page calls to sign in, manage people, and write posts and albums. Each function starts from the
+ * What the client page calls to sign in, manage people, and write posts, albums, events and sponsors. Each function starts from the
  * page's token and asks who is there (see members.server.ts), so it reaches that one company only.
  */
 import { createServerFn } from "@tanstack/react-start";
@@ -12,7 +12,7 @@ import * as members from "./members.server.ts";
 
 const token = z.string().regex(/^[\w-]{43}$/);
 const id = z.string().max(64);
-const kind = z.enum(["post", "album"]);
+const kind = z.enum(["post", "album", "event", "sponsor"]);
 const email = z.email().max(200);
 
 export const askCode = createServerFn({ method: "POST" })
@@ -35,7 +35,7 @@ export const openAsStudio = createServerFn({ method: "POST" })
   .validator(z.object({ companyId: id }))
   .handler(({ data }) => members.enterAsStudio(data.companyId));
 
-/** Everything the content screens show: who is here, the site's blog and gallery, people and what they did. */
+/** Everything the content screens show: who is here, what the site has for them to write, people and what they did. */
 export const getContent = createServerFn({ method: "GET" })
   .middleware([visitor])
   .validator(z.object({ token }))
@@ -50,7 +50,13 @@ export const getContent = createServerFn({ method: "GET" })
     return {
       company: who.company.name,
       me: { name: who.name, role: who.role, personId: who.personId },
-      site: site && { posts: !!site.content.posts, albums: !!site.content.albums, origin: site.origin },
+      site: site && {
+        posts: !!site.content.posts,
+        albums: !!site.content.albums,
+        events: !!site.content.events,
+        sponsors: !!site.content.sponsors,
+        origin: site.origin,
+      },
       ...entries,
       people,
       activity,
@@ -83,6 +89,15 @@ const draft = z.object({
   year: z.string().max(40).nullish(),
   kind: z.string().max(200).nullish(),
   photos: z.array(picture).max(300).optional(),
+  startsOn: z.string().max(10).nullish(),
+  endsOn: z.string().max(10).nullish(),
+  time: z.string().max(200).nullish(),
+  place: z.string().max(300).nullish(),
+  address: z.string().max(400).nullish(),
+  link: z.string().max(1000).nullish(),
+  linkLabel: z.string().max(100).nullish(),
+  tier: z.string().max(200).nullish(),
+  note: z.string().max(300).nullish(),
 });
 
 export const saveEntry = createServerFn({ method: "POST" })
@@ -113,6 +128,11 @@ export const orderAlbums = createServerFn({ method: "POST" })
   .middleware([visitor])
   .validator(z.object({ token, ids: z.array(id).max(500) }))
   .handler(async ({ data }) => content.orderAlbums(await members.actor(data.token, "content"), data.ids));
+
+export const orderSponsors = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token, ids: z.array(id).max(500) }))
+  .handler(async ({ data }) => content.orderSponsors(await members.actor(data.token, "content"), data.ids));
 
 export const getVersions = createServerFn({ method: "GET" })
   .middleware([visitor])
@@ -147,7 +167,7 @@ export const addPicture = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => content.addPicture(await members.actor(data.token, "content"), data.file));
 
-// ── Bringing in an old site's articles and projects. Studio's own person only: content.server.ts says why and how.
+// ── Bringing in an old site's articles, projects, events and sponsors. Studio's own person only: content.server.ts says why and how.
 
 const oldPicture = z.object({
   id: z.string().max(80),
@@ -169,6 +189,16 @@ const oldEntry = z.object({
   kind: z.string().max(200).nullish(),
   position: z.number().int().nullish(),
   photos: z.array(oldPicture).max(300).nullish(),
+  startsOn: z.string().max(10).nullish(),
+  endsOn: z.string().max(10).nullish(),
+  time: z.string().max(200).nullish(),
+  place: z.string().max(300).nullish(),
+  address: z.string().max(400).nullish(),
+  link: z.string().max(1000).nullish(),
+  linkLabel: z.string().max(100).nullish(),
+  logo: oldPicture.nullish(),
+  tier: z.string().max(200).nullish(),
+  note: z.string().max(300).nullish(),
   publishedAt: z.number().int().positive(),
 });
 

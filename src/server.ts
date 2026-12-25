@@ -358,10 +358,12 @@ export default {
         const found = await content.draftRow(url.searchParams.get("token") ?? "");
         return found ? json(found) : text("Not found", 404);
       }
-      const rows = /^\/api\/content\/([a-z0-9-]{1,40})\/(posts|albums)(?:\/([a-z0-9-]{1,120}))?$/.exec(pathname);
+      const rows = /^\/api\/content\/([a-z0-9-]{1,40})\/(posts|albums|events|sponsors)(?:\/([a-z0-9-]{1,120}))?$/.exec(
+        pathname,
+      );
       if (rows) {
         const media = content.MEDIA_HERE();
-        const found = await content.publishedRows(rows[1]!, rows[2] as "posts" | "albums", rows[3]);
+        const found = await content.publishedRows(rows[1]!, rows[2] as content.Published, rows[3]);
         // A deployed site serves pictures itself, at /media. A site on this machine has none, so the pictures in the
         // text point here, as the cover and an album's photos do through `media`.
         const here = (row: Record<string, unknown>) => ({

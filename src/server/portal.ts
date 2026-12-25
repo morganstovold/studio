@@ -156,8 +156,13 @@ export const getPortal = createServerFn({ method: "GET" })
       me: { name: who.name, role: who.role },
       /** Whether this page now asks for sign-in, so the link alone no longer opens it. */
       signIn: await locked(c),
-      /** The blog and gallery their site has, which decides what the page offers to edit. */
-      content: withContent && { posts: !!withContent.content.posts, albums: !!withContent.content.albums },
+      /** The blog, gallery, events and sponsors their site has, which decides what the page offers to edit. */
+      content: withContent && {
+        posts: !!withContent.content.posts,
+        albums: !!withContent.content.albums,
+        events: !!withContent.content.events,
+        sponsors: !!withContent.content.sponsors,
+      },
       name: c.name,
       studio: me.studio,
       sender: me.sender,

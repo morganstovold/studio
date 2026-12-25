@@ -535,10 +535,12 @@ export const settings = sqliteTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.key] })],
 );
 
-/** Where a site's posts and albums are shown: the path of each list page, such as "/news/". */
+/** Where a site's posts, albums, events and sponsors are shown: the path of each list page, such as "/news/". */
 export interface SiteContent {
   posts?: string;
   albums?: string;
+  events?: string;
+  sponsors?: string;
 }
 
 /** A picture a client uploaded, already resized. Its files are in the media bucket at <site>/<id>/<width>.webp. */
@@ -616,7 +618,7 @@ export const activity = sqliteTable(
     personId: text().references(() => people.id, { onDelete: "set null" }),
     /** Their name at the time, so the line still reads right after they leave. */
     who: text().notNull(),
-    /** signin, post, album, photos, people. */
+    /** signin, post, album, event, sponsor, photos, people. */
     kind: text().notNull(),
     /** One plain sentence without the name: "published the post Spring tune-ups". */
     what: text().notNull(),
@@ -666,12 +668,54 @@ export const albums = sqliteTable(
   (t) => [uniqueIndex("albums_slug").on(t.site, t.slug), index("albums_company").on(t.companyId, t.position)],
 );
 
+/**
+ * Something with a day: a fundraiser, a class, an open house. It has a page of its own on the site. The days are
+ * calendar days as text, "2027-08-27", with no time zone, so the day reads the same wherever it is read. (`events`
+ * is already the timeline of a company, so this table has the longer name. On the site's database it is `events`.)
+ */
+export const siteEvents = sqliteTable(
+  "site_events",
+  {
+    ...entry,
+    /** The day it is on, or its first day. Empty while a draft has none yet. */
+    startsOn: text(),
+    /** Its last day, for one longer than a day. */
+    endsOn: text(),
+    /** The hours in their own words: "6pm to 8pm". */
+    time: text(),
+    place: text(),
+    address: text(),
+    /** Where to sign up or buy tickets, and the words on that button. Without words the site chooses them. */
+    link: text(),
+    linkLabel: text(),
+  },
+  (t) => [uniqueIndex("site_events_slug").on(t.site, t.slug), index("site_events_company").on(t.companyId, t.startsOn)],
+);
+
+/**
+ * A business or family that backs the client, listed on the site's sponsors page. The title is its name and the
+ * cover is its logo. It has no page of its own, so its document stays empty and its summary is not used.
+ */
+export const sponsors = sqliteTable(
+  "sponsors",
+  {
+    ...entry,
+    /** Its own website. */
+    link: text(),
+    /** The group it is listed under, in their own words: "Business", "Family", "Gold". */
+    tier: text(),
+    note: text(),
+    position: integer().notNull().default(0),
+  },
+  (t) => [uniqueIndex("sponsors_slug").on(t.site, t.slug), index("sponsors_company").on(t.companyId, t.position)],
+);
+
 /** An earlier state of a post or album, kept so a mistake can be undone. One per publish, and one per editing sitting. */
 export const versions = sqliteTable(
   "versions",
   {
     id: id(),
-    /** "post" or "album". */
+    /** "post", "album", "event" or "sponsor". */
     of: text().notNull(),
     entryId: text().notNull(),
     /** Everything that can be restored, as it was. */

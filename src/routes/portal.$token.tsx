@@ -314,19 +314,30 @@ function PortalPage() {
   );
 }
 
-/** The way in to their blog and photos, for a site that has them. */
+/** The way in to their blog, photos, events and sponsors, for a site that has them. */
 function Writing({ token, p }: { token: string; p: Portal }) {
   if (!p.content) return null;
-  const both = p.content.posts && p.content.albums;
+  const { posts, albums, events, sponsors } = p.content;
+  const said = (parts: (string | false)[]) => {
+    const words = parts.filter((part): part is string => !!part);
+    return words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? "");
+  };
+  const does = [
+    posts && "write a post",
+    albums && (posts ? "add photos" : "add an album"),
+    events && "add an event",
+    sponsors && "add a sponsor",
+    "see who changed what",
+  ];
+  const sentence = said(does);
   return (
     <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-raised p-5 shadow-card sm:p-6">
       <div className="min-w-0">
         <h2 className="text-base font-semibold">
-          {both ? "Your blog and photos" : p.content.posts ? "Your blog" : "Your photos"}
+          Your {said([posts && "blog", albums && "photos", events && "events", sponsors && "sponsors"])}
         </h2>
         <p className="mt-1 text-sm leading-relaxed text-ink-2">
-          {p.content.posts ? "Write a post" : "Add an album"}
-          {both ? ", add photos" : ""} and see who changed what. What you publish is on your site at once.
+          {sentence.charAt(0).toUpperCase() + sentence.slice(1)}. What you publish is on your site at once.
         </p>
       </div>
       <Link

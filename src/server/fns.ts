@@ -133,8 +133,15 @@ const FIELDS = {
     byHand: z.boolean(),
     brief: z.string().max(50_000).nullable(),
     notifyEmail: optional,
-    /** The page its posts and its albums are listed on, such as "/news/". Empty for a site with neither. */
-    content: z.object({ posts: pagePath.optional(), albums: pagePath.optional() }).nullable(),
+    /** The page its posts, albums, events and sponsors are each listed on, such as "/news/". Empty for a site with none. */
+    content: z
+      .object({
+        posts: pagePath.optional(),
+        albums: pagePath.optional(),
+        events: pagePath.optional(),
+        sponsors: pagePath.optional(),
+      })
+      .nullable(),
   }),
   changeRequests: z.object({
     title: short.min(1),

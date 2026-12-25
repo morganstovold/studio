@@ -52,8 +52,9 @@ export const DB = Cloudflare.D1.Database("DB", { migrations: "./migrations", pri
 export const Files = Cloudflare.R2.Bucket("Files");
 
 /**
- * What client sites show their visitors: published posts and albums, nothing else. Studio writes it on publish and
- * each site's Worker reads it, found by this exact name (see packages/deploy in the sites repository).
+ * What client sites show their visitors: published posts, albums, events and sponsors, nothing else. Studio writes
+ * it on publish and each site's Worker reads it, found by this exact name (see packages/deploy in the sites
+ * repository).
  */
 export const Content = Cloudflare.D1.Database("Content", {
   name: "studio-content",

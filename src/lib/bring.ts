@@ -1,8 +1,9 @@
 /**
- * Bringing a client's old articles and projects into the editor. A site's workup carries them over as HTML in the same
- * few shapes doc.ts writes; this file reads that HTML back into the editor's own document, so an article from the old
- * site can be edited like one written here. It is doc.ts run backwards and knows nothing else: a tag it does not
- * recognise is left out, as it would be on the way to a site.
+ * Bringing a client's old articles, projects, events and sponsors into the editor. A site's workup carries them over
+ * as HTML in the same few shapes doc.ts writes; this file reads that HTML back into the editor's own document, so an
+ * article from the old site can be edited like one written here. It is doc.ts run backwards: a tag it does not
+ * recognise is left out, as it would be on the way to a site. The end of the file reads a site's content.json: what
+ * it holds of each kind, the pictures those need, and the order they are brought in.
  */
 import type { Doc, DocAttrs, DocNode, DocValue, Picture } from "../db/schema.ts";
 import { type Fact, isPicture, safeHref } from "./doc.ts";
@@ -260,4 +261,109 @@ export function namesIn(html: string): string[] {
     if (name) names.add(name);
   }
   return [...names];
+}
+
+// ── A site's content.json ────────────────────────────────────────────────────────────────────────────────────────
+
+export interface OldPicture {
+  id: string;
+  width: number;
+  height: number;
+  widths: number[];
+  alt?: string;
+  caption?: string;
+}
+
+/** One entry of any kind, as the file writes it. Each kind uses the fields it has. */
+export interface OldEntry {
+  slug: string;
+  title: string;
+  summary?: string | null;
+  body?: string | null;
+  cover?: OldPicture | null;
+  author?: string | null;
+  town?: string | null;
+  year?: string | null;
+  kind?: string | null;
+  position?: number | null;
+  photos?: OldPicture[] | null;
+  /** An event's days, hours and place. */
+  startsOn?: string | null;
+  endsOn?: string | null;
+  time?: string | null;
+  place?: string | null;
+  address?: string | null;
+  /** An event's sign-up page, or a sponsor's own website. */
+  link?: string | null;
+  linkLabel?: string | null;
+  /** A sponsor's logo, group and few words. */
+  logo?: OldPicture | null;
+  tier?: string | null;
+  note?: string | null;
+  /** Thousandths of a second, or whole seconds: a site reads either, and so does `oldDate`. */
+  publishedAt: number;
+}
+
+export type OldKind = "post" | "album" | "event" | "sponsor";
+export const OLD_LISTS = { post: "posts", album: "albums", event: "events", sponsor: "sponsors" } as const;
+export const OLD_KINDS = Object.keys(OLD_LISTS) as OldKind[];
+export type OldContent = Record<(typeof OLD_LISTS)[OldKind], OldEntry[]>;
+
+/** A date of the file in thousandths of a second. A site takes a number this small to be whole seconds. */
+export const oldDate = (time: number) => (time < 100_000_000_000 ? time * 1000 : time);
+
+/** What a chosen file holds of each kind, or nothing when it is not a site's content.json. */
+export function oldContent(found: unknown): OldContent | null {
+  const file = (found ?? {}) as Partial<Record<string, unknown>>;
+  const list = (kind: OldKind) => (Array.isArray(file[OLD_LISTS[kind]]) ? (file[OLD_LISTS[kind]] as OldEntry[]) : []);
+  if (!OLD_KINDS.some((kind) => Array.isArray(file[OLD_LISTS[kind]]))) return null;
+  return { posts: list("post"), albums: list("album"), events: list("event"), sponsors: list("sponsor") };
+}
+
+/** The old names of every picture an entry needs: its cover or logo, its photos and the ones in its body. */
+export const oldPictures = (old: OldEntry): string[] => [
+  ...new Set([
+    ...(old.cover ? [old.cover.id] : []),
+    ...(old.logo ? [old.logo.id] : []),
+    ...(old.photos ?? []).map((p) => p.id),
+    ...namesIn(old.body ?? ""),
+  ]),
+];
+
+/** Every picture the entries describe, by its old name. A body names its pictures only by address, so its sizes are read from there. */
+export function picturesOf(entries: OldEntry[]): Map<string, OldPicture> {
+  const all = new Map<string, OldPicture>();
+  for (const entry of entries) {
+    for (const one of [entry.cover, entry.logo, ...(entry.photos ?? [])]) if (one) all.set(one.id, one);
+    for (const tag of (entry.body ?? "").match(/<img\b[^>]*>/gi) ?? []) {
+      const id = namesIn(tag)[0];
+      if (!id || all.has(id)) continue;
+      const widths = [...tag.matchAll(/\/media\/[A-Za-z0-9_-]+\/(\d+)\.webp/g)].map((found) => Number(found[1]));
+      const width = Number(/\swidth="(\d+)"/.exec(tag)?.[1]);
+      const height = Number(/\sheight="(\d+)"/.exec(tag)?.[1]);
+      if (widths.length && width && height) all.set(id, { id, width, height, widths: [...new Set(widths)] });
+    }
+  }
+  return all;
+}
+
+/**
+ * What to bring from a file into a site that has `has` switched on: the entries in the order they are brought, the
+ * pictures they need, and how many of each kind are left out because the site has no page for them.
+ */
+export function bringPlan(file: OldContent, has: Partial<Record<(typeof OLD_LISTS)[OldKind], unknown>>) {
+  const of = (kind: OldKind) => (has[OLD_LISTS[kind]] ? file[OLD_LISTS[kind]].map((entry) => ({ kind, entry })) : []);
+  const entries = [
+    // Oldest first, so the newest ends up newest in every list that goes by when a thing was added.
+    ...[...of("post"), ...of("album"), ...of("event")].toSorted(
+      (a, b) => oldDate(a.entry.publishedAt) - oldDate(b.entry.publishedAt),
+    ),
+    // Sponsors as the file lists them, so the order on the page is the order they are added in.
+    ...of("sponsor"),
+  ];
+  const skipped = OLD_KINDS.filter((kind) => !has[OLD_LISTS[kind]] && file[OLD_LISTS[kind]].length).map((kind) => ({
+    kind,
+    count: file[OLD_LISTS[kind]].length,
+  }));
+  return { entries, pictures: picturesOf(entries.map((one) => one.entry)), skipped };
 }

@@ -1,5 +1,5 @@
 /**
- * What the post editor and the album manager share: saving as you type, publishing, earlier versions, and the
+ * What the post editor, the album manager and the event editor share: saving as you type, publishing, earlier versions, and the
  * preview drawn by the client's own site.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,7 +34,9 @@ import {
   useAct,
 } from "./ui.tsx";
 
-type Kind = "post" | "album";
+type Kind = "post" | "album" | "event" | "sponsor";
+/** The section of the content page each kind is listed in. */
+const TAB = { post: "posts", album: "albums", event: "events", sponsor: "sponsors" } as const;
 export type Entry = Awaited<ReturnType<typeof getEntry>>;
 
 export const useEntry = (token: string, kind: Kind, id: string) =>
@@ -154,7 +156,7 @@ export function EntryActions({
 }) {
   const navigate = useNavigate();
   const queries = useQueryClient();
-  const word = kind === "post" ? "post" : "album";
+  const word = kind;
   const [history, setHistory] = useState(false);
   const [asking, setAsking] = useState<"remove" | "unpublish" | null>(null);
   const [publishing, setPublishing] = useState(false);
@@ -202,7 +204,7 @@ export function EntryActions({
       void navigate({
         to: "/portal/$token/content",
         params: { token },
-        search: { tab: kind === "post" ? "posts" : "albums" },
+        search: { tab: TAB[kind] },
       }),
   });
   return (

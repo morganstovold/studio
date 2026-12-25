@@ -17,11 +17,12 @@ import {
 } from "@dnd-kit/sortable";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ExternalLink, FileText, Images, Plus, Upload, UserPlus } from "lucide-react";
+import { CalendarDays, ExternalLink, FileText, HeartHandshake, Images, Plus, Upload, UserPlus } from "lucide-react";
 import { useRef, useState } from "react";
 import { z } from "zod";
 
 import { Frame, needsSignIn, Pic, SignIn, StateTag } from "~/components/content.tsx";
+import { SponsorEditor } from "~/components/sponsor.tsx";
 import {
   Avatar,
   Button,
@@ -30,6 +31,7 @@ import {
   Empty,
   Field,
   Input,
+  Leaving,
   Loading,
   Modal,
   problemText,
@@ -38,7 +40,15 @@ import {
   useAct,
 } from "~/components/ui.tsx";
 import type { Picture } from "~/db/schema.ts";
-import { namesIn } from "~/lib/bring.ts";
+import {
+  bringPlan,
+  OLD_KINDS,
+  OLD_LISTS,
+  type OldContent,
+  type OldKind,
+  oldContent,
+  oldPictures,
+} from "~/lib/bring.ts";
 import { ago } from "~/lib/format.ts";
 import {
   bringEntry,
@@ -46,12 +56,13 @@ import {
   getContent,
   newEntry,
   orderAlbums,
+  orderSponsors,
   removeMember,
   setMember,
 } from "~/server/content.ts";
 import { getPortal } from "~/server/portal.ts";
 
-const TABS = ["posts", "albums", "people", "activity"] as const;
+const TABS = ["posts", "albums", "events", "sponsors", "people", "activity"] as const;
 
 export const Route = createFileRoute("/portal/$token_/content")({
   ssr: false,
@@ -88,6 +99,8 @@ function ContentPage() {
   const tabs = [
     ...(c.site?.posts ? [{ value: "posts" as const, label: "Posts" }] : []),
     ...(c.site?.albums ? [{ value: "albums" as const, label: "Photos" }] : []),
+    ...(c.site?.events ? [{ value: "events" as const, label: "Events" }] : []),
+    ...(c.site?.sponsors ? [{ value: "sponsors" as const, label: "Sponsors" }] : []),
     { value: "people" as const, label: "People" },
     { value: "activity" as const, label: "Activity" },
   ];
@@ -95,22 +108,27 @@ function ContentPage() {
   return (
     <Frame token={token} back={{ to: "/portal/$token", label: "Your page" }} title={c.company} me={c.me}>
       <main className="mx-auto max-w-3xl px-4 py-6">
-        <Segmented
-          label="Section"
-          value={tab}
-          options={tabs}
-          onPick={(next) => void navigate({ to: ".", search: { tab: next }, replace: true })}
-        />
+        {/* A site with everything has six sections, which is more than a phone is wide: the row slides. */}
+        <div className="-mx-4 overflow-x-auto px-4">
+          <Segmented
+            label="Section"
+            value={tab}
+            options={tabs}
+            onPick={(next) => void navigate({ to: ".", search: { tab: next }, replace: true })}
+          />
+        </div>
         <div className="mt-5">
           {!c.site && tab !== "people" && tab !== "activity" && (
             <Empty title="Your site has no blog or gallery yet">Ask us to add one and it will show up here.</Empty>
           )}
           {tab === "posts" && c.site?.posts && <Posts token={token} c={c} />}
           {tab === "albums" && c.site?.albums && <Albums token={token} c={c} />}
+          {tab === "events" && c.site?.events && <Events token={token} c={c} />}
+          {tab === "sponsors" && c.site?.sponsors && <Sponsors token={token} c={c} />}
           {tab === "people" && <People token={token} c={c} />}
           {tab === "activity" && <Activity c={c} />}
         </div>
-        {c.me.role === "studio" && c.site && (tab === "posts" || tab === "albums") && <BringIn token={token} c={c} />}
+        {c.me.role === "studio" && c.site && tab !== "people" && tab !== "activity" && <BringIn token={token} c={c} />}
       </main>
     </Frame>
   );
@@ -210,15 +228,15 @@ function Albums({ token, c }: { token: string; c: Content }) {
 
 type Album = Content["albums"][number];
 
-/** The albums in the order the site shows them. Dragging one changes that order, on the site too. */
-function AlbumGrid({ token, albums }: { token: string; albums: Album[] }) {
+/** What a grid needs to be put in order by dragging: albums and sponsors both are. `keep` saves the new order. */
+function useOrder<T extends { id: string }>(token: string, all: T[], keep: (ids: string[]) => Promise<unknown>) {
   const queries = useQueryClient();
   // The order on screen moves at once; the server's answer replaces it when it comes.
   const [moved, setMoved] = useState<string[] | null>(null);
   const shown = moved
-    ? [...albums].sort((a, b) => (moved.indexOf(a.id) + 1 || 1e6) - (moved.indexOf(b.id) + 1 || 1e6))
-    : albums;
-  const save = useAct((ids: string[]) => orderAlbums({ data: { token, ids } }), {
+    ? [...all].sort((a, b) => (moved.indexOf(a.id) + 1 || 1e6) - (moved.indexOf(b.id) + 1 || 1e6))
+    : all;
+  const save = useAct(keep, {
     after: async () => {
       await queries.invalidateQueries({ queryKey: ["content", token] });
       setMoved(null);
@@ -231,11 +249,17 @@ function AlbumGrid({ token, albums }: { token: string; albums: Album[] }) {
   );
   const drop = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
-    const ids = shown.map((album) => album.id);
+    const ids = shown.map((one) => one.id);
     const next = arrayMove(ids, ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));
     setMoved(next);
     save.mutate(next);
   };
+  return { shown, sensors, drop };
+}
+
+/** The albums in the order the site shows them. Dragging one changes that order, on the site too. */
+function AlbumGrid({ token, albums }: { token: string; albums: Album[] }) {
+  const { shown, sensors, drop } = useOrder(token, albums, (ids) => orderAlbums({ data: { token, ids } }));
   return (
     <>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={drop}>
@@ -291,6 +315,212 @@ function AlbumCard({ token, album }: { token: string; album: Album }) {
           </span>
         </span>
       </Link>
+    </li>
+  );
+}
+
+/** A calendar day as it is said: "Fri, Aug 27, 2027". Read at midday, so it is that day in every time zone. */
+const dayText = (day: string) =>
+  new Date(`${day}T12:00:00`).toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+
+type Event = Content["events"][number];
+
+function Events({ token, c }: { token: string; c: Content }) {
+  const navigate = useNavigate();
+  const create = useAct(() => newEntry({ data: { token, kind: "event" } }), {
+    after: ({ id }) => void navigate({ to: "/portal/$token/event/$id", params: { token, id } }),
+  });
+  const coming = c.events.filter((event) => !event.past);
+  const past = c.events.filter((event) => event.past);
+  return (
+    <section>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <p className="text-sm text-muted">
+          {c.events.length ? "What is coming up, soonest first. A draft is only seen here until you publish it." : ""}
+        </p>
+        <Button look="primary" icon={<Plus />} busy={create.isPending} onClick={() => create.mutate(undefined)}>
+          New event
+        </Button>
+      </div>
+      {c.events.length === 0 ? (
+        <Empty icon={<CalendarDays />} title="No events yet">
+          Add the first one: a fundraiser, a class, an open house. Nothing appears on your site until you choose
+          Publish.
+        </Empty>
+      ) : (
+        <>
+          {coming.length > 0 && <EventList token={token} events={coming} />}
+          {past.length > 0 && (
+            <>
+              <h2 className={cx("mb-2 text-sm font-medium text-muted", coming.length > 0 && "mt-6")}>
+                Already over, newest first
+              </h2>
+              <EventList token={token} events={past} />
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function EventList({ token, events }: { token: string; events: Event[] }) {
+  return (
+    <ul className="rounded-2xl bg-raised shadow-card">
+      {events.map((event) => (
+        <Row key={event.id}>
+          <Link
+            to="/portal/$token/event/$id"
+            params={{ token, id: event.id }}
+            className="flex items-center gap-4 px-4 py-3.5 hover:bg-hover"
+          >
+            {event.cover ? (
+              <Pic picture={event.cover} sizes="5rem" className="size-14 shrink-0 rounded-lg object-cover" />
+            ) : (
+              <span className="grid size-14 shrink-0 place-items-center rounded-lg bg-sunken text-muted">
+                <CalendarDays className="size-5" />
+              </span>
+            )}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-medium">{event.title || "Untitled"}</span>
+              <span className="mt-0.5 block truncate text-sm text-muted">
+                {[
+                  event.startsOn
+                    ? `${dayText(event.startsOn)}${event.endsOn && event.endsOn !== event.startsOn ? ` to ${dayText(event.endsOn)}` : ""}`
+                    : "No day yet",
+                  event.time,
+                  event.place,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+              <span className="mt-1.5 block sm:hidden">
+                <StateTag state={event.state} />
+              </span>
+            </span>
+            <span className="hidden sm:block">
+              <StateTag state={event.state} />
+            </span>
+          </Link>
+        </Row>
+      ))}
+    </ul>
+  );
+}
+
+type Sponsor = Content["sponsors"][number];
+
+function Sponsors({ token, c }: { token: string; c: Content }) {
+  // The one whose window is open: one of the list, or "new".
+  const [editing, setEditing] = useState<Sponsor | "new" | null>(null);
+  return (
+    <section>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <p className="text-sm text-muted">
+          {c.sponsors.length ? "Everyone who backs you. A draft is only seen here until you put it on your site." : ""}
+        </p>
+        <Button look="primary" icon={<Plus />} onClick={() => setEditing("new")}>
+          New sponsor
+        </Button>
+      </div>
+      {c.sponsors.length === 0 ? (
+        <Empty icon={<HeartHandshake />} title="No sponsors yet">
+          Add each one with its name and, if you have it, its logo and website.
+        </Empty>
+      ) : (
+        <SponsorGrid token={token} sponsors={c.sponsors} onOpen={setEditing} />
+      )}
+      <Leaving>
+        {editing && (
+          <SponsorEditor
+            key={editing === "new" ? "new" : editing.id}
+            token={token}
+            sponsor={editing === "new" ? null : editing}
+            onClose={() => setEditing(null)}
+          />
+        )}
+      </Leaving>
+    </section>
+  );
+}
+
+/** The sponsors in the order the site lists them. Dragging one changes that order, on the site too. */
+function SponsorGrid({
+  token,
+  sponsors,
+  onOpen,
+}: {
+  token: string;
+  sponsors: Sponsor[];
+  onOpen: (sponsor: Sponsor) => void;
+}) {
+  const { shown, sensors, drop } = useOrder(token, sponsors, (ids) => orderSponsors({ data: { token, ids } }));
+  return (
+    <>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={drop}>
+        <SortableContext items={shown.map((sponsor) => sponsor.id)} strategy={rectSortingStrategy}>
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {shown.map((sponsor) => (
+              <SponsorCard key={sponsor.id} sponsor={sponsor} onOpen={() => onOpen(sponsor)} />
+            ))}
+          </ul>
+        </SortableContext>
+      </DndContext>
+      {sponsors.length > 1 && (
+        <p className="mt-3 text-sm text-muted">Your site lists sponsors in this order. Drag one to move it.</p>
+      )}
+    </>
+  );
+}
+
+function SponsorCard({ sponsor, onOpen }: { sponsor: Sponsor; onOpen: () => void }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: sponsor.id });
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}
+      className={cx(
+        "touch-manipulation select-none [-webkit-touch-callout:none]",
+        isDragging && "relative z-10 opacity-80",
+      )}
+      {...attributes}
+      {...listeners}
+      // The button inside is what a keyboard lands on; the card itself is only moved.
+      role={undefined}
+      tabIndex={-1}
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        className="block w-full overflow-hidden rounded-2xl bg-raised text-left shadow-card hover:brightness-[0.98]"
+      >
+        {sponsor.cover ? (
+          // A logo is shown whole on white, as most are drawn for.
+          <span className="grid aspect-[3/2] w-full place-items-center bg-white p-4">
+            <Pic
+              picture={sponsor.cover}
+              sizes="16rem"
+              className="pointer-events-none max-h-full w-auto object-contain"
+            />
+          </span>
+        ) : (
+          <span className="grid aspect-[3/2] w-full place-items-center bg-sunken text-muted">
+            <HeartHandshake className="size-6" />
+          </span>
+        )}
+        <span className="block p-3">
+          <span className="block truncate font-medium">{sponsor.title || "Unnamed"}</span>
+          <span className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm text-muted">
+            <span className="truncate">{sponsor.tier ?? ""}</span>
+            <StateTag state={sponsor.state} />
+          </span>
+        </span>
+      </button>
     </li>
   );
 }
@@ -461,47 +691,19 @@ function Activity({ c }: { c: Content }) {
   );
 }
 
-// ── Bringing in the old site's articles and projects. Shown to Studio's own person only. ─────────────────────────
+// ── Bringing in the old site's articles, projects, events and sponsors. Shown to Studio's own person only. ───────
 
-interface OldPicture {
-  id: string;
-  width: number;
-  height: number;
-  widths: number[];
-  alt?: string;
-  caption?: string;
-}
-interface OldEntry {
-  slug: string;
-  title: string;
-  summary?: string | null;
-  body?: string | null;
-  cover?: OldPicture | null;
-  photos?: OldPicture[] | null;
-  publishedAt: number;
-  [more: string]: unknown;
-}
-interface OldContent {
-  posts: OldEntry[];
-  albums: OldEntry[];
-}
-
-/** Every picture the file describes, by its old name. A body names its pictures only by address, so its sizes are read from there. */
-function picturesOf(file: OldContent): Map<string, OldPicture> {
-  const all = new Map<string, OldPicture>();
-  for (const entry of [...file.posts, ...file.albums]) {
-    for (const one of [entry.cover, ...(entry.photos ?? [])]) if (one) all.set(one.id, one);
-    for (const tag of (entry.body ?? "").match(/<img\b[^>]*>/gi) ?? []) {
-      const id = namesIn(tag)[0];
-      if (!id || all.has(id)) continue;
-      const widths = [...tag.matchAll(/\/media\/[A-Za-z0-9_-]+\/(\d+)\.webp/g)].map((found) => Number(found[1]));
-      const width = Number(/\swidth="(\d+)"/.exec(tag)?.[1]);
-      const height = Number(/\sheight="(\d+)"/.exec(tag)?.[1]);
-      if (widths.length && width && height) all.set(id, { id, width, height, widths: [...new Set(widths)] });
-    }
-  }
-  return all;
-}
+/** What each kind is called in this panel: one of them, several, and the page a site needs switched on to hold them. */
+const BROUGHT = {
+  post: { one: "article", many: "articles", page: "blog" },
+  album: { one: "project", many: "projects", page: "gallery" },
+  event: { one: "event", many: "events", page: "events page" },
+  sponsor: { one: "sponsor", many: "sponsors", page: "sponsors page" },
+} as const;
+const counted = (count: number, kind: OldKind) => `${count} ${count === 1 ? BROUGHT[kind].one : BROUGHT[kind].many}`;
+/** "3 articles, 2 events and 59 sponsors". */
+const listed = (parts: string[]) =>
+  parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? "");
 
 function BringIn({ token, c }: { token: string; c: Content }) {
   const client = useQueryClient();
@@ -509,62 +711,82 @@ function BringIn({ token, c }: { token: string; c: Content }) {
   const [file, setFile] = useState<OldContent | null>(null);
   const [problem, setProblem] = useState("");
   const [progress, setProgress] = useState<{ done: number; of: number; doing: string } | null>(null);
-  const [result, setResult] = useState("");
+  const [result, setResult] = useState<string[]>([]);
+  const [failed, setFailed] = useState<string[]>([]);
+  const plan = file && bringPlan(file, c.site ?? {});
+  const found = file ? OLD_KINDS.filter((kind) => file[OLD_LISTS[kind]].length) : [];
 
   async function read(chosen: File | undefined) {
     setProblem("");
-    setResult("");
+    setResult([]);
+    setFailed([]);
     setFile(null);
     if (!chosen) return;
     try {
-      const found = JSON.parse(await chosen.text()) as Partial<OldContent>;
-      if (!Array.isArray(found.posts) && !Array.isArray(found.albums)) throw new Error("no lists");
-      setFile({ posts: found.posts ?? [], albums: found.albums ?? [] });
+      const content = oldContent(JSON.parse(await chosen.text()));
+      if (!content) throw new Error("no lists");
+      setFile(content);
     } catch {
       setProblem("That is not a site's content.json file.");
     }
   }
 
   async function run() {
-    if (!file) return;
+    if (!plan) return;
     setProblem("");
-    const posts = c.site?.posts ? file.posts : [];
-    const albums = c.site?.albums ? file.albums : [];
-    const pictures = picturesOf({ posts, albums });
-    const total = pictures.size + posts.length + albums.length;
+    setFailed([]);
+    const { entries, pictures } = plan;
+    const total = pictures.size + entries.length;
     let done = 0;
     const kept: Record<string, Picture> = {};
+    // One that fails is said and the rest go on: a picture that could not be copied holds back only what shows it.
+    const lost = new Map<string, string>();
+    const failures: string[] = [];
+    const fail = (line: string) => {
+      failures.push(line);
+      setFailed([...failures]);
+    };
+    const tally = Object.fromEntries(OLD_KINDS.map((kind) => [kind, { brought: 0, here: 0, failed: 0 }])) as Record<
+      OldKind,
+      { brought: number; here: number; failed: number }
+    >;
     try {
       for (const picture of pictures.values()) {
         setProgress({ done, of: total, doing: `Copying the picture ${picture.id}` });
-        kept[picture.id] = await bringPicture({ data: { token, picture } });
+        try {
+          kept[picture.id] = await bringPicture({ data: { token, picture } });
+        } catch (error) {
+          lost.set(picture.id, problemText(error));
+          fail(problemText(error));
+        }
         done++;
       }
-      let brought = 0;
-      let here = 0;
-      // Oldest first, so the newest ends up newest in every list that goes by when a thing was added.
-      const entries = [
-        ...posts.map((entry) => ({ kind: "post" as const, entry })),
-        ...albums.map((entry) => ({ kind: "album" as const, entry })),
-      ].toSorted((a, b) => a.entry.publishedAt - b.entry.publishedAt);
       for (const { kind, entry } of entries) {
-        setProgress({ done, of: total, doing: `Bringing in ${entry.title}` });
-        const mine = Object.fromEntries(
-          [entry.cover?.id, ...(entry.photos ?? []).map((p) => p.id), ...namesIn(entry.body ?? "")]
-            .filter((id): id is string => !!id && !!kept[id])
-            .map((id) => [id, kept[id]!]),
-        );
-        const answer = await bringEntry({ data: { token, kind, entry: entry as never, kept: mine } });
-        if (answer.brought) brought++;
-        else here++;
+        setProgress({ done, of: total, doing: `Bringing in the ${BROUGHT[kind].one} ${entry.title}` });
+        const needs = oldPictures(entry);
+        const without = needs.filter((id) => lost.has(id));
+        try {
+          if (without.length)
+            throw new Error(`its picture ${without.join(", ")} could not be copied, so it was not brought in.`);
+          const mine = Object.fromEntries(needs.filter((id) => !!kept[id]).map((id) => [id, kept[id]!]));
+          const answer = await bringEntry({ data: { token, kind, entry, kept: mine } });
+          if (answer.brought) tally[kind].brought++;
+          else tally[kind].here++;
+        } catch (error) {
+          tally[kind].failed++;
+          fail(`The ${BROUGHT[kind].one} ${entry.title}: ${problemText(error)}`);
+        }
         done++;
       }
       setResult(
-        `${brought} brought in and put on the site${here ? `, ${here} already here and left as they were` : ""}.`,
+        OLD_KINDS.filter((kind) => entries.some((one) => one.kind === kind)).map((kind) => {
+          const { brought, here, failed: not } = tally[kind];
+          const many = BROUGHT[kind].many;
+          return `${many[0]!.toUpperCase()}${many.slice(1)}: ${brought} brought in and put on the site${here ? `, ${here} already here and left as they were` : ""}${not ? `, ${not} not brought in` : ""}.`;
+        }),
       );
-      setFile(null);
-    } catch (error) {
-      setProblem(`${problemText(error)} What was brought in before this is kept: run it again to finish.`);
+      if (failures.length) setProblem("What was brought in is kept. Run it again to finish the ones listed here.");
+      else setFile(null);
     } finally {
       setProgress(null);
       void client.invalidateQueries({ queryKey: ["content", token] });
@@ -573,10 +795,11 @@ function BringIn({ token, c }: { token: string; c: Content }) {
 
   return (
     <section className="mt-8 rounded-2xl border border-dashed border-line p-4">
-      <h2 className="font-medium">Bring in the old site's articles and projects</h2>
+      <h2 className="font-medium">Bring in the old site's articles, projects, events and sponsors</h2>
       <p className="mt-1 text-sm text-muted">
-        Only you see this. Choose the site's content.json file from its folder. Each article and project is added here
-        with its pictures and its first date, and goes on the site straight away. Ones already here are left alone.
+        Only you see this. Choose the site's content.json file from its folder. Each article, project, event and sponsor
+        is added here with its pictures and its first date, and goes on the site straight away. Ones already here are
+        left alone.
       </p>
       <input
         ref={input}
@@ -590,13 +813,32 @@ function BringIn({ token, c }: { token: string; c: Content }) {
         <Button icon={<Upload />} disabled={!!progress} onClick={() => input.current?.click()}>
           Choose content.json
         </Button>
-        {file && !progress && (
+        {plan && !progress && plan.entries.length > 0 && (
           <Button look="primary" onClick={() => void run()}>
-            Bring in {c.site?.posts ? file.posts.length : 0} articles and {c.site?.albums ? file.albums.length : 0}{" "}
-            projects
+            Bring in{" "}
+            {listed(
+              OLD_KINDS.map((kind) => plan.entries.filter((one) => one.kind === kind).length).flatMap((count, at) =>
+                count ? counted(count, OLD_KINDS[at]!) : [],
+              ),
+            )}
           </Button>
         )}
       </div>
+      {file && plan && !progress && (
+        <div className="mt-3 text-sm">
+          <p>
+            {found.length
+              ? `The file holds ${listed(found.map((kind) => counted(file[OLD_LISTS[kind]].length, kind)))}, with ${plan.pictures.size} ${plan.pictures.size === 1 ? "picture" : "pictures"} to copy for what will be brought in.`
+              : "The file holds nothing to bring in."}
+          </p>
+          {plan.skipped.map(({ kind, count }) => (
+            <p key={kind} className="mt-1 text-muted">
+              This site has no {BROUGHT[kind].page} switched on, so the {counted(count, kind)} in the file will be
+              skipped. Switch it on in the site's settings first.
+            </p>
+          ))}
+        </div>
+      )}
       {progress && (
         <output className="mt-3 block" aria-live="polite">
           <progress className="w-full" value={progress.done} max={progress.of} />
@@ -605,7 +847,18 @@ function BringIn({ token, c }: { token: string; c: Content }) {
           </p>
         </output>
       )}
-      {result && <p className="mt-3 text-sm">{result}</p>}
+      {result.map((line) => (
+        <p key={line} className="mt-3 text-sm">
+          {line}
+        </p>
+      ))}
+      {failed.length > 0 && (
+        <ul className="mt-3 list-disc pl-5 text-sm text-red-fg">
+          {failed.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
       {problem && <p className="mt-3 text-sm text-red-fg">{problem}</p>}
     </section>
   );
