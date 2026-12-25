@@ -127,6 +127,27 @@
       "when": 1798066150217,
       "tag": "0017_clever_alex_power",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1798148528137,
+      "tag": "0018_stale_susan_delgado",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1798152856144,
+      "tag": "0019_red_siren",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1798154385774,
+      "tag": "0020_boring_rick_jones",
+      "breakpoints": true
     }
   ]
 }

@@ -8,6 +8,7 @@ import { and, desc, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { agreements, companies, sites, submissions } from "./db/schema.ts";
 import { authenticate, authModeFrom } from "./lib/auth.ts";
 import { siteOf } from "./lib/hosts.ts";
+import { tick as adsTick } from "./server/ads.server.ts";
 import * as keys from "./server/connections.server.ts";
 import * as content from "./server/content.server.ts";
 import { APP_URL, DASH_URL, db, opened, Problem, profile, secretToken, SITE_URL } from "./server/core.server.ts";
@@ -43,8 +44,9 @@ const gone = () => html(plainPage("Page not found", "<h1>This page is no longer 
 
 /**
  * `/preview/<company>`: the link to send a company. It leads to the preview of the site built for them, and says so
- * plainly when there is none. On the way it notes on their timeline that the link was opened, unless it is you,
- * signed in to Studio, trying your own link.
+ * plainly when there is none. On the way it notes on their timeline that the link was opened. It is sent as a link
+ * on the main address, which has no sign-in, so there it cannot tell you from them; on the studio address, where you
+ * are signed in, your own look is left out.
  */
 async function preview(slug: string, request: Request, auth: string, ctx: ExecutionContext): Promise<Response> {
   const [found] = await db()
@@ -163,7 +165,15 @@ async function submission(key: string, request: Request, ctx: ExecutionContext):
   const message = {
     name: field("name", 200),
     email: field("email", 200),
-    message: [field("message", 10_000), phone && `Phone: ${phone}`].filter(Boolean).join("\n\n"),
+    // A site may add one choice of its own to the frame's form: what the message is about, or the kind of job.
+    message: [
+      field("message", 10_000),
+      phone && `Phone: ${phone}`,
+      field("subject", 120) && `About: ${field("subject", 120)}`,
+      field("project", 120) && `Kind of project: ${field("project", 120)}`,
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
   };
   if (!field("message", 10_000)) return text("Write a message first", 400, CORS);
   const [recent] = await db()
@@ -287,6 +297,8 @@ export default {
           ["rescore", () => rescoreAll()],
           ["grade tick", gradeTick],
           ["domain watch", watchDomains],
+          // Reads what running ads have spent and stops any that are out of money. A quick no with none running.
+          ["ads", adsTick],
         ];
         for (const [name, job] of jobs) await job().catch((error: unknown) => console.error(name, error));
       })(),

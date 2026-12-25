@@ -108,7 +108,7 @@ export interface Template {
  * The wording every agreement starts from. Edits made in the app are saved on top of this and raise the version.
  */
 export const STARTER: Template = {
-  version: "2026-12 draft 7",
+  version: "2026-12 draft 8",
   savedAt: null,
   body: `WEBSITE SERVICE AGREEMENT
 
@@ -134,7 +134,7 @@ Small changes are included without a limit on the number of requests. A small ch
 A redesign, a rebrand, new features, new pages that need new design, large content moves, connections to other systems and pages beyond the limit are larger work. Anything that is not a small change is larger work. The Studio will quote a price first and will start only after the Client accepts the quote in writing. An accepted quote becomes part of this agreement.
 
 4. What is not included
-Unless the plan above or an accepted quote says otherwise, this agreement does not include email accounts, domain registration and renewal fees, search ranking work, advertising, writing new content beyond editing what the Client supplies, photography, or fees charged by outside services. The domain is registered in the Client’s name and the Client pays for it. If the Studio registers a domain for the Client, it still belongs to the Client.
+Unless the plan above or an accepted quote says otherwise, this agreement does not include email accounts, domain registration and renewal fees, search ranking work, advertising, writing new content beyond editing what the Client supplies, photography, or fees charged by outside services. The domain is registered in the Client’s name and the Client pays for it. If the Studio registers a domain for the Client, it still belongs to the Client. Advertising, if the Client wants it, is covered by separate advertising terms.
 
 5. The Client’s content
 The Client confirms that it has the right to use everything it supplies, including text, logos and photos. It confirms that it has permission from the people shown in photos, and from a parent or guardian where a child is shown. The Client gives the Studio permission to use this content to build, host and show the website.
@@ -175,6 +175,7 @@ The Studio will cover the Client’s reasonable costs, including reasonable atto
 
 15. Ending the agreement
 The Client may end this agreement at the end of the first term, or at any time after it, by giving 30 days’ written notice. Notice given 30 days or more before the first term ends takes effect when it ends. Otherwise the agreement ends at the close of the paid period in which those 30 days run out, and nothing is refunded for that period.
+Cancelling on the billing page counts as written notice on that day, and so does an email.
 The Studio may end this agreement at any time with 30 days’ written notice. It then refunds the unused part of the time already paid for.
 Either side may end it sooner if the other breaks it and does not fix the problem within 15 days of being told. If the Client ends it for that reason, the Studio refunds the unused part of the time already paid for.
 When the agreement ends, the Studio will help move the domain and hand over the Client’s content.

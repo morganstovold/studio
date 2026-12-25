@@ -40,6 +40,9 @@ export function useTouches(lead: Winning | null) {
   const [note, setNote] = useState("");
   const id = lead?.id ?? "";
   const aside = useAct(() => setOutreach({ data: { companyId: id, state: "not_now" } }), { done: "Set aside" });
+  const start = useAct(() => setOutreach({ data: { companyId: id, state: "queued" } }), {
+    done: "Their first email is due",
+  });
   const touch = useAct(() => logTouch({ data: { id, how: logging!, note } }), {
     done: "Saved. A follow-up comes up in 5 days.",
     after: () => {
@@ -50,6 +53,7 @@ export function useTouches(lead: Winning | null) {
   return {
     log: setLogging,
     setAside: () => aside.mutate(undefined),
+    start: () => start.mutate(undefined),
     modal: (
       <Modal
         open={!!logging}

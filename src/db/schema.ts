@@ -703,3 +703,110 @@ export const media = sqliteTable(
   },
   (t) => [index("media_company").on(t.companyId, t.createdAt)],
 );
+
+/**
+ * A client's advertising with one service: the account there, and the terms they pay on. One row for each company
+ * and service. The sums are in lib/ads.ts.
+ */
+export const adAccounts = sqliteTable(
+  "ad_accounts",
+  {
+    id: id(),
+    workspaceId: workspace(),
+    companyId: text()
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    /** The service the ads run on. Google is the first. */
+    provider: text().$type<"google">().notNull().default("google"),
+    /** The client's account at the service, once one exists there. Google's is the ten-digit customer number. */
+    externalId: text(),
+    /**
+     * setup: terms agreed, nothing running. active: ads are running. paused: stopped by you or because the paid
+     * balance ran low. ended: the client stopped advertising.
+     */
+    status: text().$type<"setup" | "active" | "paused" | "ended">().notNull().default("setup"),
+    /** Why the ads are paused, in words for the screen. Empty when they are not. */
+    pausedWhy: text(),
+    /** Cents spent on ads each month. */
+    budget: integer().notNull(),
+    /** Studio's fee as a share of the budget, and the least it comes to in a month, in cents. */
+    feePercent: real().notNull(),
+    feeMin: integer().notNull(),
+    /** The last day the service's figures were read for, as 2026-12-24. */
+    readThrough: text(),
+    /** The time zone the service keeps this account's days in, so a day here is the same day there. */
+    timeZone: text().notNull().default("America/Los_Angeles"),
+    /** When the steps were put on the client's page. */
+    offeredAt: integer(),
+    /** Who agreed to the advertising terms, when, and the exact words they agreed to. Never changed afterwards. */
+    agreedAt: integer(),
+    agreedName: text(),
+    agreedEmail: text(),
+    agreedText: text(),
+    /** Proof of who agreed: where from, with what browser, and a fingerprint of the words. */
+    agreedIp: text(),
+    agreedAgent: text(),
+    agreedHash: text(),
+    /** What the client wants advertised, in their own words. */
+    brief: text({ mode: "json" }).$type<import("../lib/ads.ts").AdBrief>(),
+    briefAt: integer(),
+    /** The Stripe subscription that collects the budget and the fee each month, by bank debit. */
+    subscriptionId: text(),
+    subscriptionStatus: text(),
+    /** When the first payment cleared. No ad runs before it. */
+    fundedAt: integer(),
+    /** The card at the service that pays for this client's ads: its last four digits and monthly limit in cents. */
+    cardLast4: text(),
+    cardLimit: integer(),
+    /** When you confirmed the spending limits are set inside the service itself. */
+    capsAt: integer(),
+    launchedAt: integer(),
+    /** The last time the service's figures were read and the balance judged. */
+    checkedAt: integer(),
+    /** When you were last asked to enter the spending by hand, so each lapse asks once. */
+    remindedAt: integer(),
+    /** Something that needs you now, in words: a pause that did not go through, a payment taken back. */
+    alert: text(),
+    createdAt: created(),
+    updatedAt: created(),
+  },
+  (t) => [uniqueIndex("ad_accounts_company").on(t.companyId, t.provider)],
+);
+
+/** Every cent of a client's ad money: paid ahead, spent, taken as a fee, given back or corrected. */
+export const adLedger = sqliteTable(
+  "ad_ledger",
+  {
+    id: id(),
+    workspaceId: workspace(),
+    accountId: text()
+      .notNull()
+      .references(() => adAccounts.id, { onDelete: "cascade" }),
+    kind: text().$type<import("../lib/ads.ts").LedgerKind>().notNull(),
+    cents: integer().notNull(),
+    /** The day it counts for, as 2026-12-24. A day's spend is one line, rewritten if the service revises it. */
+    date: text().notNull(),
+    note: text(),
+    /** The Stripe invoice a payment came from, so one payment is never counted twice. */
+    invoiceId: text(),
+    createdAt: created(),
+  },
+  (t) => [index("ad_ledger_account").on(t.accountId, t.date), uniqueIndex("ad_ledger_invoice").on(t.invoiceId)],
+);
+
+/** One day of a client's ads as the service reported it. Kept so a month can be shown without asking again. */
+export const adDays = sqliteTable(
+  "ad_days",
+  {
+    accountId: text()
+      .notNull()
+      .references(() => adAccounts.id, { onDelete: "cascade" }),
+    date: text().notNull(),
+    impressions: integer().notNull().default(0),
+    clicks: integer().notNull().default(0),
+    conversions: real().notNull().default(0),
+    /** Cents. */
+    spend: integer().notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.date] })],
+);

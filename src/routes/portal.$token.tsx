@@ -15,6 +15,7 @@ import {
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { z } from "zod";
 
+import { AdsNotice, AdsSteps } from "~/components/adsteps.tsx";
 import { SignIn, Whose } from "~/components/content.tsx";
 import {
   Button,
@@ -67,7 +68,9 @@ export const Route = createFileRoute("/portal/$token")({
   head: () => ({ meta: [{ name: "robots", content: "noindex, nofollow, noarchive" }] }),
   validateSearch: z.object({
     paid: z.number().optional(),
-    tab: z.enum(["overview", "visitors", "changes", "billing", "domain"]).optional().catch(undefined),
+    /** Back from Stripe's page for the advertising payment. */
+    adpaid: z.number().optional().catch(undefined),
+    tab: z.enum(["overview", "visitors", "changes", "billing", "ads", "domain"]).optional().catch(undefined),
   }),
   component: PortalPage,
 });
@@ -136,7 +139,7 @@ const SITE_STATUS: Record<string, string> = {
 
 function PortalPage() {
   const { token } = Route.useParams();
-  const { paid } = Route.useSearch();
+  const { paid, adpaid } = Route.useSearch();
   const q = useQuery({
     queryKey: ["portal", token],
     queryFn: () => getPortal({ data: { token } }),
@@ -163,7 +166,7 @@ function PortalPage() {
   const waiting = p.agreements.find((a) => a.status === "sent");
   const client = p.stage === "building" || p.stage === "live";
   const head = HEADLINE[p.stage];
-  if (p.stage === "live") return <Dashboard token={token} p={p} paid={!!paid} />;
+  if (p.stage === "live") return <Dashboard token={token} p={p} paid={!!paid} adpaid={!!adpaid} />;
   const open = p.changes.filter((c) => c.status !== "done").length;
   const owed = p.invoices.filter((i) => i.status !== "paid").length;
   const done = stepsDone(p.stage);
@@ -300,6 +303,9 @@ function PortalPage() {
               </Fold>
             )}
           </section>
+          {p.ads && (
+            <AdsSteps token={token} ads={p.ads} name={p.name} sender={p.sender} canPay={p.canPay} returned={!!adpaid} />
+          )}
           {canDecline(p.stage) && <Decline token={token} sender={p.sender} />}
         </div>
         <Contact name={p.sender} contact={p.contact} />
@@ -416,6 +422,7 @@ const DASH = [
   ["visitors", "Visitors"],
   ["changes", "Changes"],
   ["billing", "Billing"],
+  ["ads", "Advertising"],
   ["domain", "Domain"],
 ] as const;
 type Dash = (typeof DASH)[number][0];
@@ -427,10 +434,11 @@ const Tile = ({ label, children }: { label: string; children: ReactNode }) => (
   </div>
 );
 
-function Dashboard({ token, p, paid }: { token: string; p: Portal; paid: boolean }) {
+function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid: boolean; adpaid: boolean }) {
   const asked: Dash = Route.useSearch().tab ?? "overview";
-  // Billing is the owners' business: an editor who follows a link to it lands on the overview.
-  const tab: Dash = asked === "billing" && p.me.role === "editor" ? "overview" : asked;
+  // Billing is the owners' business: an editor who follows a link to it lands on the overview. Advertising shows
+  // only once it has been set up for them.
+  const tab: Dash = (asked === "billing" && p.me.role === "editor") || (asked === "ads" && !p.ads) ? "overview" : asked;
   const navigate = Route.useNavigate();
   const go = (next: Dash) => void navigate({ search: { tab: next }, replace: true });
   const site = p.sites.find((one) => one.status === "live" && one.domain) ?? p.sites[0];
@@ -502,23 +510,25 @@ function Dashboard({ token, p, paid }: { token: string; p: Portal; paid: boolean
           <Writing token={token} p={p} />
         </div>
         <nav aria-label="Sections" className="flex gap-1 scrollbar-none overflow-x-auto border-b border-line-2">
-          {DASH.filter(([name]) => name !== "billing" || p.me.role !== "editor").map(([name, label]) => (
-            <button
-              key={name}
-              type="button"
-              aria-current={tab === name && "page"}
-              onClick={() => go(name)}
-              className={cx(
-                "-mb-px h-11 border-b-2 px-3 text-sm font-medium whitespace-nowrap",
-                tab === name ? "border-ink text-ink" : "border-transparent text-muted hover:text-ink",
-              )}
-            >
-              {label}
-              {name === "changes" && open.length > 0 && (
-                <span className="ml-1.5 rounded-md bg-hover px-1.5 text-xs tabular-nums">{open.length}</span>
-              )}
-            </button>
-          ))}
+          {DASH.filter(([name]) => (name !== "billing" || p.me.role !== "editor") && (name !== "ads" || !!p.ads)).map(
+            ([name, label]) => (
+              <button
+                key={name}
+                type="button"
+                aria-current={tab === name && "page"}
+                onClick={() => go(name)}
+                className={cx(
+                  "-mb-px h-11 border-b-2 px-3 text-sm font-medium whitespace-nowrap",
+                  tab === name ? "border-ink text-ink" : "border-transparent text-muted hover:text-ink",
+                )}
+              >
+                {label}
+                {name === "changes" && open.length > 0 && (
+                  <span className="ml-1.5 rounded-md bg-hover px-1.5 text-xs tabular-nums">{open.length}</span>
+                )}
+              </button>
+            ),
+          )}
         </nav>
         <div className="space-y-4 pt-6">
           {now && (
@@ -551,6 +561,10 @@ function Dashboard({ token, p, paid }: { token: string; p: Portal; paid: boolean
             <Pay token={token} agreed={agreed(signed)} canPay={p.canPay} />
           )}
 
+          {p.ads && tab !== "ads" && <AdsNotice ads={p.ads} sender={p.sender} onOpen={() => go("ads")} />}
+          {tab === "ads" && p.ads && (
+            <AdsSteps token={token} ads={p.ads} name={p.name} sender={p.sender} canPay={p.canPay} returned={adpaid} />
+          )}
           {tab === "overview" && (
             <>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

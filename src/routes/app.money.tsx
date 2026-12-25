@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import { BillTag, quoteTotal } from "~/components/billing.tsx";
 import { Top } from "~/components/shell.tsx";
+import { Tax } from "~/components/tax.tsx";
 import { Avatar, Failed, Loading } from "~/components/ui.tsx";
 import { DAY, day, money } from "~/lib/format.ts";
 import { eachMonth, termsOf } from "~/lib/plans.ts";
@@ -111,6 +112,7 @@ function MoneyPage() {
                 </li>
               ))}
             </List>
+            <Tax />
           </div>
         </div>
       )}

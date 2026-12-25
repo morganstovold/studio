@@ -37,8 +37,20 @@ import {
   termsOf,
 } from "../lib/plans.ts";
 import { stageOf } from "../lib/portal.ts";
+import * as ads from "./ads.server.ts";
 import * as keys from "./connections.server.ts";
-import { APP_URL, db, found, log, Problem, profile, readSetting, secretToken, writeSetting } from "./core.server.ts";
+import {
+  APP_URL,
+  db,
+  found,
+  log,
+  Problem,
+  profile,
+  readSetting,
+  secretToken,
+  SITE_URL,
+  writeSetting,
+} from "./core.server.ts";
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { owner } from "./guard.ts";
@@ -58,7 +70,7 @@ import {
   visitors,
   removeDomain,
 } from "./sites.server.ts";
-import { invoiceQuote, stripeLive, stripeReady } from "./stripe.server.ts";
+import { cancelAds, invoiceQuote, stripeLive, stripeReady, taxYear } from "./stripe.server.ts";
 import { keepWith, offerFor, payingNow, saveOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
 
 const id = z.object({ id: z.string().min(1) });
@@ -187,7 +199,10 @@ export const createRecord = createServerFn({ method: "POST" })
     const extra =
       data.table === "deals"
         ? { position: Date.now(), monthly: PLANS.managed.monthly, setup: PLANS.managed.setup }
-        : {};
+        : // A lead added by hand has not been written to yet, so its first email is due like any other lead's.
+          data.table === "companies" && (values.status ?? "lead") === "lead"
+          ? { outreach: "queued" }
+          : {};
     await db()
       .insert(TABLES[data.table])
       .values({ ...extra, ...values, id: newId } as never);
@@ -698,7 +713,7 @@ export const getCompany = createServerFn({ method: "GET" })
       portalUrl: portalToken ? `${APP_URL()}/portal/${portalToken}` : null,
       /** The link to send them to see their new site. It leads to the preview and notes each time it is opened. */
       previewLink:
-        company.slug && sites.some((site) => site.previewDeploy) ? `${APP_URL()}/preview/${company.slug}` : null,
+        company.slug && sites.some((site) => site.previewDeploy) ? `${SITE_URL()}/preview/${company.slug}` : null,
       /** Where they stand on the way to a live site: the same reading their own page gives them. */
       stage: stageOf({
         preview: sites.some((site) => site.previewDeploy),
@@ -709,6 +724,8 @@ export const getCompany = createServerFn({ method: "GET" })
         sites,
         declined: await deals.declinedNow(company.id),
       }),
+      /** Their advertising: the steps to get it running, and where the money stands. Nothing until you start it. */
+      ads: await ads.adsOf(company.id),
       /** What you wrote to them, shown at the top of their page. */
       portalNote: (await readSetting<Record<string, string>>("portalNotes"))?.[company.id] ?? "",
       /** Your name, for signing the emails you start from a template. */
@@ -1807,3 +1824,86 @@ export const setSender = createServerFn({ method: "POST" })
   .middleware([owner])
   .validator(z.object({ email: z.email() }))
   .handler(({ data }) => gmail.sendFrom(data.email));
+
+// ── Advertising ──────────────────────────────────────────────────────────────────────────────────
+
+const whole = z.number().int();
+const companyId = z.object({ companyId: z.string().min(1) });
+
+/** The company's advertising account, for a change that needs one to exist. */
+async function adAccount(id: string): Promise<ads.Account> {
+  const account = await ads.accountOf(id);
+  if (!account) throw new Problem("Start the ads onboarding for this company first.");
+  return account;
+}
+
+/** Sets the budget and fee, and puts the steps on the client's page. */
+export const startAds = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(
+    companyId.extend({ budget: whole.positive(), feePercent: z.number().min(0).max(100), feeMin: whole.min(0) }),
+  )
+  .handler(async ({ data: { companyId: id, ...terms } }) => {
+    const [company] = await db().select({ id: t.companies.id }).from(t.companies).where(eq(t.companies.id, id));
+    await ads.start(found(company, "That company"), terms);
+  });
+
+export const setAdAccountNumber = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(companyId.extend({ number: z.string().min(1).max(40) }))
+  .handler(async ({ data }) => ads.setExternal(await adAccount(data.companyId), data.number));
+
+export const setAdCard = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(companyId.extend({ last4: z.string().max(4), limit: whole.positive() }))
+  .handler(async ({ data }) => ads.setCard(await adAccount(data.companyId), data.last4, data.limit));
+
+export const confirmAdLimits = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(companyId)
+  .handler(async ({ data }) => ads.confirmCaps(await adAccount(data.companyId)));
+
+/** Turns the ads on, the first time or after a pause. Refused while the money for them has not arrived. */
+export const runAds = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(companyId)
+  .handler(async ({ data }) => ads.run(await adAccount(data.companyId)));
+
+export const pauseAds = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(companyId)
+  .handler(async ({ data }) => ads.stop(await adAccount(data.companyId), "Paused by you.", "You"));
+
+/** You paused the ads at Google after Studio asked you to. */
+export const settleAdAlert = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(companyId)
+  .handler(async ({ data }) => ads.clearAlert(await adAccount(data.companyId)));
+
+/** Ends the advertising: the ads stop and no further payment is taken. What is unspent is theirs to have back. */
+export const endAds = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(companyId)
+  .handler(async ({ data }) => {
+    const account = await adAccount(data.companyId);
+    const [company] = await db().select().from(t.companies).where(eq(t.companies.id, data.companyId));
+    // The payment stops first. If Stripe cannot be reached, nothing is marked as ended and it can be tried again.
+    await cancelAds(found(company, "That company"), account);
+    await ads.end(account);
+  });
+
+export const recordAdSpend = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(companyId.extend({ date: z.string(), cents: whole.min(0) }))
+  .handler(async ({ data }) => ads.recordSpend(await adAccount(data.companyId), data.date, data.cents));
+
+export const addAdLine = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(companyId.extend({ kind: z.enum(["refund", "adjust"]), cents: whole, note: z.string().max(300) }))
+  .handler(async ({ data }) => ads.addLine(await adAccount(data.companyId), data.kind, data.cents, data.note));
+
+/** A year's figures for the tax return, read from Stripe and from the ad ledgers. */
+export const getTax = createServerFn({ method: "GET" })
+  .middleware([owner])
+  .validator(z.object({ year: z.number().int().min(2020).max(2100) }))
+  .handler(async ({ data }) => taxYear(data.year));

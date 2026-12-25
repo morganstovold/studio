@@ -4,9 +4,11 @@ import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import * as t from "../db/schema.ts";
+import { adTermsText, stepProblem } from "../lib/ads.ts";
 import { DAY } from "../lib/format.ts";
 import type { Terms } from "../lib/plans.ts";
 import { isWant, stageOf, WANTS } from "../lib/portal.ts";
+import * as ads from "./ads.server.ts";
 import { contentSite } from "./content.server.ts";
 import { db, firstDeal, log, opened, Problem, profile, readSetting, settleTasks, sha256 } from "./core.server.ts";
 import * as deals from "./deals.server.ts";
@@ -14,7 +16,7 @@ import * as gmail from "./gmail.server.ts";
 import { visitor } from "./guard.ts";
 import { actor, companyByToken, firstOwner, locked, SIGN_IN } from "./members.server.ts";
 import { domainState, incidentHistory, visitors } from "./sites.server.ts";
-import { billingPage, checkout, confirm, invoiceQuote, stripeReady } from "./stripe.server.ts";
+import { adsCheckout, billingPage, checkout, confirm, confirmAds, invoiceQuote, stripeReady } from "./stripe.server.ts";
 import { madeOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
 
 /**
@@ -197,6 +199,8 @@ export const getPortal = createServerFn({ method: "GET" })
       ).map(({ id, cause, severity, startedAt, endedAt }) => ({ id, cause, severity, startedAt, endedAt })),
       /** Stripe holds a customer for them, so its own billing page can be opened. */
       canManageBilling: !!c.stripeCustomerId,
+      /** Their advertising, once you have started setting it up. Owners only: it is an agreement and a payment. */
+      ads: editor ? null : await adsForClient(c, me.studio),
       /** A payment that did not go through, or a plan that has ended. Nothing when all is well. */
       billing:
         c.subscriptionStatus === "past_due" || c.subscriptionStatus === "unpaid"
@@ -408,4 +412,103 @@ export const checkDomain = createServerFn({ method: "POST" })
       .where(and(eq(t.sites.id, data.siteId), eq(t.sites.companyId, c.id)));
     if (!site) throw new Problem("That site is not on this page.");
     return domainState(data.siteId);
+  });
+
+// ── Advertising ──────────────────────────────────────────────────────────────────────────────────
+
+/** The client's advertising account, for a step that needs you to have started the onboarding. */
+async function adsFor(companyId: string): Promise<ads.Account> {
+  const account = await ads.accountOf(companyId);
+  if (!account?.offeredAt) throw new Problem("Advertising has not been set up for you yet.");
+  return account;
+}
+
+/** What a client sees of their advertising: the terms, their own steps, and where things stand. */
+async function adsForClient(c: { id: string; name: string }, studio: string) {
+  const all = await ads.adsOf(c.id);
+  if (!all?.account.offeredAt) return null;
+  const a = all.account;
+  return {
+    status: a.status,
+    budget: a.budget,
+    fee: all.fee,
+    charge: all.charge,
+    /** The terms as they would agree to them now, or exactly as they did. */
+    terms: a.agreedText ? a.agreedText.split("\n\n") : adTermsText(c.name, studio, a),
+    agreed: a.agreedAt ? { at: a.agreedAt, name: a.agreedName } : null,
+    brief: a.brief ?? null,
+    /** They have been through the payment page. The money arrives a few days later. */
+    paying: !!a.subscriptionId,
+    late: a.subscriptionStatus === "past_due" || a.subscriptionStatus === "unpaid",
+    fundedAt: a.fundedAt,
+    launchedAt: a.launchedAt,
+    paused: a.status === "paused" ? a.pausedWhy : null,
+    /** What is left of what they paid, for ads still to run. */
+    balance: all.balance,
+    steps: all.steps.map(({ key, who, label, done, open }) => ({ key, who, label, done, open })),
+  };
+}
+
+export const agreeAds = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(
+    z.object({
+      token,
+      name: z.string().trim().min(2).max(120),
+      email: z.email().max(200),
+      agree: z.literal(true),
+      /** The monthly amount shown on the page they read. */
+      charge: z.number().int().positive(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const c = await accountOf(data.token);
+    await ads.agree(
+      await adsFor(c.id),
+      c.name,
+      (await profile()).studio,
+      {
+        name: data.name,
+        email: data.email,
+        ip: getRequest().headers.get("cf-connecting-ip"),
+        agent: getRequest().headers.get("user-agent"),
+      },
+      data.charge,
+    );
+  });
+
+export const saveAdBrief = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(
+    z.object({
+      token,
+      services: z.string().trim().max(2000),
+      area: z.string().trim().max(500),
+      phone: z.string().trim().max(40),
+      notes: z.string().trim().max(2000),
+    }),
+  )
+  .handler(async ({ data: { token: value, ...brief } }) => {
+    const who = await actor(value, "account");
+    await ads.saveBrief(await adsFor(who.company.id), brief, who.name);
+  });
+
+export const payAds = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token }))
+  .handler(async ({ data }) => {
+    const c = await accountOf(data.token);
+    const account = await adsFor(c.id);
+    const problem = stepProblem(ads.progressOf(account), "pay");
+    if (problem) throw new Problem(problem);
+    return { url: await adsCheckout(c, account) };
+  });
+
+/** They are back from Stripe's payment page: check with Stripe now instead of waiting to be told. */
+export const confirmAdPayment = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token }))
+  .handler(async ({ data }) => {
+    const c = await accountOf(data.token);
+    await confirmAds(c, await adsFor(c.id));
   });

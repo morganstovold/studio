@@ -8,6 +8,7 @@ import {
   CheckSquare,
   ChevronRight,
   CircleDollarSign,
+  Megaphone,
   Copy,
   Download,
   ExternalLink,
@@ -25,6 +26,7 @@ import {
 import { type ReactNode, useEffect, useState, useRef } from "react";
 import { z } from "zod";
 
+import { AdsTab } from "~/components/ads.tsx";
 import { BillingTab } from "~/components/billing.tsx";
 import { Timeline } from "~/components/events.tsx";
 import { Composer, ThreadView } from "~/components/mail.tsx";
@@ -77,6 +79,7 @@ const TABS = [
   ["tasks", "Tasks", CheckSquare],
   ["site", "Website", Globe],
   ["billing", "Billing", CircleDollarSign],
+  ["ads", "Ads", Megaphone],
 ] as const;
 
 export const Route = createFileRoute("/app/companies/$id")({
@@ -84,7 +87,7 @@ export const Route = createFileRoute("/app/companies/$id")({
   params: { parse: (params) => params, stringify: ({ id }) => ({ id: addressOf(id) }) },
   validateSearch: z.object({
     // An address with a tab that does not exist opens the first tab instead of failing.
-    tab: z.enum(["activity", "email", "notes", "tasks", "site", "billing"]).optional().catch(undefined),
+    tab: z.enum(["activity", "email", "notes", "tasks", "site", "billing", "ads"]).optional().catch(undefined),
     thread: z.string().optional(),
     /** A new email is being written on the Emails tab. */
     write: z.boolean().optional().catch(undefined),
@@ -215,6 +218,15 @@ function CompanyPage() {
                 <MenuItem icon={<Download />} onSelect={() => past.mutate(undefined)}>
                   Bring in past email
                 </MenuItem>
+                {/* A lead nobody has written to yet can always be put in line for its first email. */}
+                {c.status === "lead" && !c.outreach && (
+                  <>
+                    <MenuLine />
+                    <MenuItem icon={<Mail />} onSelect={touches.start}>
+                      Start outreach
+                    </MenuItem>
+                  </>
+                )}
                 {winning && (
                   <>
                     <MenuLine />
@@ -444,6 +456,7 @@ function CompanyPage() {
               ))}
             {tab === "site" && <SiteTab record={r} />}
             {tab === "billing" && <BillingTab record={r} />}
+            {tab === "ads" && <AdsTab record={r} />}
           </TabsPanel>
         </Tabs>
       </div>

@@ -35,7 +35,9 @@ const core = await import("./core.server.ts");
 const gmail = await import("./gmail.server.ts");
 const places = await import("./places.server.ts");
 const find = await import("./prospects.server.ts");
-const { handle, webhook } = await import("./stripe.server.ts");
+const { adsCheckout, handle, webhook } = await import("./stripe.server.ts");
+const ads = await import("./ads.server.ts");
+const { balanceOf, stepProblem } = await import("../lib/ads.ts");
 const t = await import("../db/schema.ts");
 
 const ME = "morgan@example.com";
@@ -433,5 +435,284 @@ describe("payments", () => {
       headers: { "stripe-signature": "t=1,v1=00" },
     });
     expect((await webhook(forged)).status).toBe(400);
+  });
+});
+
+describe("advertising", () => {
+  const terms = { budget: 50_000, feePercent: 20, feeMin: 7500 };
+  const account = async () => (await ads.accountOf(company))!;
+  const balance = async () => balanceOf(await core.db().select().from(t.adLedger));
+  const tasks = async () => (await core.db().select().from(t.tasks)).map((one) => one.title);
+  const signer = { name: "Dana Reyes", email: "dana@harbor.example", ip: "203.0.113.9", agent: "Test browser" };
+  /** Stripe says an advertising invoice was paid. */
+  const pays = async (id: string, cents = 60_000) => {
+    const a = await account();
+    stripeState[id] = {
+      id,
+      status: "paid",
+      amount_paid: cents,
+      total: cents,
+      created: 1_790_000_000,
+      customer: "cus_ads",
+      parent: { subscription_details: { metadata: { kind: "ads", accountId: a.id, adFee: "10000" } } },
+    };
+    await handle(event("invoice.paid", { id }));
+  };
+  /** Everything up to the point where only the money is missing. */
+  async function setUp() {
+    await core.db().update(t.companies).set({ stripeCustomerId: "cus_ads" }).where(eq(t.companies.id, company));
+    await ads.start({ id: company }, terms);
+    await ads.agree(
+      await account(),
+      "Harbor Pantry",
+      "Studio",
+      {
+        name: "Dana Reyes",
+        email: "dana@harbor.example",
+        ip: null,
+        agent: null,
+      },
+      60_000,
+    );
+    await ads.saveBrief(
+      await account(),
+      { services: "Catering", area: "Benicia", phone: "707 555 0100", notes: "" },
+      "Dana Reyes",
+    );
+    await ads.subscription((await account()).id, "sub_ads", "active");
+    await ads.setExternal(await account(), "123-456-7890");
+    await ads.setCard(await account(), "4242", 62_500);
+    await ads.confirmCaps(await account());
+  }
+
+  test("steps are refused out of order", async () => {
+    await ads.start({ id: company }, terms);
+    // Nothing is agreed yet, so there is no account to make and nothing to say about what to advertise.
+    await expect(ads.setExternal(await account(), "1234567890")).rejects.toThrow("agree to the advertising terms");
+    await expect(
+      ads.saveBrief(await account(), { services: "Catering", area: "Benicia", phone: "7075550100", notes: "" }, "Dana"),
+    ).rejects.toThrow("agree to the advertising terms");
+  });
+
+  test("changing the terms asks for their agreement again, and is refused once the bank payment is set up", async () => {
+    await ads.start({ id: company }, terms);
+    await ads.agree(
+      await account(),
+      "Harbor Pantry",
+      "Studio",
+      {
+        name: "Dana Reyes",
+        email: "dana@harbor.example",
+        ip: null,
+        agent: null,
+      },
+      60_000,
+    );
+    expect((await account()).agreedText).toContain("$500 each month");
+    await ads.start({ id: company }, { ...terms, budget: 80_000 });
+    expect((await account()).agreedAt).toBeNull();
+    await ads.subscription((await account()).id, "sub_ads", "active");
+    await expect(ads.start({ id: company }, terms)).rejects.toThrow("already set up");
+  });
+
+  test("ads cannot be turned on until the money has arrived", async () => {
+    await setUp();
+    // They have been through the payment page, and every step of yours is done. The bank has not paid yet.
+    await expect(ads.run(await account())).rejects.toThrow("first payment clears");
+    await pays("in_1");
+    await ads.run(await account());
+    expect((await account()).status).toBe("active");
+  });
+
+  test("a payment is counted once, with the fee taken off beside it", async () => {
+    await setUp();
+    await pays("in_1");
+    await pays("in_1");
+    expect(await balance()).toBe(50_000);
+    expect(await core.db().select().from(t.adLedger)).toHaveLength(2);
+    expect((await account()).fundedAt).not.toBeNull();
+  });
+
+  test("an invoice for less than the full month is counted as what was really paid", async () => {
+    await setUp();
+    await pays("in_1", 30_000);
+    expect(await balance()).toBe(20_000);
+  });
+
+  test("the website plan and the advertising never get mixed up", async () => {
+    await setUp();
+    stripeState.sub_ads = {
+      id: "sub_ads",
+      status: "active",
+      metadata: { kind: "ads", accountId: (await account()).id },
+    };
+    await handle(
+      event("customer.subscription.updated", { id: "sub_ads", metadata: { companyId: company, kind: "ads" } }),
+    );
+    // Paying for ads does not make them a website client or start a website plan.
+    expect(await won()).toMatchObject({ subscriptionId: null, subscriptionStatus: null });
+  });
+
+  test("spending is replaced, not added, when a day is read again", async () => {
+    await setUp();
+    await pays("in_1");
+    await ads.run(await account());
+    const today = (await ads.adsOf(company))!.today;
+    await ads.recordSpend(await account(), today, 1500);
+    await ads.recordSpend(await account(), today, 1800);
+    expect(await balance()).toBe(48_200);
+  });
+
+  test("the ads stop while two days of budget are still unpaid for, and say so out loud", async () => {
+    await setUp();
+    await pays("in_1");
+    await ads.run(await account());
+    const today = (await ads.adsOf(company))!.today;
+    // $500 a month is $16.44 a day. $470 spent leaves $30, under two days' worth.
+    await ads.recordSpend(await account(), today, 47_000);
+    const a = await account();
+    expect(a.status).toBe("paused");
+    expect(a.alert).toContain("Pause the ads at Google Ads now");
+    expect(await tasks()).toContainEqual(expect.stringContaining("Pause Harbor Pantry's ads at Google Ads now"));
+    // And they cannot be switched back on with what is left.
+    await expect(ads.run(await account())).rejects.toThrow("is left of what they paid");
+  });
+
+  test("a failed bank payment stops the ads the same day", async () => {
+    await setUp();
+    await pays("in_1");
+    await ads.run(await account());
+    stripeState.in_2 = {
+      id: "in_2",
+      status: "open",
+      total: 60_000,
+      created: 1_790_000_000,
+      customer: "cus_ads",
+      parent: { subscription_details: { metadata: { kind: "ads", accountId: (await account()).id } } },
+    };
+    await handle(event("invoice.payment_failed", { id: "in_2" }));
+    expect(await account()).toMatchObject({
+      status: "paused",
+      pausedWhy: "A bank payment for the ads did not go through.",
+    });
+    await ads.subscription((await account()).id, "sub_ads", "past_due");
+    await expect(ads.run(await account())).rejects.toThrow("did not go through");
+  });
+
+  test("money a bank takes back comes off the ledger once and stops the ads", async () => {
+    await setUp();
+    await pays("in_1");
+    await ads.run(await account());
+    await ads.reversed(await account(), 60_000, "dispute:dp_1", "Their bank took a payment for the ads back.");
+    await ads.reversed(await account(), 60_000, "dispute:dp_1", "Their bank took a payment for the ads back.");
+    expect(await balance()).toBe(-10_000);
+    expect((await account()).status).toBe("paused");
+  });
+
+  test("ending returns what is unspent to them by way of a task", async () => {
+    await setUp();
+    await pays("in_1");
+    await ads.end(await account());
+    expect((await account()).status).toBe("ended");
+    expect(await tasks()).toContainEqual(
+      expect.stringContaining("Return $500.00 of unspent ad budget to Harbor Pantry"),
+    );
+    await expect(ads.run(await account())).rejects.toThrow("has ended");
+  });
+
+  test("terms changed after the brief must be agreed to again before any payment opens", async () => {
+    await ads.start({ id: company }, terms);
+    await ads.agree(await account(), "Harbor Pantry", "Studio", signer, 60_000);
+    await ads.saveBrief(
+      await account(),
+      { services: "Catering", area: "Benicia", phone: "7075550100", notes: "" },
+      "Dana",
+    );
+    await ads.start({ id: company }, { ...terms, budget: 100_000 });
+    expect(stepProblem(ads.progressOf(await account()), "pay")).toContain("agree to the advertising terms");
+  });
+
+  test("agreeing to an amount that is no longer the amount is refused", async () => {
+    await ads.start({ id: company }, terms);
+    // Their page showed $600 a month. The budget went up before they pressed the button.
+    await ads.start({ id: company }, { ...terms, budget: 100_000 });
+    await expect(ads.agree(await account(), "Harbor Pantry", "Studio", signer, 60_000)).rejects.toThrow(
+      "terms changed",
+    );
+    await ads.agree(await account(), "Harbor Pantry", "Studio", signer, 120_000);
+    expect(await account()).toMatchObject({
+      agreedName: "Dana Reyes",
+      agreedHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+  });
+
+  test("a payment that arrives after the advertising ended is all theirs, and you are told to refund it", async () => {
+    await setUp();
+    await pays("in_1");
+    await ads.end(await account());
+    await pays("in_2");
+    // No fee is taken for a month with no ads: the whole $600 is on the ledger as theirs.
+    expect(await balance()).toBe(110_000);
+    expect(await tasks()).toContainEqual(expect.stringContaining("arrived after their advertising ended. Refund it"));
+  });
+
+  test("two part-refunds of one payment are counted as what was really refunded", async () => {
+    await setUp();
+    await pays("in_1");
+    stripeState.invoice_payments = { data: [{ invoice: "in_1" }] };
+    const refunded = (cents: number) =>
+      handle(event("charge.refunded", { id: "ch_1", payment_intent: "pi_1", amount_refunded: cents }));
+    await refunded(10_000);
+    await refunded(10_000);
+    // Stripe reports the running total: $100 so far, then $150 so far.
+    await refunded(15_000);
+    expect(await balance()).toBe(35_000);
+  });
+
+  test("a second payment page is refused when Stripe already holds a payment for these ads", async () => {
+    await setUp();
+    await ads.subscription((await account()).id, "sub_ads", "incomplete");
+    stripeState.subscriptions = {
+      data: [{ id: "sub_ads", status: "incomplete", metadata: { kind: "ads", accountId: (await account()).id } }],
+    };
+    await expect(adsCheckout(await won(), await account())).rejects.toThrow("already set up");
+  });
+
+  test("ads running with no spending entered for over a day get asked about, once", async () => {
+    await setUp();
+    await pays("in_1");
+    await ads.run(await account());
+    const long = Date.now() - 31 * 3_600_000;
+    await core.db().update(t.adAccounts).set({ checkedAt: long });
+    await ads.tick();
+    await ads.tick();
+    expect((await tasks()).filter((title) => title.startsWith("Enter what Harbor Pantry's ads cost"))).toHaveLength(1);
+    expect((await ads.adsOf(company))!.stale).toBe(true);
+  });
+
+  test("a day that does not exist cannot hold spending", async () => {
+    await setUp();
+    await pays("in_1");
+    await ads.run(await account());
+    await expect(ads.recordSpend(await account(), "2026-02-31", 1000)).rejects.toThrow("already begun");
+  });
+
+  test("a card limit under the budget is refused, and only four digits are kept", async () => {
+    await ads.start({ id: company }, terms);
+    await ads.agree(
+      await account(),
+      "Harbor Pantry",
+      "Studio",
+      {
+        name: "Dana Reyes",
+        email: "dana@harbor.example",
+        ip: null,
+        agent: null,
+      },
+      60_000,
+    );
+    await ads.setExternal(await account(), "1234567890");
+    await expect(ads.setCard(await account(), "4242", 40_000)).rejects.toThrow("suspends accounts");
+    await expect(ads.setCard(await account(), "4242424242424242", 62_500)).rejects.toThrow("last four digits");
   });
 });
