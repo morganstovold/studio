@@ -13,6 +13,7 @@ import {
   LoaderCircle,
   MessageSquareText,
   MoreHorizontal,
+  PenLine,
   RefreshCw,
   Rocket,
   Settings2,
@@ -49,7 +50,7 @@ import { ago, mid } from "~/lib/format.ts";
 import { SITE_STATUS } from "~/lib/plans.ts";
 import { CAUSES, SITES_TARGET } from "~/lib/portal.ts";
 import { load } from "~/lib/queries.ts";
-import { openAsStudio } from "~/server/content.ts";
+import { getSiteContent, openSiteEditor } from "~/server/content.ts";
 import {
   checkSiteDomain,
   deploySite,
@@ -66,6 +67,7 @@ const TABS = [
   ["deploys", "Deploys", Rocket],
   ["domain", "Domain", Link2],
   ["messages", "Form messages", MessageSquareText],
+  ["content", "Content", PenLine],
   ["visitors", "Visitors", BarChart3],
   ["settings", "Settings", Settings2],
 ] as const;
@@ -73,7 +75,7 @@ type Tab = (typeof TABS)[number][0];
 
 export const Route = createFileRoute("/app/sites/$id")({
   validateSearch: z.object({
-    tab: z.enum(["deploys", "domain", "messages", "visitors", "settings"]).optional().catch(undefined),
+    tab: z.enum(["deploys", "domain", "messages", "content", "visitors", "settings"]).optional().catch(undefined),
   }),
   component: SitePage,
 });
@@ -327,6 +329,7 @@ function SitePage() {
             {tab === "messages" && (
               <Messages r={r} save={(notifyEmail) => update({ notifyEmail: notifyEmail || null })} />
             )}
+            {tab === "content" && <Content siteId={s.id} />}
             {tab === "visitors" && <Visitors r={r} />}
             {tab === "settings" && (
               <div className="max-w-2xl p-6">
@@ -368,32 +371,7 @@ function SitePage() {
                       </label>
                     ))}
                   </div>
-                  <div className="mt-3">
-                    {s.content && r.portalUrl && s.companyId ? (
-                      <Button
-                        icon={<ExternalLink />}
-                        onClick={() => {
-                          // Opened at the click, then pointed at the editor once this browser is marked as you:
-                          // opened after the wait, a browser would stop it as a pop-up.
-                          const tab = window.open("", "_blank");
-                          if (tab) tab.opener = null;
-                          const editor = `${r.portalUrl}/content`;
-                          void openAsStudio({ data: { companyId: s.companyId! } }).finally(() => {
-                            if (tab) tab.location.href = editor;
-                            else window.location.href = editor;
-                          });
-                        }}
-                      >
-                        Open the editor
-                      </Button>
-                    ) : (
-                      <p className="text-xs text-muted">
-                        {s.content
-                          ? "The editor opens from the client's page, and this company has none yet. Switch it on from the company's page."
-                          : "Fill in a page above and the editor opens from here."}
-                      </p>
-                    )}
-                  </div>
+                  <p className="mt-3 text-xs text-muted">Write and edit them under the Content tab.</p>
                 </fieldset>
                 <label className="mt-6 block text-sm">
                   <span className="text-muted">Brief</span>
@@ -880,6 +858,112 @@ function Domain({ r, running, deploy }: { r: Loaded; running: boolean; deploy: (
           />
         </>
       )}
+    </div>
+  );
+}
+
+// ── Content ───────────────────────────────────────────────────────────────────────────────────────
+
+const KINDS = [
+  ["posts", "Blog", "post", "post"],
+  ["albums", "Gallery", "album", "album"],
+  ["events", "Events", "event", "event"],
+  ["sponsors", "Sponsors", "sponsor", null],
+] as const;
+const ENTRY_STATE = {
+  draft: "Draft",
+  changed: "Changes not published",
+  scheduled: "Scheduled",
+  live: "On the site",
+} as const;
+
+/**
+ * Opens a page of the site's editor as you. The tab is opened at the click, which browsers allow, and pointed at the
+ * editor once this browser is marked as you: opened after the wait, it would be stopped as a pop-up.
+ */
+function useEditor(siteId: string) {
+  return (path: string) => {
+    const tab = window.open("", "_blank");
+    if (tab) tab.opener = null;
+    openSiteEditor({ data: { siteId } }).then(
+      (url) => {
+        if (tab) tab.location.href = url + path;
+        else window.location.href = url + path;
+      },
+      (error: unknown) => {
+        tab?.close();
+        toast(error instanceof Error ? error.message : "The editor could not be opened.", true);
+      },
+    );
+  };
+}
+
+/** The site's blog, gallery, events and sponsors, each entry a click from its editor. */
+function Content({ siteId }: { siteId: string }) {
+  const open = useEditor(siteId);
+  const { data: c } = useQuery({
+    queryKey: ["site-content", siteId],
+    queryFn: () => getSiteContent({ data: { siteId } }),
+  });
+  if (!c) return <div className="p-6 text-sm text-muted">Loading…</div>;
+  const has = KINDS.filter(([kind]) => c.paths[kind]);
+  if (!c.hasCompany)
+    return (
+      <p className="p-6 text-sm text-muted">Join this site to a company first. Its content belongs to the company.</p>
+    );
+  if (!has.length)
+    return (
+      <p className="max-w-xl p-6 text-sm leading-relaxed text-muted">
+        This site has no blog, gallery, events or sponsors. If its plan has a page for one, fill that page in under
+        Settings and it appears here.
+      </p>
+    );
+  return (
+    <div className="max-w-3xl p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted">
+          You edit as Studio, in the same editor the client uses. Changes go on the site when you publish.
+        </p>
+        <Button icon={<ExternalLink />} onClick={() => open("/content")}>
+          Open the editor
+        </Button>
+      </div>
+      {has.map(([kind, label, word, route]) => {
+        const rows = c[kind];
+        return (
+          <section key={kind} className="mt-8">
+            <div className="flex items-center justify-between gap-3 border-b border-line pb-2">
+              <h2 className="text-sm font-medium">
+                {label} <span className="font-normal text-muted tabular-nums">{rows.length}</span>
+                <span className="ml-2 font-mono text-xs font-normal text-muted">{c.paths[kind]}</span>
+              </h2>
+              <Button onClick={() => open(`/content?tab=${kind}`)}>
+                {kind === "sponsors" ? "Edit sponsors" : `New ${word}`}
+              </Button>
+            </div>
+            {rows.length === 0 ? (
+              <p className="py-3 text-sm text-muted">Nothing here yet.</p>
+            ) : (
+              <ul>
+                {rows.map((row) => (
+                  <li key={row.id} className="border-b border-line">
+                    <button
+                      type="button"
+                      onClick={() => open(route ? `/${route}/${row.id}` : `/content?tab=${kind}`)}
+                      className="flex w-full items-center justify-between gap-4 py-2.5 text-left text-sm hover:text-accent"
+                    >
+                      <span className="min-w-0 truncate">{row.title || "Untitled"}</span>
+                      <span className="shrink-0 text-xs text-muted">
+                        {ENTRY_STATE[row.state as keyof typeof ENTRY_STATE] ?? row.state} · {mid(ago(row.updatedAt))}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }

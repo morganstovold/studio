@@ -23,8 +23,8 @@ import {
   toHtml,
   toText,
 } from "../lib/doc.ts";
-import { APP_URL, base64url, db, Problem } from "./core.server.ts";
-import { type Actor, record } from "./members.server.ts";
+import { APP_URL, base64url, db, Problem, secretToken } from "./core.server.ts";
+import { type Actor, enterAsStudio, record } from "./members.server.ts";
 
 type Kind = "post" | "album" | "event" | "sponsor";
 const TABLE = { post: t.posts, album: t.albums, event: t.siteEvents, sponsor: t.sponsors } as const;
@@ -1056,4 +1056,49 @@ export async function prune() {
   await db()
     .delete(t.versions)
     .where(and(eq(t.versions.published, false), lt(t.versions.createdAt, Date.now() - 365 * 86_400_000)));
+}
+
+// ── From Studio's own screens ─────────────────────────────────────────────────────────────────────
+
+async function siteFor(siteId: string) {
+  const [site] = await db().select().from(t.sites).where(eq(t.sites.id, siteId));
+  if (!site) throw new Problem("That site is gone.");
+  return site;
+}
+
+/** What a site's page in Studio lists under Content: which kinds the site has, and every entry of each. */
+export async function studioContent(siteId: string) {
+  const site = await siteFor(siteId);
+  const brief = <T extends { id: string; title: string; state: string; updatedAt: number }>(rows: T[]) =>
+    rows.map((row) => ({ id: row.id, title: row.title, state: row.state, updatedAt: row.updatedAt }));
+  const entries = site.companyId ? await listEntries(site.companyId) : null;
+  return {
+    hasCompany: !!site.companyId,
+    paths: site.content ?? {},
+    posts: brief(entries?.posts ?? []),
+    albums: brief(entries?.albums ?? []),
+    events: brief(entries?.events ?? []),
+    sponsors: brief(entries?.sponsors ?? []),
+  };
+}
+
+/**
+ * The address of a site's editor, with this browser marked as you. The editor lives on the client's page, so a company
+ * that has no page yet is given its private link here. Nothing is sent to them by that.
+ */
+export async function studioEditor(siteId: string) {
+  const site = await siteFor(siteId);
+  if (!site.companyId) throw new Problem("Join this site to a company first. The editor belongs to the company.");
+  const [row] = await db()
+    .select({ token: t.companies.portalToken })
+    .from(t.companies)
+    .where(eq(t.companies.id, site.companyId));
+  if (!row) throw new Problem("That company is gone.");
+  let token = row.token;
+  if (!token) {
+    token = secretToken();
+    await db().update(t.companies).set({ portalToken: token }).where(eq(t.companies.id, site.companyId));
+  }
+  enterAsStudio(site.companyId);
+  return `${APP_URL()}/portal/${token}`;
 }

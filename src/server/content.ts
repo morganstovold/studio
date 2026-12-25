@@ -35,6 +35,18 @@ export const openAsStudio = createServerFn({ method: "POST" })
   .validator(z.object({ companyId: id }))
   .handler(({ data }) => members.enterAsStudio(data.companyId));
 
+/** A site's page in Studio, Content tab: the kinds the site has and every entry of each. */
+export const getSiteContent = createServerFn({ method: "GET" })
+  .middleware([owner])
+  .validator(z.object({ siteId: id }))
+  .handler(({ data }) => content.studioContent(data.siteId));
+
+/** The address of a site's editor, for you: makes the client's page link if there is none and marks this browser as you. */
+export const openSiteEditor = createServerFn({ method: "POST" })
+  .middleware([owner])
+  .validator(z.object({ siteId: id }))
+  .handler(({ data }) => content.studioEditor(data.siteId));
+
 /** Everything the content screens show: who is here, what the site has for them to write, people and what they did. */
 export const getContent = createServerFn({ method: "GET" })
   .middleware([visitor])
