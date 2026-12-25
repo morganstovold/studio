@@ -49,6 +49,7 @@ import { ago, mid } from "~/lib/format.ts";
 import { SITE_STATUS } from "~/lib/plans.ts";
 import { CAUSES, SITES_TARGET } from "~/lib/portal.ts";
 import { load } from "~/lib/queries.ts";
+import { openAsStudio } from "~/server/content.ts";
 import {
   checkSiteDomain,
   deploySite,
@@ -366,6 +367,32 @@ function SitePage() {
                         />
                       </label>
                     ))}
+                  </div>
+                  <div className="mt-3">
+                    {s.content && r.portalUrl && s.companyId ? (
+                      <Button
+                        icon={<ExternalLink />}
+                        onClick={() => {
+                          // Opened at the click, then pointed at the editor once this browser is marked as you:
+                          // opened after the wait, a browser would stop it as a pop-up.
+                          const tab = window.open("", "_blank");
+                          if (tab) tab.opener = null;
+                          const editor = `${r.portalUrl}/content`;
+                          void openAsStudio({ data: { companyId: s.companyId! } }).finally(() => {
+                            if (tab) tab.location.href = editor;
+                            else window.location.href = editor;
+                          });
+                        }}
+                      >
+                        Open the editor
+                      </Button>
+                    ) : (
+                      <p className="text-xs text-muted">
+                        {s.content
+                          ? "The editor opens from the client's page, and this company has none yet. Switch it on from the company's page."
+                          : "Fill in a page above and the editor opens from here."}
+                      </p>
+                    )}
                   </div>
                 </fieldset>
                 <label className="mt-6 block text-sm">
