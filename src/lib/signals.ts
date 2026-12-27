@@ -16,6 +16,51 @@ export interface Signals {
   readonly platform?: string;
   /** Words that show a head office runs this website, not the people at this address. */
   readonly network?: string;
+  /** How many customer reviews their own website counts. */
+  readonly reviews?: number;
+  /** A California contractor's licence number on the page, and about when a number that high was issued. */
+  readonly licence?: { readonly number: string; readonly about?: number };
+  /** The year the business says it started, from the details a site gives search engines. */
+  readonly founded?: number;
+}
+
+/**
+ * California hands out contractor licence numbers in order, so a number says roughly when its holder was first
+ * licensed. These are round figures from published licence records; good to within a few years, which is all an
+ * "about how long" needs.
+ */
+const LICENSED: readonly (readonly [number, number])[] = [
+  [300_000, 1974],
+  [400_000, 1981],
+  [500_000, 1986],
+  [600_000, 1990],
+  [700_000, 1995],
+  [800_000, 2001],
+  [900_000, 2007],
+  [1_000_000, 2015],
+  [1_050_000, 2019],
+  [1_100_000, 2023],
+];
+export function licensedAbout(number: number): number | undefined {
+  if (number < LICENSED[0]![0] || number > 1_200_000) return undefined;
+  for (let at = 1; at < LICENSED.length; at++) {
+    const [low, from] = LICENSED[at - 1]!;
+    const [high, to] = LICENSED[at]!;
+    if (number <= high) return Math.round(from + ((number - low) / (high - low)) * (to - from));
+  }
+  return LICENSED.at(-1)![1];
+}
+
+function reviewsIn(html: string, text: string): number | undefined {
+  const counts = [
+    ...[...html.matchAll(/"(?:reviewCount|ratingCount)"\s*:\s*"?(\d{1,6})/g)].map((m) => Number(m[1])),
+    ...[
+      ...text.matchAll(
+        /\b(\d{1,3}(?:,\d{3})|\d{2,5})\+?\s+(?:verified |customer |google |yelp |five[- ]star |5[- ]star )*reviews\b/gi,
+      ),
+    ].map((m) => Number(m[1]!.replace(/,/g, ""))),
+  ].filter((n) => n >= 5 && n <= 50_000);
+  return counts.length ? Math.max(...counts) : undefined;
 }
 
 /**
@@ -141,7 +186,14 @@ export function signalsOf(page: Page, now = new Date()): Signals {
   const by = madeBy(html);
   const platform = PLATFORMS.find((p) => p.sign.test(html))?.name;
   const network = NETWORK.find(([pattern]) => pattern.test(text))?.[1];
+  const reviews = reviewsIn(html, text);
+  const licence = /\b(?:lic(?:ense)?\.?\s*(?:#|no\.?|number)|CSLB)\s*:?\s*#?\s*(\d{6,7})\b/i.exec(text)?.[1];
+  const about = licence ? licensedAbout(Number(licence)) : undefined;
+  const founded = Number(/"foundingDate"\s*:\s*"((?:18|19|20)\d\d)/.exec(html)?.[1]);
   return {
+    ...(reviews ? { reviews } : {}),
+    ...(licence ? { licence: { number: licence, ...(about ? { about } : {}) } } : {}),
+    ...(founded >= 1850 && founded <= thisYear ? { founded } : {}),
     ...(network ? { network } : {}),
     ...(life ? { life } : latest ? { lastYear: latest } : {}),
     ...(spends.length ? { spends } : {}),

@@ -1,9 +1,16 @@
 import type { AuditResult, Size } from "./audit.ts";
-import { BUSINESS } from "./places.ts";
+import { ENOUGH } from "./photos.ts";
 import type { Tone } from "./plans.ts";
+import { areaCredit } from "./towns.ts";
+import { type Trade, tradeOf } from "./trades.ts";
 
 export interface Scorable {
   readonly kind: string;
+  readonly name?: string | null;
+  /** The place list's own label for what the business does. */
+  readonly leaf?: string | null;
+  /** What a typical household in their town earns in a year. */
+  readonly areaIncome?: number | null;
   readonly category?: string | null;
   readonly revenue: number | null;
   readonly ntee: string | null;
@@ -85,47 +92,57 @@ const UPSIDE: Record<string, number> = {
   Y: 3,
 };
 
-/** Below this a charity has no room for a monthly plan. Above the second, it has an agency already. */
+/** Below this a charity has no room for a monthly plan. Far above the second, it has a web team of its own. */
 export const REVENUE_FLOOR = 250_000;
-const REVENUE_CEILING = 10_000_000;
+const REVENUE_CEILING = 25_000_000;
 
 export const sizeFrom = (p: Scorable): Size | undefined => p.audit?.size?.is;
 /** How old the website looks, from 0 to 10. */
 export const datedFrom = (audit: AuditResult): number => audit.dated?.points ?? 0;
 
-function websitePart(p: Scorable): ScorePart {
-  const base = { label: "Website worth replacing", of: 40 };
-  if (p.websiteStatus === "none")
+/** Services an owner builds a site on by themselves. A studio can plainly do better than these. */
+const SELF_MADE = new Set(["Wix", "GoDaddy", "Weebly", "Google Sites", "Homestead", "WordPress.com"]);
+
+/** What line of work a lead is in. A charity is judged by how much it leans on donors, volunteers and events. */
+export function tradeFor(p: Scorable): Trade {
+  const letter = p.ntee?.[0]?.toUpperCase();
+  if (!p.category && letter) {
+    const label = CATEGORIES[letter] ?? "Charity";
     return {
-      ...base,
-      points: 14,
-      why: "No website. Some of these want one, but many have decided they do not need it.",
-      known: true,
+      key: "charity",
+      label,
+      points: Math.min(18, (UPSIDE[letter] ?? 8) + 3),
+      why: `${label}: a charity, judged by how much it relies on donors, volunteers and events.`,
     };
-  if (!p.audit) return { ...base, points: 14, why: "Website not graded yet, so this is a middle guess.", known: false };
-  if (p.audit.parked)
-    return { ...base, points: 4, why: "Their address leads to an empty or parked page.", known: true };
-  if (!p.audit.loads)
-    return { ...base, points: 8, why: "Their website does not load. Check that they are still open.", known: true };
-  const dated = datedFrom(p.audit);
-  const failed = p.audit.checks.filter((c) => !c.ok).map((c) => c.label.toLowerCase());
-  const points = Math.round(dated * 2.5 + Math.min(15, p.audit.gap * 0.75));
-  const look = dated >= 7 ? "Very dated" : dated >= 4 ? "Dated" : dated >= 2 ? "Showing its age" : "Built recently";
+  }
+  return tradeOf(p);
+}
+
+function tradePart(p: Scorable): ScorePart {
+  const trade = tradeFor(p);
   return {
-    ...base,
-    points: Math.min(40, points),
-    why: `${look}.${failed.length ? ` Needs work: ${failed.join(", ")}.` : " Passes every check."}`,
-    known: true,
+    label: "The kind of business we want",
+    of: 30,
+    // A line of work is ranked out of 25. It counts for a little more than any other part.
+    points: Math.round(trade.points * 1.2),
+    why: `${trade.label}. ${trade.why}`,
+    known: trade.key !== "other",
   };
 }
 
-function sizePart(p: Scorable): ScorePart {
-  const base = { label: "Big enough to pay", of: 25 };
+/** How long they have plainly been around, from whatever says so: their site, their licence or their address. */
+function yearsOf(p: Scorable, now: Date): number {
+  const { since, licence, founded } = p.audit?.signals ?? {};
+  const first = Math.min(...[since, licence?.about, founded].filter((year): year is number => !!year), Infinity);
+  return Number.isFinite(first) ? now.getFullYear() - first : 0;
+}
+
+function establishedPart(p: Scorable, now: Date): ScorePart {
+  const base = { label: "Established", of: 30 };
   const r = p.revenue;
   if (r) {
-    const points = r < 100_000 ? 2 : r < REVENUE_FLOOR ? 8 : r <= 3_000_000 ? 25 : r <= 10_000_000 ? 15 : 5;
-    const why = `Reported revenue of about $${r.toLocaleString("en-US")}.`;
-    return { ...base, points, why: r > 3_000_000 ? `${why} Likely to have staff or an agency.` : why, known: true };
+    const points = r < 100_000 ? 2 : r < REVENUE_FLOOR ? 10 : 30;
+    return { ...base, points, why: `Reported revenue of about $${r.toLocaleString("en-US")}.`, known: true };
   }
   const size = sizeFrom(p);
   if (!size)
@@ -133,34 +150,54 @@ function sizePart(p: Scorable): ScorePart {
       ? { ...base, points: 3, why: "No revenue on file with the IRS.", known: false }
       : {
           ...base,
-          points: p.solo ? 6 : 12,
+          points: p.solo ? 6 : 13,
           why: p.solo ? "This kind of work is often one person." : "Unknown until their website is graded.",
           known: false,
         };
+  const years = yearsOf(p, now);
+  const long = years >= 20 ? 4 : years >= 10 ? 2 : 0;
   const says = `${p.audit?.size?.signs.slice(0, 3).join(". ")}.`;
+  // A larger firm is harder to sell to but worth more, so it scores the same as any established one.
+  const points = Math.min(30, { tiny: 4, small: 14, established: 26, large: 26 }[size] + long);
   return {
     ...base,
-    // Small firms are where the too-small and word-of-mouth ones sit, so one needs more going for it to show.
-    points: { tiny: 4, small: 13, established: 25, large: 5 }[size],
-    why: `${{ tiny: "Looks very small", small: "Small but real", established: "Established", large: "Probably too big" }[size]}. ${says}`,
+    points,
+    why: `${{ tiny: "Looks very small", small: "Small but real", established: "Established", large: "Large" }[size]}. ${says}${long ? ` Around for about ${years} years.` : ""}`,
     known: true,
   };
 }
 
-function upsidePart(p: Scorable): ScorePart {
-  const category = categoryOf(p);
-  const letter = p.ntee?.[0]?.toUpperCase();
-  const points = (p.category ? BUSINESS[p.category] : letter && UPSIDE[letter]) || 9;
+/**
+ * How much better Studio could make their site. A dated site scores highest, but a recent one still scores: a
+ * business does not need a bad website to be worth writing to, only one a studio can clearly improve.
+ */
+function roomPart(p: Scorable): ScorePart {
+  const base = { label: "Room for a better site", of: 20 };
+  if (p.websiteStatus === "none")
+    return {
+      ...base,
+      points: 8,
+      why: "No website. Some of these want one, but many have decided they do not need it.",
+      known: true,
+    };
+  if (!p.audit) return { ...base, points: 9, why: "Website not graded yet, so this is a middle guess.", known: false };
+  if (p.audit.parked)
+    return { ...base, points: 3, why: "Their address leads to an empty or parked page.", known: true };
+  if (!p.audit.loads)
+    return { ...base, points: 5, why: "Their website does not load. Check that they are still open.", known: true };
+  const dated = datedFrom(p.audit);
+  const failed = p.audit.checks.filter((c) => !c.ok).map((c) => c.label.toLowerCase());
+  const { platform, madeBy } = p.audit.signals ?? {};
+  const selfMade = platform && SELF_MADE.has(platform);
+  // A recent site credited to an agency means someone is already paid to look after it.
+  const kept = madeBy && dated < 2;
+  const points = Math.round(5 + dated * 1.1 + Math.min(4, p.audit.gap * 0.3) + (selfMade ? 3 : 0) - (kept ? 2 : 0));
+  const look = dated >= 7 ? "Very dated" : dated >= 4 ? "Dated" : dated >= 2 ? "Showing its age" : "Built recently";
   return {
-    label: "What a better site could bring",
-    of: 15,
-    points,
-    why: !category
-      ? "We do not know what they do."
-      : p.ntee && !p.category
-        ? `${category}: judged by how much it relies on donors, volunteers and events.`
-        : `${category}: judged by how often people look online before they call or visit.`,
-    known: category !== undefined && category !== "Unclassified",
+    ...base,
+    points: Math.max(3, Math.min(20, points)),
+    why: `${look}.${failed.length ? ` Needs work: ${failed.join(", ")}.` : " Passes every check."}${selfMade ? ` Built on ${platform}, most likely by the owner.` : ""}${kept ? ` Credited to ${madeBy}, who may still look after it.` : ""}`,
+    known: true,
   };
 }
 
@@ -218,13 +255,19 @@ export interface Extra {
 
 /** Good signs that most leads do not have. They only ever add, so missing one is never held against anybody. */
 export function extrasOf(p: Scorable, now = new Date()): Extra[] {
-  const { spends, since } = p.audit?.signals ?? {};
+  const { spends, since, reviews } = p.audit?.signals ?? {};
   const out: Extra[] = [];
   if (spends?.length)
     out.push({
-      points: 8,
+      points: 6,
       label: "Pays to be found",
       why: `Their website has code for ${spends.join(" and ")}, so they have spent money on getting customers online.`,
+    });
+  if (reviews && reviews >= 20)
+    out.push({
+      points: reviews >= 100 ? 4 : reviews >= 50 ? 3 : 2,
+      label: "Well reviewed",
+      why: `Their website counts ${reviews.toLocaleString("en-US")} customer reviews, so they have plenty of customers and care how they look to new ones.`,
     });
   const years = since ? now.getFullYear() - since : 0;
   if (years >= 15)
@@ -233,17 +276,28 @@ export function extrasOf(p: Scorable, now = new Date()): Extra[] {
       label: "Around a long time",
       why: `Their web address was registered in ${since}.`,
     });
+  const photos = p.audit?.photos;
+  if (photos && photos.large >= ENOUGH)
+    out.push({
+      points: 3,
+      label: "Photos to build with",
+      why: `Their website has ${photos.large} large photos, enough to design a new site around without a shoot.`,
+    });
+  const area = areaCredit(p.areaIncome);
+  if (area) out.push({ label: "Well-off town", ...area });
   return out;
 }
 
-/** A dated website whose newest date is years back. They may have retired, so it is not worth a first email. */
-export function isQuiet(p: Pick<Scorable, "audit">, now = new Date()): boolean {
+/**
+ * A dated website whose newest date is years back. They may have retired, so it is not worth a first email. An
+ * established business that several sources list as open is the exception: there a stale site is the opening.
+ */
+export function isQuiet(p: Pick<Scorable, "audit" | "confidence">, now = new Date()): boolean {
   const { life, lastYear } = p.audit?.signals ?? {};
+  const size = p.audit?.size?.is;
+  if ((size === "established" || size === "large") && (p.confidence ?? 0) >= 0.9) return false;
   return !!p.audit?.loads && !life && !!lastYear && now.getFullYear() - lastYear >= 3 && datedFrom(p.audit) >= 4;
 }
-
-/** Work won through bids, relationships or a congregation. A better website rarely brings these a customer. */
-const BY_REFERRAL = new Set(["Industry and supply", "Business services", "Faith and community", "Religion"]);
 
 /** Free addresses on a site builder. Whoever has not bought a name of their own will not pay for a website. */
 const FREE_ADDRESS =
@@ -261,7 +315,7 @@ export function score(
   p: Scorable,
   now = new Date(),
 ): { total: number; parts: ScorePart[]; extras: Extra[]; complete: number } {
-  const parts = [websitePart(p), sizePart(p), upsidePart(p), activityPart(p, now), reachPart(p)];
+  const parts = [tradePart(p), establishedPart(p, now), roomPart(p), activityPart(p, now), reachPart(p)];
   const extras = extrasOf(p, now);
   return {
     total: Math.min(
@@ -274,23 +328,27 @@ export function score(
   };
 }
 
-export type Fit = "good" | "unsure" | "weak" | "none" | "small" | "large" | "modern" | "gone" | "referral" | "quiet";
+export type Fit = "good" | "unsure" | "weak" | "none" | "small" | "large" | "modern" | "gone" | "quiet";
 export const FIT: readonly { value: Exclude<Fit, "good"> | "best" | "any"; label: string }[] = [
   { value: "best", label: "Strong leads" },
   { value: "weak", label: "Not strong enough" },
   { value: "unsure", label: "Not graded yet" },
-  { value: "modern", label: "Website is fine" },
+  { value: "modern", label: "Website is fine, and not strong otherwise" },
   { value: "none", label: "No website" },
   { value: "small", label: "Too small" },
-  { value: "large", label: "Too big, or a chain" },
-  { value: "referral", label: "Works by referral" },
+  { value: "large", label: "A chain or a national company" },
   { value: "quiet", label: "No recent sign of life" },
   { value: "gone", label: "Website is down" },
   { value: "any", label: "Everyone" },
 ];
 
 /** The least a graded lead must score to be shown. Raise it for fewer, stronger leads. */
-export const BAR = 67;
+export const BAR = 76;
+/**
+ * Outside the kinds of business Studio goes after, a lead has to be stronger to be shown: a shop or a supplier
+ * with a very old site is still a harder sale than a builder with a recent one.
+ */
+export const OFF_LIST = { below: 13, bar: 84 } as const;
 /** Below this the list of places is not sure they are open. */
 const SURE = 0.75;
 
@@ -298,8 +356,9 @@ const SURE = 0.75;
 export function fitOf(p: Scorable, total: number, now = new Date()): Fit {
   if (p.introducedBy || (p.placeId === null && p.ein === null)) return "good";
   const size = p.revenue ? undefined : sizeFrom(p);
+  // Large here means a chain or a national name, whose website is decided somewhere else. A big local firm is
+  // welcome: it is only harder to sell to.
   if (size === "large" || (p.revenue ?? 0) > REVENUE_CEILING || p.audit?.signals?.network) return "large";
-  if (BY_REFERRAL.has(categoryOf(p) ?? "")) return "referral";
   if (FREE_ADDRESS.test(hostOf(p.audit?.url))) return "small";
   const unfunded = (p.ntee || p.filedThrough) && (p.revenue ?? 0) < REVENUE_FLOOR;
   // A charity without a revenue figure can still show on its website that it is bigger than that.
@@ -311,14 +370,15 @@ export function fitOf(p: Scorable, total: number, now = new Date()): Fit {
     return (p.confidence ?? 1) < SURE || (p.placeId && !p.phone && !p.email) ? "weak" : "unsure";
   }
   if (!p.audit.loads) return "gone";
-  if (datedFrom(p.audit) < 4) return "modern";
   if (isQuiet(p, now)) return "quiet";
-  return total >= BAR ? "good" : "weak";
+  if (total >= (tradeFor(p).points < OFF_LIST.below ? OFF_LIST.bar : BAR)) return "good";
+  // Said apart from the other near misses, because here the website itself is the reason.
+  return datedFrom(p.audit) < 2 && p.audit.gap <= 6 ? "modern" : "weak";
 }
 
-export function assess(p: Scorable, now = new Date()): { score: number; fit: Fit } {
+export function assess(p: Scorable, now = new Date()): { score: number; fit: Fit; trade: string } {
   const { total } = score(p, now);
-  return { score: total, fit: fitOf(p, total, now) };
+  return { score: total, fit: fitOf(p, total, now), trade: tradeFor(p).key };
 }
 
 /** How a lead's website looks, in a word or two, for lists. */

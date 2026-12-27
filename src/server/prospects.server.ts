@@ -1,16 +1,19 @@
 import { env } from "cloudflare:workers";
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 
 import { companies, deals, events, people, prospects } from "../db/schema.ts";
 import { type AuditResult, contactsIn, judge, type Page, pagesWorthReading } from "../lib/audit.ts";
 import { DAY, titleCase } from "../lib/format.ts";
 import { irsReader, irsUrl } from "../lib/irs.ts";
 import { FOLLOW_UP_DAYS, footer, MAX_TOUCHES, plainDraft } from "../lib/outreach.ts";
+import { ENOUGH, LARGE, photoCandidates, type Pictures, picturesOf, widthOf } from "../lib/photos.ts";
 import { hostName } from "../lib/places.ts";
-import { assess, categoryOf, datedFrom, REVENUE_FLOOR } from "../lib/score.ts";
+import { assess, BAR, categoryOf, REVENUE_FLOOR } from "../lib/score.ts";
 import { registeredIn, registryUrl, signalsOf } from "../lib/signals.ts";
+import { townNamed } from "../lib/towns.ts";
 import { db, found, log, Problem, profile, readSetting, sitePreview, writeSetting } from "./core.server.ts";
 import { isSuppressed, send } from "./gmail.server.ts";
+import { townsOf } from "./places.server.ts";
 
 type Prospect = typeof prospects.$inferSelect;
 
@@ -25,24 +28,47 @@ export async function rescore(id: string) {
 }
 
 /** Goes up whenever the way leads are judged changes, so every lead is judged again once. */
-const RULES = 6;
+const RULES = 7;
+/** How far under the bar a graded lead is still worth another visit, for what the new rules look for. */
+const NEAR = 10;
 export async function rescoreAll(force = false): Promise<void> {
   if (!force && (await readSetting<number>("scoreRules")) === RULES) return;
   const now = new Date();
+  const rows = await db().select().from(prospects);
+  // What a household earns in each lead's town, for the ones found before that was kept.
+  const incomes = new Map<string, number | null>();
+  if (!force) {
+    for (const state of new Set(rows.map((p) => p.state).filter((st): st is string => !!st))) {
+      const towns = await townsOf(state);
+      for (const p of rows)
+        if (p.state === state && p.city && p.areaIncome === null && !incomes.has(`${p.city}|${state}`))
+          incomes.set(`${p.city}|${state}`, townNamed(towns, p.city)?.income ?? null);
+    }
+  }
+  const judged = rows.map((p) => {
+    const areaIncome = p.areaIncome ?? incomes.get(`${p.city}|${p.state}`) ?? null;
+    return { id: p.id, areaIncome, ...assess({ ...p, areaIncome }, now) };
+  });
+  for (let at = 0; at < judged.length; at += 500)
+    await env.DB.prepare(
+      `UPDATE prospects SET score = j.value->>'score', fit = j.value->>'fit', trade = j.value->>'trade', areaIncome = j.value->>'areaIncome'
+       FROM json_each(?1) AS j WHERE prospects.id = j.value->>'id'`,
+    )
+      .bind(JSON.stringify(judged.slice(at, at + 500)))
+      .run();
   // Visit the promising ones again for anything the new rules look for.
   if (!force)
     await db()
       .update(prospects)
       .set({ checkedAt: null })
-      .where(and(eq(prospects.status, "new"), isNotNull(prospects.audit), inArray(prospects.fit, ["good", "weak"])));
-  const rows = await db().select().from(prospects);
-  for (let at = 0; at < rows.length; at += 500)
-    await env.DB.prepare(
-      `UPDATE prospects SET score = j.value->>'score', fit = j.value->>'fit'
-       FROM json_each(?1) AS j WHERE prospects.id = j.value->>'id'`,
-    )
-      .bind(JSON.stringify(rows.slice(at, at + 500).map((p) => ({ id: p.id, ...assess(p, now) }))))
-      .run();
+      .where(
+        and(
+          eq(prospects.status, "new"),
+          isNotNull(prospects.audit),
+          inArray(prospects.fit, ["good", "weak", "modern"]),
+          gte(prospects.score, BAR - NEAR),
+        ),
+      );
   await writeSetting("scoreRules", RULES);
 }
 
@@ -224,6 +250,28 @@ async function contactPage(page: Page): Promise<string | undefined> {
   return contact?.status === 200 ? contactsIn(contact.html).email : undefined;
 }
 
+/**
+ * How many large photos the front page has. Most say their size in the page's own code. When that leaves the
+ * count short, a few of the ones that say nothing are asked for their first bytes, which hold the size.
+ */
+async function photosOn(page: Page): Promise<Pictures> {
+  const candidates = photoCandidates(page.html, page.url);
+  const known = picturesOf(candidates);
+  if (known.large >= ENOUGH) return known;
+  const silent = candidates.filter((one) => one.width === undefined).slice(0, 8);
+  const widths = await Promise.all(
+    silent.map(async (one) => {
+      try {
+        const { status, bytes } = await fetchPublic(publicUrl(one.url), "image/*", 65_536);
+        return status === 200 ? widthOf(bytes) : undefined;
+      } catch {
+        return undefined;
+      }
+    }),
+  );
+  return { large: known.large + widths.filter((width) => (width ?? 0) >= LARGE).length, seen: known.seen };
+}
+
 /** Opens a lead's website and grades it. */
 export async function audit(id: string): Promise<void> {
   const p = await getProspect(id);
@@ -249,10 +297,14 @@ export async function audit(id: string): Promise<void> {
   const result = judge(page, p.kind, new Date(), p);
   const contacts = contactsIn(page.html);
   let graded: AuditResult = result;
-  if (result.loads) {
-    // Only ask the registry about websites old enough to matter. The rest are set aside whatever it says.
-    const since = datedFrom(graded) >= 4 ? await addressSince(p.host) : undefined;
-    graded = { ...graded, signals: { ...signalsOf(page), ...(since ? { since } : {}) } };
+  if (result.loads && !result.parked) {
+    const signals = signalsOf(page);
+    graded = { ...graded, signals };
+    // The two lookups cost a request each, so only for a lead that could end up worth writing to.
+    if (assess({ ...p, audit: graded }).score >= BAR - NEAR) {
+      const [since, photos] = await Promise.all([addressSince(p.host), photosOn(page)]);
+      graded = { ...graded, photos, signals: { ...signals, ...(since ? { since } : {}) } };
+    }
   }
   const lead = {
     ...p,
@@ -279,7 +331,10 @@ const waiting = () =>
     isNull(prospects.checkedAt),
     eq(prospects.status, "new"),
     // Near misses that were graded before are worth a second look when the rules learn something new.
-    or(inArray(prospects.fit, ["good", "unsure"]), and(eq(prospects.fit, "weak"), isNotNull(prospects.audit))),
+    or(
+      inArray(prospects.fit, ["good", "unsure"]),
+      and(inArray(prospects.fit, ["weak", "modern"]), isNotNull(prospects.audit)),
+    ),
   );
 export async function waitingForCheck(): Promise<number> {
   const [row] = await db()

@@ -7,11 +7,14 @@ import { dashUrl, inward, outward, siteOf } from "./hosts.ts";
 import { intakeNote, pictureType, readIntake, webAddress } from "./intake.ts";
 import { csvLine, irsReader } from "./irs.ts";
 import { asksToStop, footer, mailTemplates, nextStep, plainDraft, slugOf } from "./outreach.ts";
+import { photoCandidates, picturesOf, widthOf } from "./photos.ts";
 import { BUSINESS, categoryFor, type Place, plainName, sift } from "./places.ts";
 import { dueToday, eachMonth, savedEachMonth, slugFrom, slugProblem, standard, termsOf } from "./plans.ts";
 import { canDecline, ROAD, stageOf, stepsDone } from "./portal.ts";
 import { assess, isQuiet, type Scorable, score } from "./score.ts";
 import { hostingNow, registeredIn, registryUrl, signalsOf } from "./signals.ts";
+import { areaCredit, townNamed, townsFrom, townsNear } from "./towns.ts";
+import { tradeOf } from "./trades.ts";
 
 const now = new Date("2026-12-17T12:00:00");
 const page = (html: string, over = {}) => ({ url: "https://example.org/", status: 200, ms: 300, html, ...over });
@@ -119,15 +122,23 @@ describe("score", () => {
     audit: { ...judge(page(OLD, { url: "http://example.org/" }), "business", now) },
   };
   const charity: Scorable = { ...business, kind: "charity", category: null, ntee: "O50", filedThrough: 202512 };
-  const old = (signals: object): Scorable => ({ ...business, audit: { ...business.audit!, signals } });
+  // Listed as open by fewer sources, so a stale site can mean they have closed.
+  const old = (signals: object): Scorable => ({
+    ...business,
+    confidence: 0.8,
+    audit: { ...business.audit!, signals },
+  });
   test("an established business with a very old site is the best lead", () => {
     const best = assess(business, now);
     expect(best.fit).toBe("good");
-    expect(best.score).toBeGreaterThan(90);
+    expect(best.score).toBeGreaterThan(88);
     const none = assess({ ...business, websiteStatus: "none", audit: null }, now);
-    const modern = assess({ ...business, audit: judge(page(good), "business", now) }, now);
+    const modern_audit = judge(page(good), "business", now);
+    const modern = assess({ ...business, audit: modern_audit }, now);
     expect(best.score).toBeGreaterThan(none.score);
-    expect(modern.fit).not.toBe("good");
+    // A recent site scores lower, but a builder with one is still worth writing to.
+    expect(modern.score).toBeLessThan(best.score - 8);
+    expect(assess({ ...business, category: "Shops", audit: modern_audit }, now).fit).not.toBe("good");
   });
   test("tiny, huge, parked and dead are set aside, unless someone introduced them", () => {
     const tiny = { ...business.audit!, size: { is: "tiny" as const, signs: [] } };
@@ -144,7 +155,8 @@ describe("score", () => {
       audit: { ...business.audit!, gap: 3, dated: { points: 4, signs: [] }, size: { is: "small", signs: [] } },
     };
     const extra: Scorable = { ...plain, audit: { ...plain.audit!, signals: { spends: ["Google Ads"], since: 1999 } } };
-    expect(score(extra, now).total).toBe(score(plain, now).total + 11);
+    // Six for the ads, three for the address, and four on the established part for the years.
+    expect(score(extra, now).total).toBe(score(plain, now).total + 13);
     expect(score(plain, now).extras).toEqual([]);
     expect(score({ ...extra, audit: { ...business.audit!, signals: extra.audit!.signals! } }, now).total).toBeLessThan(
       101,
@@ -157,16 +169,47 @@ describe("score", () => {
     expect(isQuiet(old({ life: "Mentions 2026" }), now)).toBe(false);
     expect(isQuiet(old({}), now)).toBe(false);
     expect(assess(old({ lastYear: 2012 }), now).fit).toBe("quiet");
+    // An established business that several sources list as open is not quiet: its stale site is the opening.
+    expect(isQuiet({ ...old({ lastYear: 2012 }), confidence: 0.95 }, now)).toBe(false);
   });
-  test("chains, referral trades, free addresses and quiet sites are set aside", () => {
+  test("the line of work leads: builders, trades, law and real estate first", () => {
+    const of = (name: string, category: string, leaf?: string) => tradeOf({ name, category, leaf }).key;
+    expect(of("Paris Construction Service", "Home and trades")).toBe("construction");
+    expect(of("Cyclone Air Systems", "Home and trades", "hvac_service")).toBe("trades");
+    expect(of("Val Betti Plumbing", "Home and trades")).toBe("trades");
+    expect(of("Law Offices Of Kathleen Siemont", "Legal and finance")).toBe("law");
+    expect(of("Evergreen Lawn Care", "Home and trades")).not.toBe("law");
+    expect(of("Kelly Baldwin", "Property and building", "real_estate_agent")).toBe("realestate");
+    expect(of("Dakin & Dakin Commercial Real Estate Services", "Property and building")).toBe("realestate");
+    expect(of("Sycamore Square Shopping Center", "Property and building")).toBe("rentals");
+    expect(of("Builders Supply Outlet", "Home and trades")).toBe("group:home-and-trades");
+    expect(of("Joe's Diner", "Food and drink")).toBe("group:food-and-drink");
+    expect(tradeOf({ name: "Acme Roofing", category: "Home and trades" }).points).toBeGreaterThan(
+      tradeOf({ name: "Acme Gifts", category: "Shops" }).points + 10,
+    );
+    // An ordinary shop has to be stronger than a builder to be shown.
+    const fair = { ...business.audit!, gap: 6, dated: { points: 6, signs: [] } };
+    const listed: Scorable = { ...business, placeId: "1", ein: null, audit: fair };
+    expect(assess({ ...listed, name: "Acme Roofing" }, now).fit).toBe("good");
+    expect(assess({ ...listed, name: "Acme Gifts", category: "Shops" }, now).fit).toBe("weak");
+  });
+  test("a larger local firm is welcome, and a well-off town, reviews and photos add a little", () => {
+    const big: Scorable = { ...business, placeId: "1", ein: null };
+    const large = { ...big, audit: { ...big.audit!, size: { is: "established" as const, signs: ["40 people"] } } };
+    expect(assess(large, now).fit).toBe("good");
+    const plain = score(big, now).total;
+    expect(score({ ...big, areaIncome: 232_000 }, now).total).toBe(plain + 4);
+    expect(score({ ...big, areaIncome: 90_000 }, now).total).toBe(plain);
+    expect(score({ ...big, audit: { ...big.audit!, photos: { large: 9, seen: 14 } } }, now).total).toBe(plain + 3);
+    expect(score({ ...big, audit: { ...big.audit!, signals: { reviews: 240 } } }, now).total).toBe(plain + 4);
+  });
+  test("chains, free addresses and quiet sites are set aside", () => {
     const found: Scorable = { ...business, placeId: "1", ein: null };
     const withAudit = (audit: Partial<NonNullable<Scorable["audit"]>>): Scorable => ({
       ...found,
       audit: { ...found.audit!, ...audit },
     });
     expect(assess(withAudit({ signals: { network: "Offers franchises" } }), now).fit).toBe("large");
-    expect(assess({ ...found, category: "Industry and supply" }, now).fit).toBe("referral");
-    expect(assess({ ...found, category: "Faith and community" }, now).fit).toBe("referral");
     expect(assess(withAudit({ url: "https://joes-pools.homestead.com/" }), now).fit).toBe("small");
     expect(assess({ ...old({ lastYear: 2012 }), placeId: "1", ein: null }, now).fit).toBe("quiet");
     // Someone you added yourself is never hidden, whatever their trade.
@@ -193,6 +236,63 @@ describe("score", () => {
         expect(parts.reduce((sum, part) => sum + part.of, 0)).toBe(100);
         for (const part of parts) expect(part.points).toBeLessThanOrEqual(part.of);
       }
+  });
+});
+
+describe("photos on a page", () => {
+  test("counts each photo once, at the largest size the page admits to", () => {
+    const html = `
+      <img src="/logo.png" width="300">
+      <img src="/wp-content/uploads/kitchen-300x200.jpg" srcset="/wp-content/uploads/kitchen-300x200.jpg 300w, /wp-content/uploads/kitchen-1024x683.jpg 1024w">
+      <img src="https://static.wixstatic.com/media/abc.jpg/v1/fill/w_1200,h_800/abc.jpg">
+      <img src="/thumb.jpg" width="120">
+      <img data-src="/team.jpg">
+      <div style="background-image: url('/hero.jpg?w=1920')"></div>
+      <a href="/gallery/deck.jpg">Deck</a>`;
+    const found = photoCandidates(html, "https://example.com/");
+    expect(found.map((one) => one.width)).toEqual([1024, 1200, undefined, 1920, undefined]);
+    expect(picturesOf(found)).toEqual({ large: 3, seen: 5 });
+  });
+  test("reads a picture's width from its first bytes", () => {
+    const png = new Uint8Array(24);
+    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x06, 0x40]);
+    expect(widthOf(png)).toBe(1600);
+    const jpeg = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8, 0x03, 0x20, 0x04, 0xb0, 3, 0, 0,
+    ]);
+    expect(widthOf(jpeg)).toBe(1200);
+    expect(widthOf(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]))).toBeUndefined();
+  });
+});
+
+describe("towns", () => {
+  const gazetteer = [
+    "USPS\tGEOID\tANSICODE\tNAME\tLSAD\tFUNCSTAT\tALAND\tAWATER\tALAND_SQMI\tAWATER_SQMI\tINTPTLAT\tINTPTLONG   ",
+    "CA\t0605290\t1\tBenicia city\t25\tA\t1\t1\t1\t1\t38.0731\t-122.1586   ",
+    "CA\t0681666\t1\tVallejo city\t25\tA\t1\t1\t1\t1\t38.1133\t-122.2358   ",
+    "CA\t0617988\t1\tDanville town\t43\tA\t1\t1\t1\t1\t37.8121\t-121.9698   ",
+    "CA\t0600001\t1\tTinyville CDP\t57\tS\t1\t1\t1\t1\t38.0800\t-122.1600   ",
+  ].join("\n");
+  const survey = {
+    data: {
+      "16000US0605290": { B19013: { estimate: { B19013001: 121204 } }, B01003: { estimate: { B01003001: 26749 } } },
+      "16000US0681666": { B19013: { estimate: { B19013001: 90171 } }, B01003: { estimate: { B01003001: 124268 } } },
+      "16000US0617988": { B19013: { estimate: { B19013001: 232216 } }, B01003: { estimate: { B01003001: 43401 } } },
+      "16000US0600001": { B19013: { estimate: { B19013001: -666666666 } }, B01003: { estimate: { B01003001: 300 } } },
+    },
+  };
+  const towns = townsFrom(gazetteer, survey);
+  test("joins where a town is with what its households earn", () => {
+    expect(townNamed(towns, "benicia")).toMatchObject({ name: "Benicia", income: 121204, people: 26749 });
+    expect(townNamed(towns, "Tinyville")?.income).toBeUndefined();
+    expect(townsFrom(gazetteer, null).map((one) => one.name)).toContain("Danville");
+  });
+  test("finds the towns around one, nearest first, leaving out the very small", () => {
+    expect(townsNear(towns, "Benicia", 10).map((one) => one.name)).toEqual(["Benicia", "Vallejo"]);
+    expect(townsNear(towns, "Benicia", 30).map((one) => one.name)).toEqual(["Benicia", "Vallejo", "Danville"]);
+    expect(townsNear(towns, "Nowhere", 30)).toEqual([]);
+    expect(areaCredit(232216)?.points).toBe(4);
+    expect(areaCredit(90171)).toBeUndefined();
   });
 });
 

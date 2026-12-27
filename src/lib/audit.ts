@@ -1,3 +1,4 @@
+import { photoCandidates, type Pictures, picturesOf } from "./photos.ts";
 import type { Signals } from "./signals.ts";
 
 /** Checks a website the way a visitor meets it. Plain rules only: no AI, no cost, same answer every time. */
@@ -24,6 +25,8 @@ export interface AuditResult {
   readonly dated?: { readonly points: number; readonly signs: readonly string[] };
   readonly size?: { readonly is: Size; readonly signs: readonly string[] };
   readonly signals?: Signals;
+  /** How many large photos the front page has, as far as could be told. */
+  readonly photos?: Pictures;
 }
 
 export const MAX_GAP = 35;
@@ -320,6 +323,7 @@ export function judge(page: Page, kind: string, now = new Date(), known: Known =
     checks,
     gap: Math.min(gap, MAX_GAP - 4),
     dated: datedness(html, now),
+    photos: picturesOf(photoCandidates(html, page.url)),
     // Pages drawn by a script say too little here to judge a size from.
     ...(text.length >= 200 ? { size: sizeOf(html, known, now) } : {}),
   };

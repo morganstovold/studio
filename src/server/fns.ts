@@ -1014,9 +1014,9 @@ const filters = z.object({
   maxRevenue: z.number().nullable().default(null),
   website: z.enum(["any", "dated", "none", "unknown"]).default("any"),
   /** best = worth a look: graded well, or not graded yet. */
-  fit: z
-    .enum(["best", "weak", "unsure", "modern", "none", "small", "large", "gone", "referral", "quiet", "any"])
-    .default("best"),
+  fit: z.enum(["best", "weak", "unsure", "modern", "none", "small", "large", "gone", "quiet", "any"]).default("best"),
+  /** Lines of work, by their keys in lib/trades.ts. */
+  trades: z.array(z.string().max(40)).default([]),
   kind: z.enum(["any", "charity", "business"]).default("any"),
   /** How big the organization looks from its own website. */
   size: z.enum(["any", "small", "established", "large"]).default("any"),
@@ -1040,6 +1040,7 @@ function leadsWhere(f: LeadFilters) {
     f.categories.length
       ? or(inArray(sql`upper(substr(${p.ntee}, 1, 1))`, f.categories), inArray(p.category, f.categories))
       : undefined,
+    f.trades.length ? inArray(p.trade, f.trades) : undefined,
     f.minRevenue !== null ? gte(p.revenue, f.minRevenue) : undefined,
     f.maxRevenue !== null ? lte(p.revenue, f.maxRevenue) : undefined,
     f.website === "none" ? eq(p.websiteStatus, "none") : undefined,
@@ -1137,6 +1138,12 @@ export const findBusinesses = createServerFn({ method: "POST" })
     await remember(data.state, [city]);
     return out;
   });
+
+/** The towns around one, with how far, how many people and what a household there earns. */
+export const townsNear = createServerFn({ method: "GET" })
+  .middleware([owner])
+  .validator(area.extend({ city: cityName, miles: z.number().min(1).max(60) }))
+  .handler(({ data }) => places.nearby(titleCase(data.city), data.state, data.miles));
 
 /** Whether websites are being graded, how many are left, and how many the run started with. */
 export const gradingStatus = createServerFn({ method: "GET" })

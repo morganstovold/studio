@@ -473,6 +473,12 @@ export const prospects = sqliteTable(
     state: text(),
     /** What a business does. Charities from the IRS use its code instead. */
     category: text(),
+    /** The place list's own, finer label for what the business does, such as roofing_service. */
+    leaf: text(),
+    /** The line of work the lead is filed under. See lib/trades.ts. */
+    trade: text(),
+    /** What a typical household in their town earns in a year, from the Census Bureau's survey. */
+    areaIncome: integer(),
     /** Its id in the Overture Maps list of places. */
     placeId: text().unique(),
     /** The website without www. One website is one lead. */

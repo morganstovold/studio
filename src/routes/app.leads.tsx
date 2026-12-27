@@ -33,6 +33,7 @@ import { compactDollars, hostOf } from "~/lib/format.ts";
 import { BUSINESS_CATEGORIES } from "~/lib/places.ts";
 import { COMPANY_KIND } from "~/lib/plans.ts";
 import { CATEGORIES, categoryOf, FIT, SIZE_LABEL, sizeFrom, websiteLook } from "~/lib/score.ts";
+import { tradeLabel, TRADES } from "~/lib/trades.ts";
 import {
   addProspect,
   auditProspect,
@@ -43,6 +44,7 @@ import {
   type LeadFilters,
   listProspects,
   queueProspects,
+  townsNear,
 } from "~/server/fns.ts";
 
 export const Route = createFileRoute("/app/leads")({ component: LeadsPage });
@@ -58,6 +60,7 @@ const NONE: LeadFilters = {
   text: "",
   cities: [],
   categories: [],
+  trades: [],
   minRevenue: null,
   maxRevenue: null,
   website: "any",
@@ -130,7 +133,7 @@ function LeadsPage() {
     void list.refetch();
   };
   const checkable = d?.rows.filter((r) => selected.has(r.id) && r.website).map((r) => r.id) ?? [];
-  const toggle = (key: "cities" | "categories", value: string) =>
+  const toggle = (key: "cities" | "categories" | "trades", value: string) =>
     change({ [key]: f[key].includes(value) ? f[key].filter((v) => v !== value) : [...f[key], value] });
   const hidden = Object.entries(d?.hidden ?? {}).reduce((sum, [fit, n]) => sum + (fit === "good" ? 0 : n), 0);
   const filtered = JSON.stringify({ ...f, page: 0, status: "new" }) !== JSON.stringify(NONE);
@@ -159,8 +162,8 @@ function LeadsPage() {
             </Button>
           }
         >
-          Studio looks up every independent business in your cities, leaves out the ones too small or too big to be
-          clients, and grades their websites. The ones that most need a new site come first.
+          Studio looks up every independent business in your cities, leaves out chains and the ones too small to be
+          clients, and grades their websites. Established builders, trades, law firms and real estate come first.
         </Empty>
       ) : (
         <div className="flex min-h-0 flex-1">
@@ -173,6 +176,14 @@ function LeadsPage() {
                 options={d.cities.map((c) => [c, c])}
                 onToggle={(v) => toggle("cities", v)}
               />
+              {f.kind !== "charity" && (
+                <FilterMenu
+                  label="Line of work"
+                  values={f.trades}
+                  options={TRADES.map((one) => [one.key, one.label])}
+                  onToggle={(v) => toggle("trades", v)}
+                />
+              )}
               <FilterMenu
                 label="Category"
                 values={f.categories}
@@ -218,7 +229,7 @@ function LeadsPage() {
                 value={f.kind}
                 none="any"
                 options={KIND}
-                onPick={(kind) => change({ kind, categories: [], minRevenue: null, maxRevenue: null })}
+                onPick={(kind) => change({ kind, categories: [], trades: [], minRevenue: null, maxRevenue: null })}
               />
               <OneOf label="Size" value={f.size} none="any" options={SIZES} onPick={(size) => change({ size })} />
               <OneOf
@@ -253,7 +264,7 @@ function LeadsPage() {
                 <table className="w-full min-w-[760px] border-separate border-spacing-0 text-sm">
                   <thead>
                     <tr className="text-left text-muted">
-                      {["Organization", "Score", "Website", "Size", "Category", "City"].map((label, at) => (
+                      {["Organization", "Score", "Website", "Size", "Line of work", "City"].map((label, at) => (
                         <th
                           key={label}
                           className={cx(
@@ -324,7 +335,9 @@ function LeadsPage() {
                           <td className={cell}>
                             {r.revenue ? compactDollars(r.revenue) : size ? SIZE_LABEL[size] : <None />}
                           </td>
-                          <td className={cx(cell, "whitespace-nowrap")}>{categoryOf(r) ?? <None />}</td>
+                          <td className={cx(cell, "whitespace-nowrap")}>
+                            {tradeLabel(r.trade) ?? categoryOf(r) ?? <None />}
+                          </td>
                           <td className={cell}>{r.city ?? <None />}</td>
                         </tr>
                       );
@@ -565,6 +578,7 @@ function FindModal({ state, cities, onClose }: { state: string; cities: readonly
   const [withoutWebsite, setWithoutWebsite] = useState(false);
   const [step, setStep] = useState("");
   const [problems, setProblems] = useState<string[]>([]);
+  const [miles, setMiles] = useState("10");
   const names = [
     ...new Set(
       text
@@ -604,6 +618,22 @@ function FindModal({ state, cities, onClose }: { state: string; cities: readonly
     },
     { after: (clean) => clean && onClose() },
   );
+  const widen = useAct(async () => {
+    const have = new Set(names.map((c) => c.toUpperCase()));
+    const more: string[] = [];
+    for (const city of names) {
+      const near = await townsNear({ data: { state: st, city, miles: Number(miles) } });
+      for (const town of near)
+        if (!have.has(town.name.toUpperCase())) {
+          have.add(town.name.toUpperCase());
+          more.push(town.name);
+        }
+    }
+    setText([...names, ...more].join("\n"));
+    toast(
+      more.length ? `${more.length} nearby ${more.length === 1 ? "town" : "towns"} added` : "No more towns that near",
+    );
+  });
   return (
     <Modal
       open
@@ -627,7 +657,7 @@ function FindModal({ state, cities, onClose }: { state: string; cities: readonly
         <Segmented label="What to look for" value={kind} onPick={setKind} options={FIND} />
         <p className="text-sm leading-relaxed text-muted">
           {kind === "business"
-            ? "Every independent business with its own website, from the open Overture Maps list. Chains, franchises and public places are left out. Then each website is graded for age and for how big the business looks."
+            ? "Every independent business with its own website, from the open Overture Maps list. Chains, franchises and public places are left out. Then each website is visited, and each business is scored on its line of work, how established it looks, and how much better its site could be."
             : "Public charities from the IRS list that report at least $250,000 a year. Their websites are not on that list, so search for businesses in the same cities too, which fills many of them in."}
         </p>
         <Field label="State">
@@ -636,6 +666,29 @@ function FindModal({ state, cities, onClose }: { state: string; cities: readonly
         <Field label="Cities" hint="One on each line. Searching again adds new ones and keeps everything you have.">
           <Textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} />
         </Field>
+        {kind === "business" && (
+          <div>
+            <p className="mb-1.5 text-sm font-medium">Look wider</p>
+            <div className="flex items-center gap-2">
+              <Pick
+                label="How far"
+                value={miles}
+                options={[5, 10, 15, 25, 40].map((n) => ({ value: String(n), label: `Within ${n} miles` }))}
+                onPick={setMiles}
+              />
+              <Button
+                busy={widen.isPending}
+                disabled={names.length === 0 || st.trim().length !== 2 || run.isPending}
+                onClick={() => widen.mutate(undefined)}
+              >
+                Add nearby towns
+              </Button>
+            </div>
+            <p className="mt-1.5 text-sm text-muted">
+              Adds every town of 5,000 people or more around the cities above, nearest first.
+            </p>
+          </div>
+        )}
         {st.trim().toUpperCase() === "CA" && (
           <div>
             <p className="mb-1.5 text-sm font-medium">Search wealthier towns instead</p>

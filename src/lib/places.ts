@@ -22,7 +22,7 @@ export const BUSINESS_CATEGORIES = Object.keys(BUSINESS);
 
 /** Public bodies, national services, places with nobody to sell to, and other web studios. */
 const NOT_CLIENTS =
-  /^(atm|bank.*|credit_union|fueling_station|gas_station|convenience_store|money_transfer.*|post_office|package_locker|rental_kiosk|elementary_school|middle_school|high_school|school|college_university|education_office|library|web_designer|marketing_agency|advertising_agency|software_development|information_technology_company|telecommunications_service|real_estate_agent|apartment|military_site|government_office|town_hall|police.*|fire_department|public_utility|electric_utility_provider|train_station|bus_station|park|playground|beach|hiking_trail|memorial_site|mobile_home_park|shopping_mall|fast_food_restaurant|vending_machine|parking|ev_charging_station|labor_union|political_organization|public_health_clinic)$/;
+  /^(atm|bank.*|credit_union|fueling_station|gas_station|convenience_store|money_transfer.*|post_office|package_locker|rental_kiosk|elementary_school|middle_school|high_school|school|college_university|education_office|library|web_designer|marketing_agency|advertising_agency|software_development|information_technology_company|telecommunications_service|apartment|military_site|government_office|town_hall|police.*|fire_department|public_utility|electric_utility_provider|train_station|bus_station|park|playground|beach|hiking_trail|memorial_site|mobile_home_park|shopping_mall|fast_food_restaurant|vending_machine|parking|ev_charging_station|labor_union|political_organization|public_health_clinic)$/;
 const NOT_CLIENT_GROUPS =
   /^(geographic_entities|park|historic_site|public_utility|government_office|public_safety_service|military_site|fueling_station|convenience_store|warehouse_club_store|discount_store|shopping_mall|telecommunications_service|recreational_trail_or_path|memorial_site|education_office|library|stadium_arena)$/;
 
@@ -156,6 +156,8 @@ export interface FoundPlace {
   readonly name: string;
   readonly kind: "charity" | "business";
   readonly category: string;
+  /** The list's own, finer label for what the business does. */
+  readonly leaf: string;
   readonly solo: boolean;
   readonly website: string | null;
   readonly host: string | null;
@@ -229,6 +231,7 @@ export function sift(rows: readonly Place[], city: string, state: string, withou
         ? "charity"
         : "business",
       category,
+      leaf,
       solo: OFTEN_ONE_PERSON.test(leaf),
       // The front page, whatever page the list happens to point at.
       website: host ? new URL(/^https?:/i.test(site!) ? site! : `https://${site}`).origin : null,

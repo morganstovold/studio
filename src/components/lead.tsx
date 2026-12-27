@@ -2,9 +2,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleX, ExternalLink, Globe, Plus, RotateCcw, ScanSearch, ThumbsDown } from "lucide-react";
 
 import { hostOf } from "~/lib/format.ts";
+import { ENOUGH } from "~/lib/photos.ts";
 import { categoryOf, FIT, isQuiet, score, SIZE_LABEL, sizeFrom, websiteLook } from "~/lib/score.ts";
 import { hostingNow } from "~/lib/signals.ts";
 import { addressOf } from "~/lib/slugs.ts";
+import { tradeLabel } from "~/lib/trades.ts";
 import { auditProspect, queueProspects, type listProspects, updateProspect } from "~/server/fns.ts";
 
 import { Button, ButtonLink, cx, Editable, Tag, useAct } from "./ui.tsx";
@@ -214,12 +216,49 @@ export function LeadFacts({
       <section className={inCompany ? "hidden" : undefined}>
         <h3 className="mb-2 text-sm font-semibold">On file</h3>
         <dl className="grid grid-cols-[7rem_1fr] gap-x-2 gap-y-1.5 text-sm">
-          <dt className="text-muted">Category</dt>
-          <dd>{categoryOf(lead) ? <Tag>{categoryOf(lead)}</Tag> : "Unknown"}</dd>
+          <dt className="text-muted">Line of work</dt>
+          <dd>
+            {(tradeLabel(lead.trade) ?? categoryOf(lead)) ? (
+              <Tag>{tradeLabel(lead.trade) ?? categoryOf(lead)}</Tag>
+            ) : (
+              "Unknown"
+            )}
+          </dd>
           {size && (
             <>
               <dt className="text-muted">Size</dt>
               <dd>{SIZE_LABEL[size]}</dd>
+            </>
+          )}
+          {lead.audit?.photos && (
+            <>
+              <dt className="text-muted">Photos</dt>
+              <dd>
+                {lead.audit.photos.large >= ENOUGH
+                  ? `${lead.audit.photos.large} large ones, enough to design with`
+                  : `${lead.audit.photos.large} large of ${lead.audit.photos.seen} seen. A shoot would help`}
+              </dd>
+            </>
+          )}
+          {lead.audit?.signals?.reviews && (
+            <>
+              <dt className="text-muted">Reviews</dt>
+              <dd>{lead.audit.signals.reviews.toLocaleString("en-US")} counted on their site</dd>
+            </>
+          )}
+          {lead.audit?.signals?.licence && (
+            <>
+              <dt className="text-muted">Licence</dt>
+              <dd>
+                #{lead.audit.signals.licence.number}
+                {lead.audit.signals.licence.about && `, issued around ${lead.audit.signals.licence.about}`}
+              </dd>
+            </>
+          )}
+          {lead.areaIncome && (
+            <>
+              <dt className="text-muted">Their town</dt>
+              <dd>About ${(Math.round(lead.areaIncome / 1000) * 1000).toLocaleString("en-US")} a household</dd>
             </>
           )}
           {lead.audit?.signals?.madeBy && (

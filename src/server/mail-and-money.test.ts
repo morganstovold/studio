@@ -348,6 +348,7 @@ const place = (placeId: string, name: string, host: string) => ({
   name,
   kind: "business" as const,
   category: "Home and trades",
+  leaf: "plumbing",
   placeId,
   website: `https://${host}`,
   host,

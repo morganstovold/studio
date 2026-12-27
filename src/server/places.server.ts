@@ -6,6 +6,7 @@ import { asyncBufferFromUrl, parquetMetadataAsync, parquetReadObjects } from "hy
 import { prospects } from "../db/schema.ts";
 import { type Place, plainName, sift } from "../lib/places.ts";
 import { assess } from "../lib/score.ts";
+import { gazetteerUrl, STATE_NUMBER, surveyUrl, type Town, townNamed, townsFrom, townsNear } from "../lib/towns.ts";
 import { db, Problem, readSetting, writeSetting } from "./core.server.ts";
 
 /** West, south, east, north. */
@@ -137,15 +138,87 @@ async function placesIn(box: Box): Promise<Place[]> {
   return found;
 }
 
+/**
+ * Every town of a state, with where it is and what a household there earns. Two public lists, read once a year
+ * and kept. Never needed: when they cannot be read, searching goes on without them.
+ */
+export async function townsOf(state: string): Promise<Town[]> {
+  const st = state.toUpperCase();
+  const number = STATE_NUMBER[st];
+  if (!number) return [];
+  const key = `towns:${st}`;
+  const saved = await readSetting<{ at: number; towns: Town[] }>(key);
+  if (saved && Date.now() - saved.at < 365 * 86_400_000) return saved.towns;
+  try {
+    const list = await fetch(gazetteerUrl(number), { headers, signal: AbortSignal.timeout(30_000) });
+    if (!list.ok) throw new Error(`gazetteer ${list.status}`);
+    // The survey figures are the part that can be missing. The towns alone still allow a search by distance.
+    const survey = await fetch(surveyUrl(number), { headers, signal: AbortSignal.timeout(30_000) })
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null);
+    const towns = townsFrom(await list.text(), survey);
+    if (towns.length === 0) throw new Error("no towns");
+    // Without the figures, ask again tomorrow instead of in a year.
+    const at = towns.some((one) => one.income) ? Date.now() : Date.now() - 364 * 86_400_000;
+    await writeSetting(key, { at, towns });
+    return towns;
+  } catch (error) {
+    console.error("town list", error);
+    return saved?.towns ?? [];
+  }
+}
+
+/** The towns around one, for searching a wider area. */
+export async function nearby(city: string, state: string, miles: number) {
+  const towns = await townsOf(state);
+  if (towns.length === 0) throw new Problem("The list of towns is not answering. Try again in a few minutes.");
+  const near = townsNear(towns, city, miles);
+  if (near.length === 0) throw new Problem(`There is no ${city} in ${state.toUpperCase()}. Check the spelling.`);
+  return near.map(({ name, miles: away, people, income }) => ({
+    name,
+    miles: Math.round(away),
+    people: people ?? null,
+    income: income ?? null,
+  }));
+}
+
 /** Adds the independent businesses of one city. Ones already here are left alone. */
 export async function findBusinesses(city: string, state: string, withoutWebsite: boolean) {
   if (!/^[A-Za-z]{2}$/.test(state)) throw new Problem("Use a two-letter state, such as CA.");
-  const { keep, skipped } = sift(await placesIn(roomy(await boxOf(city, state))), city, state, withoutWebsite);
-  return { ...(await addPlaces(keep, city, state)), skipped };
+  const box = roomy(await boxOf(city, state));
+  const [rows, towns] = await Promise.all([placesIn(box), townsOf(state)]);
+  const { keep, skipped } = sift(rows, city, state, withoutWebsite);
+  const income = townNamed(towns, city)?.income ?? null;
+  return { ...(await addPlaces(keep, city, state, income)), skipped };
 }
 
-export async function addPlaces(keep: ReturnType<typeof sift>["keep"], city: string, state: string) {
+export async function addPlaces(
+  keep: ReturnType<typeof sift>["keep"],
+  city: string,
+  state: string,
+  areaIncome: number | null = null,
+) {
   const d = db();
+  const now = new Date();
+
+  // Leads found before the list's finer labels were kept get theirs now, and are judged again with it.
+  const labels = keep.map((p) => ({ placeId: p.placeId, leaf: p.leaf }));
+  for (let at = 0; at < labels.length; at += 500)
+    await env.DB.prepare(
+      `UPDATE prospects SET leaf = j.value->>'leaf'
+       FROM json_each(?1) AS j WHERE prospects.placeId = j.value->>'placeId' AND prospects.leaf IS NULL`,
+    )
+      .bind(JSON.stringify(labels.slice(at, at + 500)))
+      .run();
+  const here = await d.select().from(prospects).where(eq(prospects.city, city));
+  const judged = here.map((p) => ({ id: p.id, ...assess({ ...p, areaIncome }, now) }));
+  for (let at = 0; at < judged.length; at += 500)
+    await env.DB.prepare(
+      `UPDATE prospects SET score = j.value->>'score', fit = j.value->>'fit', trade = j.value->>'trade', areaIncome = ?2
+       FROM json_each(?1) AS j WHERE prospects.id = j.value->>'id'`,
+    )
+      .bind(JSON.stringify(judged.slice(at, at + 500)), areaIncome)
+      .run();
 
   // Charities from the IRS list come without a website. When this list knows it, fill it in instead of adding a twin.
   const bare = await d
@@ -182,6 +255,7 @@ export async function addPlaces(keep: ReturnType<typeof sift>["keep"], city: str
     }
     const lead = {
       ...p,
+      areaIncome,
       websiteStatus: p.website ? "found" : "none",
       ntee: null,
       revenue: null,
@@ -190,13 +264,14 @@ export async function addPlaces(keep: ReturnType<typeof sift>["keep"], city: str
       introducedBy: null,
       audit: null,
     };
-    rows.push({ ...lead, solo: p.solo ? 1 : 0, id: crypto.randomUUID(), ...assess(lead) });
+    rows.push({ ...lead, solo: p.solo ? 1 : 0, id: crypto.randomUUID(), ...assess(lead, now) });
   }
   let added = 0;
   for (let at = 0; at < rows.length; at += 300) {
     const result = await env.DB.prepare(
-      `INSERT INTO prospects (id, workspaceId, name, kind, address, city, state, category, placeId, website, host, websiteStatus, email, phone, confidence, places, solo, fit, score, status, touches, createdAt)
-       SELECT j.value->>'id', 'main', j.value->>'name', j.value->>'kind', j.value->>'address', j.value->>'city', ?3, j.value->>'category', j.value->>'placeId',
+      `INSERT INTO prospects (id, workspaceId, name, kind, address, city, state, category, leaf, trade, areaIncome, placeId, website, host, websiteStatus, email, phone, confidence, places, solo, fit, score, status, touches, createdAt)
+       SELECT j.value->>'id', 'main', j.value->>'name', j.value->>'kind', j.value->>'address', j.value->>'city', ?3, j.value->>'category', j.value->>'leaf',
+              j.value->>'trade', j.value->>'areaIncome', j.value->>'placeId',
               j.value->>'website', j.value->>'host', j.value->>'websiteStatus', j.value->>'email', j.value->>'phone', j.value->>'confidence', j.value->>'places',
               j.value->>'solo', j.value->>'fit', j.value->>'score', 'new', 0, ?2
        FROM json_each(?1) AS j WHERE true
