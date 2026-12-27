@@ -4,6 +4,7 @@ import { CircleDollarSign } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { BillTag, quoteTotal } from "~/components/billing.tsx";
+import { Expenses } from "~/components/expenses.tsx";
 import { Top } from "~/components/shell.tsx";
 import { Tax } from "~/components/tax.tsx";
 import { Avatar, Failed, Loading } from "~/components/ui.tsx";
@@ -112,6 +113,7 @@ function MoneyPage() {
                 </li>
               ))}
             </List>
+            <Expenses />
             <Tax />
           </div>
         </div>

@@ -3,7 +3,7 @@ import { Download } from "lucide-react";
 import { useState } from "react";
 
 import { money } from "~/lib/format.ts";
-import { taxCsv } from "~/lib/tax.ts";
+import { taxCsv, type TaxLine } from "~/lib/tax.ts";
 import { getTax } from "~/server/fns.ts";
 
 import { Button, Failed, Segmented, Skeleton } from "./ui.tsx";
@@ -26,8 +26,9 @@ export function Tax() {
   });
   const t = q.data;
   const save = () => {
-    if (!t?.connected) return;
-    const file = new Blob([taxCsv(t.year, t.lines, t.stripe.months)], { type: "text/csv" });
+    if (!t) return;
+    const months = t.connected ? t.stripe.months : [];
+    const file = new Blob([taxCsv(t.year, t.lines, months, t.costs.payees)], { type: "text/csv" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(file);
     link.download = `tax-figures-${t.year}.csv`;
@@ -46,7 +47,7 @@ export function Tax() {
               onPick={(value) => setYear(Number(value))}
               options={[now - 2, now - 1, now].map((one) => ({ value: String(one), label: String(one) }))}
             />
-            <Button icon={<Download />} disabled={!t?.connected} onClick={save}>
+            <Button icon={<Download />} disabled={!t || (!t.connected && t.lines.length === 0)} onClick={save}>
               Download
             </Button>
           </div>
@@ -56,7 +57,7 @@ export function Tax() {
         <div className="rounded-xl px-4 py-3.5 text-sm shadow-card">
           <p className="max-w-prose leading-relaxed text-ink-2">
             The year's figures for your tax return, added up from Stripe: what came in, what went back, what Stripe
-            kept, and how much was clients' advertising money passed on to Google.
+            kept, how much was clients' advertising money passed on to Google, and the costs you recorded above.
           </p>
           <Button className="mt-3" onClick={() => setOpen(true)}>
             Show this year's figures
@@ -67,7 +68,13 @@ export function Tax() {
       ) : !t ? (
         <Skeleton className="h-64 w-full rounded-xl" />
       ) : !t.connected ? (
-        <p className="text-sm text-muted">Stripe is not connected, so there is nothing to add up yet.</p>
+        <>
+          <p className="text-sm text-muted">
+            Stripe is not connected, so what came in cannot be added up yet.
+            {t.lines.length > 0 && " These are the costs you have recorded."}
+          </p>
+          {t.lines.length > 0 && <Lines lines={t.lines} />}
+        </>
       ) : (
         <>
           {!t.live && (
@@ -75,18 +82,7 @@ export function Tax() {
               Stripe is in test mode here, so these are test payments and not real income.
             </p>
           )}
-          <ul className="divide-y divide-line rounded-xl shadow-card">
-            {t.lines.map((line) => (
-              <li key={line.label} className="px-4 py-3 text-sm">
-                <div className="flex items-baseline justify-between gap-4">
-                  <span className="font-medium">{line.label}</span>
-                  <span className="font-medium tabular-nums">{money(line.cents)}</span>
-                </div>
-                {line.where && <p className="mt-0.5 text-xs font-medium text-ink-2">{line.where}</p>}
-                <p className="mt-1 max-w-prose text-xs leading-relaxed text-muted">{line.note}</p>
-              </li>
-            ))}
-          </ul>
+          <Lines lines={t.lines} />
           <dl className="mt-3 grid grid-cols-3 gap-x-4 gap-y-2 rounded-xl px-4 py-3 text-sm shadow-card sm:grid-cols-6">
             {t.stripe.months.map((cents, month) => (
               <div key={MONTHS[month]}>
@@ -99,11 +95,26 @@ export function Tax() {
             {t.stripe.payments} payments in {t.year}. Of the gross, {money(t.ads.received)} was for advertising:{" "}
             {money(t.ads.spent)} spent at Google, {money(t.ads.fees)} your management fees
             {t.ads.returned > 0 ? `, ${money(t.ads.returned)} returned` : ""}. This is a worksheet from Stripe and the
-            ad ledgers, not a tax return: it leaves out your other costs and anything paid outside Stripe, and where
-            each figure goes is the usual place, to confirm with whoever prepares your return.
+            ad ledgers and the costs you recorded, not a tax return: it leaves out anything you did not record, and
+            where each figure goes is the usual place, to confirm with whoever prepares your return.
           </p>
         </>
       )}
     </section>
   );
 }
+
+const Lines = ({ lines }: { lines: readonly TaxLine[] }) => (
+  <ul className="mt-2 divide-y divide-line rounded-xl shadow-card">
+    {lines.map((line) => (
+      <li key={line.label} className="px-4 py-3 text-sm">
+        <div className="flex items-baseline justify-between gap-4">
+          <span className="font-medium">{line.label}</span>
+          <span className="font-medium tabular-nums">{money(line.cents)}</span>
+        </div>
+        {line.where && <p className="mt-0.5 text-xs font-medium text-ink-2">{line.where}</p>}
+        <p className="mt-1 max-w-prose text-xs leading-relaxed text-muted">{line.note}</p>
+      </li>
+    ))}
+  </ul>
+);

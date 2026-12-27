@@ -854,3 +854,156 @@ export const adDays = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.accountId, t.date] })],
 );
+
+// ── Photography: the photographers you contract, their shoots for clients, and what you pay out ──────────────────
+
+/** How money left your hands. Cash is as recordable as any other way; what matters is that it is written down. */
+export type PayMethod = "cash" | "venmo" | "zelle" | "paypal" | "check" | "card" | "bank" | "other";
+
+/** A photographer you contract. They are not a client and never see Studio. */
+export const photographers = sqliteTable("photographers", {
+  id: id(),
+  workspaceId: workspace(),
+  name: text().notNull(),
+  email: text(),
+  phone: text(),
+  /** Where they work, in a few words: "Benicia and Vallejo". */
+  area: text(),
+  /** Their portfolio or Instagram, to look at before booking. */
+  portfolio: text(),
+  /** trying: not yet proven on a job. trusted: you would send them alone. stopped: no longer used. */
+  standing: text().$type<"trying" | "trusted" | "stopped">().notNull().default("trying"),
+  /** How they like to be paid, and the name or number to pay. */
+  payBy: text().$type<PayMethod>(),
+  payTo: text(),
+  /** What they charge, in their words. The agreed fee of each job is on the shoot. */
+  rates: text(),
+  /** The day they signed your contractor agreement, as 2027-01-14. Empty until they have. */
+  agreedOn: text(),
+  /** The day you received their W-9. Needed before a year's payments to them reach the 1099 threshold. */
+  w9On: text(),
+  notes: text(),
+  createdAt: created(),
+  updatedAt: created(),
+});
+
+export type ShootKind = "site" | "full" | "portraits" | "event" | "other";
+export type ShootStatus = "planned" | "booked" | "shot" | "delivered" | "used" | "cancelled";
+
+/**
+ * One photo shoot for one client. It outlives both the company and the photographer, because what was paid for it
+ * is a business record: removing either leaves the shoot and empties the link.
+ */
+export const shoots = sqliteTable(
+  "shoots",
+  {
+    id: id(),
+    workspaceId: workspace(),
+    companyId: text().references(() => companies.id, { onDelete: "set null" }),
+    photographerId: text().references(() => photographers.id, { onDelete: "set null" }),
+    title: text().notNull(),
+    kind: text().$type<ShootKind>().notNull().default("site"),
+    status: text().$type<ShootStatus>().notNull().default("planned"),
+    /** The day of the shoot, as 2027-01-14, and the time and place in plain words. */
+    day: text(),
+    time: text(),
+    place: text(),
+    /** The shot list: what to photograph, written for the photographer. */
+    brief: text(),
+    /** What you agreed to pay the photographer, and what the client pays you. Cents. */
+    feeCents: integer().notNull().default(0),
+    priceCents: integer().notNull().default(0),
+    /** The quote the client's charge was put on, so it is billed like any other extra work. */
+    quoteId: text().references(() => quotes.id, { onDelete: "set null" }),
+    /** The day the photographer signed over the pictures of this shoot. The home page promises the client owns them. */
+    releasedOn: text(),
+    /** When the first photos arrived, and when the client was given the album. */
+    deliveredAt: integer(),
+    sharedAt: integer(),
+    /** The photo shown for the shoot in lists. */
+    coverId: text(),
+    notes: text(),
+    createdAt: created(),
+    updatedAt: created(),
+  },
+  (t) => [index("shoots_company").on(t.companyId, t.createdAt), index("shoots_photographer").on(t.photographerId)],
+);
+
+/**
+ * One delivered photo. The file as the photographer sent it is kept untouched in the private bucket at
+ * shoots/<shoot>/<id>/original, beside smaller copies for screens at shoots/<shoot>/<id>/<width>.webp.
+ */
+export const shootPhotos = sqliteTable(
+  "shoot_photos",
+  {
+    id: id(),
+    shootId: text()
+      .notNull()
+      .references(() => shoots.id, { onDelete: "cascade" }),
+    /** The file's name as delivered. */
+    name: text().notNull(),
+    type: text().notNull(),
+    bytes: integer().notNull(),
+    /** The file's CRC-32, taken as it arrived: it spots a photo sent twice, and lets an album download be streamed. */
+    crc: integer().notNull(),
+    /** As a person sees it, after any turn the camera noted. */
+    width: integer().notNull(),
+    height: integer().notNull(),
+    /** The widths of the smaller copies that exist. */
+    sizes: text({ mode: "json" }).$type<number[]>().notNull(),
+    /** Your choice: pick means use it on the site, skip means never offer it to the builder. Empty is undecided. */
+    pick: text().$type<"pick" | "skip">(),
+    /** What it shows, in a sentence. Written by you or by the builder that looked at it. */
+    shows: text(),
+    /** The file it became on the site, once a build used it. */
+    siteFile: text(),
+    position: integer().notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    index("shoot_photos_shoot").on(t.shootId, t.position),
+    uniqueIndex("shoot_photos_same").on(t.shootId, t.name, t.bytes, t.crc),
+  ],
+);
+
+export type ExpenseKind =
+  | "photography"
+  | "contractor"
+  | "software"
+  | "hosting"
+  | "advertising"
+  | "equipment"
+  | "travel"
+  | "fees"
+  | "other";
+
+/**
+ * Money the business paid out that Stripe and the ad ledgers know nothing of: a photographer paid in cash, a
+ * subscription, a domain. Each line is one payment on one day. It is never removed with a company, a shoot or a
+ * photographer, because the payment still happened.
+ */
+export const expenses = sqliteTable(
+  "expenses",
+  {
+    id: id(),
+    workspaceId: workspace(),
+    /** The day it was paid, as 2027-01-14. */
+    date: text().notNull(),
+    cents: integer().notNull(),
+    kind: text().$type<ExpenseKind>().notNull(),
+    /** Who was paid, as a name. Kept as words so it still reads after a photographer's record is gone. */
+    payee: text().notNull(),
+    method: text().$type<PayMethod>().notNull(),
+    /** What proves it: a Venmo or Zelle reference, a cheque number, "signed receipt". */
+    reference: text(),
+    note: text(),
+    photographerId: text().references(() => photographers.id, { onDelete: "set null" }),
+    shootId: text().references(() => shoots.id, { onDelete: "set null" }),
+    companyId: text().references(() => companies.id, { onDelete: "set null" }),
+    /** A photo or PDF of the receipt, in the private bucket at expenses/<id>/receipt, and its name as uploaded. */
+    receiptName: text(),
+    receiptType: text(),
+    createdAt: created(),
+  },
+  (t) => [index("expenses_date").on(t.date), index("expenses_photographer").on(t.photographerId, t.date)],
+);

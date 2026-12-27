@@ -546,17 +546,22 @@ export function Pick({
 
 const soon = (days: number) => fromDateInput(dateInput(Date.now() + days * DAY));
 
-/** A day, chosen from a calendar. `plain` makes it look like a form control. */
+/**
+ * A day, chosen from a calendar. `plain` makes it look like a form control. `past` is for a day that has already
+ * happened (a payment, a signature): its shortcuts are today and yesterday instead of tomorrow and next week.
+ */
 export function DatePick({
   value,
   onPick,
   label,
   plain,
+  past,
 }: {
   value: number | null;
   onPick: (value: number | null) => void;
   label: string;
   plain?: boolean;
+  past?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const pick = (next: number | null) => {
@@ -605,11 +610,11 @@ export function DatePick({
         <CalendarGrid className="text-center [&_td]:p-0 [&_th]:h-7 [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted" />
       </Calendar>
       <div className="mt-1 flex gap-1 border-t border-line pt-2">
-        <Button look="ghost" className="h-7 px-2" onClick={() => pick(soon(1))}>
-          Tomorrow
+        <Button look="ghost" className="h-7 px-2" onClick={() => pick(soon(past ? 0 : 1))}>
+          {past ? "Today" : "Tomorrow"}
         </Button>
-        <Button look="ghost" className="h-7 px-2" onClick={() => pick(soon(7))}>
-          In a week
+        <Button look="ghost" className="h-7 px-2" onClick={() => pick(soon(past ? -1 : 7))}>
+          {past ? "Yesterday" : "In a week"}
         </Button>
         {value && (
           <Button look="ghost" className="ml-auto h-7 px-2" onClick={() => pick(null)}>

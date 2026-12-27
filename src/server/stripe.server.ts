@@ -4,7 +4,7 @@ import { Stripe } from "stripe";
 import { adAccounts, adLedger, companies, deals, invoices, quotes, tasks } from "../db/schema.ts";
 import { feeOf } from "../lib/ads.ts";
 import { PLANS, type Terms } from "../lib/plans.ts";
-import { adYear, type BalanceEntry, stripeYear, worksheet } from "../lib/tax.ts";
+import { adYear, type BalanceEntry, costLines, stripeYear, worksheet } from "../lib/tax.ts";
 import * as ads from "./ads.server.ts";
 import { credential, has, isLive } from "./connections.server.ts";
 import { APP_URL, db, firstDeal, found, log, Problem, settleTasks } from "./core.server.ts";
@@ -476,7 +476,11 @@ async function invoiced(event: Stripe.Event): Promise<void> {
 export async function taxYear(year: number) {
   const lines = await db().select({ kind: adLedger.kind, cents: adLedger.cents, date: adLedger.date }).from(adLedger);
   const ads = adYear(lines, year);
-  if (!(await stripeReady())) return { year, connected: false as const, live: false, ads };
+  const { costYear } = await import("./expenses.server.ts");
+  const costs = await costYear(year);
+  // Costs are recorded by hand, so they are shown whether or not Stripe is connected.
+  if (!(await stripeReady()))
+    return { year, connected: false as const, live: false, ads, costs, lines: costLines(costs) };
   const stripe = await client();
   // The year as it is in California: it turns at midnight there, eight hours after it does in Stripe's clock.
   const from = Date.UTC(year, 0, 1, 8) / 1000;
@@ -491,6 +495,7 @@ export async function taxYear(year: number) {
     live: await stripeLive(),
     stripe: taken,
     ads,
-    lines: worksheet(taken, ads),
+    costs,
+    lines: worksheet(taken, ads, costs),
   };
 }

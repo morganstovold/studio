@@ -11,7 +11,9 @@ import {
 } from "@ui-sdk/react/command";
 import { usePreference } from "@ui-sdk/react/preferences";
 import {
+  Aperture,
   Building2,
+  Camera,
   CheckSquare,
   ChevronsUpDown,
   CircleDollarSign,
@@ -70,6 +72,7 @@ const GROUPS: {
       { to: "/app/companies", label: "Companies", icon: Building2, count: "queue" },
       { to: "/app/people", label: "People", icon: Users },
       { to: "/app/deals", label: "Deals", icon: SquareKanban },
+      { to: "/app/photographers", label: "Photographers", icon: Aperture },
     ],
   },
   {
@@ -77,6 +80,7 @@ const GROUPS: {
     items: [
       { to: "/app/sites", label: "Sites", icon: Globe },
       { to: "/app/changes", label: "Change requests", icon: Wrench, count: "changes" },
+      { to: "/app/shoots", label: "Photo shoots", icon: Camera },
       { to: "/app/money", label: "Money", icon: CircleDollarSign },
     ],
   },

@@ -143,6 +143,26 @@ const FIELDS = {
       })
       .nullable(),
   }),
+  photographers: z.object({
+    name: short.min(1),
+    email: optional,
+    phone: optional,
+    area: optional,
+    portfolio: optional,
+    standing: z.enum(["trying", "trusted", "stopped"]),
+    payBy: z.enum(["cash", "venmo", "zelle", "paypal", "check", "card", "bank", "other"]).nullable(),
+    payTo: optional,
+    rates: z.string().trim().max(2000).nullable(),
+    agreedOn: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .nullable(),
+    w9On: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .nullable(),
+    notes: z.string().max(10_000).nullable(),
+  }),
   changeRequests: z.object({
     title: short.min(1),
     detail: z.string().max(20_000),
@@ -163,9 +183,10 @@ const TABLES = {
   notes: t.notes,
   sites: t.sites,
   changeRequests: t.changeRequests,
+  photographers: t.photographers,
 };
 const tableName = z.enum(Object.keys(FIELDS) as [Table, ...Table[]]);
-const STAMPED = new Set<Table>(["companies", "people", "deals", "notes", "sites"]);
+const STAMPED = new Set<Table>(["companies", "people", "deals", "notes", "sites", "photographers"]);
 
 const NICE: Record<string, string> = {
   companyId: "company",
@@ -188,7 +209,7 @@ async function check(table: Table, values: Record<string, unknown>, self?: strin
   if (table === "sites" && typeof values.repo === "string" && !/^[\w.-]+\/[\w.-]+$/.test(values.repo))
     throw new Problem("Write the repository as owner/name.");
   if (
-    (table === "people" || table === "companies") &&
+    (table === "people" || table === "companies" || table === "photographers") &&
     typeof values.email === "string" &&
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)
   ) {
@@ -222,6 +243,7 @@ export const createRecord = createServerFn({ method: "POST" })
       notes: "Note added",
       sites: `Site created: ${values.name}`,
       changeRequests: `Change requested: ${values.title}`,
+      photographers: `Photographer added: ${values.name}`,
     };
     if (companyId)
       await log(

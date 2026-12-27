@@ -15,6 +15,7 @@ import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { visitor } from "./guard.ts";
 import { actor, companyByToken, firstOwner, locked, SIGN_IN } from "./members.server.ts";
+import { clientAlbums } from "./shoots.server.ts";
 import { domainState, incidentHistory, visitors } from "./sites.server.ts";
 import { adsCheckout, billingPage, checkout, confirm, confirmAds, invoiceQuote, stripeReady } from "./stripe.server.ts";
 import { madeOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
@@ -163,6 +164,8 @@ export const getPortal = createServerFn({ method: "GET" })
         events: !!withContent.content.events,
         sponsors: !!withContent.content.sponsors,
       },
+      /** How many albums of photos from their shoots are on this page for them. */
+      albums: (await clientAlbums(who)).length,
       name: c.name,
       studio: me.studio,
       sender: me.sender,

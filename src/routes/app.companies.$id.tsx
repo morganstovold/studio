@@ -3,22 +3,23 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
   Activity,
+  Archive,
   AtSign,
   Building2,
+  Camera,
   CheckSquare,
   ChevronRight,
   CircleDollarSign,
-  Megaphone,
   Copy,
   Download,
   ExternalLink,
-  Globe,
-  Archive,
   Footprints,
+  Globe,
   Mail,
-  Phone,
+  Megaphone,
   MoreHorizontal,
   PenLine,
+  Phone,
   Plus,
   StickyNote,
   Trash2,
@@ -41,6 +42,7 @@ import {
 } from "~/components/outreach.tsx";
 import { useDelete, useSave } from "~/components/records.ts";
 import { Top, useShell } from "~/components/shell.tsx";
+import { ShootsTab } from "~/components/shoots.tsx";
 import { copy, SiteTab } from "~/components/site.tsx";
 import { TaskList } from "~/components/tasks.tsx";
 import {
@@ -80,6 +82,7 @@ const TABS = [
   ["site", "Website", Globe],
   ["billing", "Billing", CircleDollarSign],
   ["ads", "Ads", Megaphone],
+  ["photos", "Photos", Camera],
 ] as const;
 
 export const Route = createFileRoute("/app/companies/$id")({
@@ -87,7 +90,10 @@ export const Route = createFileRoute("/app/companies/$id")({
   params: { parse: (params) => params, stringify: ({ id }) => ({ id: addressOf(id) }) },
   validateSearch: z.object({
     // An address with a tab that does not exist opens the first tab instead of failing.
-    tab: z.enum(["activity", "email", "notes", "tasks", "site", "billing", "ads"]).optional().catch(undefined),
+    tab: z
+      .enum(["activity", "email", "notes", "tasks", "site", "billing", "ads", "photos"])
+      .optional()
+      .catch(undefined),
     thread: z.string().optional(),
     /** A new email is being written on the Emails tab. */
     write: z.boolean().optional().catch(undefined),
@@ -457,6 +463,9 @@ function CompanyPage() {
             {tab === "site" && <SiteTab record={r} />}
             {tab === "billing" && <BillingTab record={r} />}
             {tab === "ads" && <AdsTab record={r} />}
+            {tab === "photos" && (
+              <ShootsTab companyId={id} onOpen={(id) => void navigate({ to: "/app/shoots/$id", params: { id } })} />
+            )}
           </TabsPanel>
         </Tabs>
       </div>

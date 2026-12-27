@@ -249,6 +249,26 @@ async function owned(url: URL, request: Request, bindings: Env, ctx: ExecutionCo
       302,
     );
   }
+  // A photographer's delivery, one photo to a request, and the same photos back for Studio's own screens.
+  const delivery = /^\/api\/shoots\/([\w-]{36})\/photos$/.exec(pathname);
+  if (delivery) {
+    if (!sameOrigin(request)) return text("This request did not come from Studio.", 403);
+    return (await import("./server/shoots.server.ts")).takePhoto(delivery[1]!, request, url);
+  }
+  const shot = /^\/api\/shoots\/photo\/([\w-]{36})\/(480|1600|original)$/.exec(pathname);
+  if (shot) {
+    const { photoFile, sizeOf } = await import("./server/shoots.server.ts");
+    return photoFile(shot[1]!, sizeOf(shot[2]!));
+  }
+  const album = /^\/api\/shoots\/([\w-]{36})\.zip$/.exec(pathname);
+  if (album) return (await import("./server/shoots.server.ts")).shootZip(album[1]!);
+  const receipt = /^\/api\/expenses\/([\w-]{36})\/receipt$/.exec(pathname);
+  if (receipt) {
+    const { receiptFile, takeReceipt } = await import("./server/expenses.server.ts");
+    if (request.method === "GET") return receiptFile(receipt[1]!);
+    if (!sameOrigin(request)) return text("This request did not come from Studio.", 403);
+    return takeReceipt(receipt[1]!, request, url);
+  }
   const photo = /^\/api\/intake\/([\w-]{36})\/(\d)$/.exec(pathname); // by enquiry, not by company
   if (photo) return intakePhoto(photo[1]!, Number(photo[2]));
   const file = /^\/api\/agreement\/([\w-]+)$/.exec(pathname);
@@ -350,6 +370,14 @@ export default {
           (found && (await agreementFile(found.agreement, found.company, bindings.FILES))) ?? text("Not found", 404)
         );
       }
+      // A client's own photos from a shoot, on their private page: one photo, or a whole album as a zip.
+      const theirs = /^\/portal\/([\w-]{43})\/photos\/([\w-]{36})(?:\/(480|1600|original)|(\.zip))$/.exec(pathname);
+      if (theirs) {
+        const shoots = await import("./server/shoots.server.ts");
+        return theirs[4]
+          ? await shoots.clientZip(theirs[1]!, theirs[2]!, request)
+          : await shoots.clientPhoto(theirs[1]!, theirs[2]!, shoots.sizeOf(theirs[3]!), request);
+      }
       // Pictures in posts and galleries, as Studio's own pages show them.
       const pic = /^\/api\/media\/([\w-]{8,64})\/(\d{2,4})\.webp$/.exec(pathname);
       if (pic) return await content.pictureFile(pic[1]!, Number(pic[2]));
@@ -385,6 +413,16 @@ export default {
       // The site builder's deploy job: a note that a site was deployed. Locked by SITES_KEY.
       const siteNote = /^\/api\/sites\/([a-z0-9-]{1,40})\/deploys$/.exec(pathname);
       if (siteNote) return await siteDeployed(siteNote[1]!, request);
+      // The site builder reading a client's shoot: the list, one photo, and its word on which photos a site uses.
+      const shootList =
+        /^\/api\/sites\/([a-z0-9-]{1,40})\/shoots(?:\/(used)|\/([\w-]{36})\/(480|1600|original))?$/.exec(pathname);
+      if (shootList) {
+        const shoots = await import("./server/shoots.server.ts");
+        if (shootList[2]) return await shoots.siteUsed(shootList[1]!, request);
+        if (shootList[3])
+          return await shoots.sitePhoto(shootList[1]!, shootList[3], shoots.sizeOf(shootList[4]!), request, url);
+        return await shoots.siteShoots(shootList[1]!, request, url);
+      }
       // The enquiry form is on the public page only.
       if (pathname === "/api/intake")
         return site === "studio" ? text("Not found", 404) : await takeIntake(request, ctx);

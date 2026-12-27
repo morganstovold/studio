@@ -44,6 +44,21 @@ async function sign(secret: string, message: string): Promise<string> {
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * Whether a request from the sites repository is signed with the key. A note signs its own body; a request with
+ * no body (reading a shoot's photos) signs its method and address instead, so one signature opens one address.
+ * Answers with the refusal to send back, or nothing when the request is good.
+ */
+export async function signedBy(request: Request, slug: string, body: string): Promise<Response | null> {
+  const secret = key();
+  if (!secret) return text("Not found", 404);
+  const at = Number(request.headers.get("x-studio-time"));
+  if (!Number.isFinite(at) || Math.abs(Date.now() - at) > 5 * 60_000) return text("That note is too old.", 401);
+  const signature = request.headers.get("x-studio-signature") ?? "";
+  if (!(await same(signature, await sign(secret, `${at}.${slug}.${body}`)))) return text("Not allowed", 401);
+  return null;
+}
+
 /** The job's word that it has begun, or that it stopped on a failed step. */
 const Progress = z.object({
   state: z.enum(["started", "failed"]),
@@ -96,15 +111,12 @@ const Deploy = z.object({
  * and one older than five minutes is refused.
  */
 export async function siteDeployed(slug: string, request: Request): Promise<Response> {
-  const secret = key();
-  if (!secret) return text("Not found", 404);
+  if (!key()) return text("Not found", 404);
   if (request.method !== "POST") return text("Use POST", 405);
   const body = await request.text();
   if (body.length > 20_000) return text("Too large", 413);
-  const at = Number(request.headers.get("x-studio-time"));
-  if (!Number.isFinite(at) || Math.abs(Date.now() - at) > 5 * 60_000) return text("That note is too old.", 401);
-  const signature = request.headers.get("x-studio-signature") ?? "";
-  if (!(await same(signature, await sign(secret, `${at}.${slug}.${body}`)))) return text("Not allowed", 401);
+  const refused = await signedBy(request, slug, body);
+  if (refused) return refused;
 
   let note: z.infer<typeof Deploy>;
   let progress: z.infer<typeof Progress> | undefined;

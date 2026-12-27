@@ -11,7 +11,7 @@ import {
   standardAds,
   stepProblem,
 } from "./ads.ts";
-import { adYear, stripeYear, taxCsv, worksheet } from "./tax.ts";
+import { adYear, costYear, stripeYear, taxCsv, worksheet } from "./tax.ts";
 
 const NOTHING: AdProgress = {
   offeredAt: null,
@@ -121,6 +121,7 @@ test("ad money passed to Google comes off, so only the fee is left as income", (
   const sheet = worksheet(
     stripeYear([{ category: "charge", amount: 60_000, fee: 500, created: Date.UTC(2026, 10, 1, 12) / 1000 }]),
     ads,
+    costYear([], 2026),
   );
   const left = sheet.find((line) => line.label === "Left after these")!;
   // $600 in, $480 to Google, $5 to Stripe.
@@ -132,4 +133,35 @@ test("ad money passed to Google comes off, so only the fee is left as income", (
       Array.from({ length: 12 }, () => 0),
     ),
   ).toContain('"Gross receipts","Schedule C, line 1",600.00');
+});
+
+test("recorded costs come off too, and anyone paid for their work is counted against the 1099 threshold", () => {
+  const paid = (cents: number, method: "cash" | "venmo", payee = "Sam Rivera", photographerId: string | null = "p1") =>
+    ({ cents, kind: "photography", payee, method, photographerId, w9On: null }) as const;
+  const costs = costYear(
+    [
+      paid(40_000, "cash"),
+      paid(120_000, "venmo", "Samuel Rivera"),
+      paid(35_000, "cash", "Jo Park", null),
+      { cents: 2000, kind: "software", payee: "Figma", method: "card", photographerId: null, w9On: null },
+    ],
+    2026,
+  );
+  expect(costs.total).toBe(197_000);
+  expect(costs.kinds.map((one) => [one.kind, one.cents])).toEqual([
+    ["photography", 195_000],
+    ["software", 2000],
+  ]);
+  // One photographer under two spellings is one payee; software is not a person paid for work.
+  expect(costs.payees).toEqual([
+    { name: "Sam Rivera", photographerId: "p1", cents: 160_000, byApp: 120_000, hasW9: false, form: "near" },
+    { name: "Jo Park", photographerId: null, cents: 35_000, byApp: 0, hasW9: false, form: "clear" },
+  ]);
+  const sheet = worksheet(
+    stripeYear([{ category: "charge", amount: 300_000, fee: 0, created: Date.UTC(2026, 5, 1, 12) / 1000 }]),
+    adYear([], 2026),
+    costs,
+  );
+  expect(sheet.find((line) => line.label === "Photographers")!.cents).toBe(195_000);
+  expect(sheet.find((line) => line.label === "Left after these")!.cents).toBe(103_000);
 });

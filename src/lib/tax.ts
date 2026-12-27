@@ -5,6 +5,8 @@
  *
  * All amounts are cents.
  */
+import type { ExpenseKind, PayMethod } from "../db/schema.ts";
+import { EXPENSE_KINDS, formState, formThreshold, PAID_FOR_WORK } from "./shoots.ts";
 
 /** One movement on the Stripe balance, as Stripe classes it for accounts. */
 export interface BalanceEntry {
@@ -93,6 +95,80 @@ export function adYear(lines: readonly AdLine[], year: number): AdYear {
   };
 }
 
+/** One payment out, as the worksheet needs it. */
+export interface CostLine {
+  readonly cents: number;
+  readonly kind: ExpenseKind;
+  readonly payee: string;
+  readonly method: PayMethod;
+  readonly photographerId: string | null;
+  /** The day their W-9 arrived, when the payee is a photographer on record. */
+  readonly w9On: string | null;
+}
+
+/** Someone paid for their work during the year, and where they stand against the 1099-NEC threshold. */
+export interface Payee {
+  readonly name: string;
+  readonly photographerId: string | null;
+  readonly cents: number;
+  /** What was paid through Venmo or PayPal, which those services may report themselves. Inside `cents`. */
+  readonly byApp: number;
+  readonly hasW9: boolean;
+  readonly form: "due" | "near" | "clear";
+}
+
+export interface Costs {
+  readonly total: number;
+  /** Each kind of cost with anything in it, in the order the kinds are listed. */
+  readonly kinds: readonly {
+    readonly kind: ExpenseKind;
+    readonly label: string;
+    readonly where: string;
+    readonly cents: number;
+  }[];
+  /** Largest first. */
+  readonly payees: readonly Payee[];
+  readonly threshold: number;
+}
+
+/** A year's recorded costs, and everyone paid for their work in it. A photographer is one payee however their name was typed. */
+export function costYear(lines: readonly CostLine[], year: number): Costs {
+  const byKind = new Map<ExpenseKind, number>();
+  const people = new Map<
+    string,
+    { name: string; photographerId: string | null; cents: number; byApp: number; hasW9: boolean }
+  >();
+  for (const line of lines) {
+    byKind.set(line.kind, (byKind.get(line.kind) ?? 0) + line.cents);
+    if (!PAID_FOR_WORK.has(line.kind)) continue;
+    const key = line.photographerId ?? `name:${line.payee.trim().toLowerCase()}`;
+    const one = people.get(key) ?? {
+      name: line.payee,
+      photographerId: line.photographerId,
+      cents: 0,
+      byApp: 0,
+      hasW9: false,
+    };
+    one.cents += line.cents;
+    if (line.method === "venmo" || line.method === "paypal") one.byApp += line.cents;
+    one.hasW9 ||= !!line.w9On;
+    people.set(key, one);
+  }
+  return {
+    total: lines.reduce((all, line) => all + line.cents, 0),
+    kinds: EXPENSE_KINDS.filter((one) => byKind.has(one.value)).map((one) => ({
+      kind: one.value,
+      label: one.label,
+      where: one.where,
+      cents: byKind.get(one.value)!,
+    })),
+    payees: [...people.values()]
+      .map((one) => ({ ...one, form: formState(one.cents, year) }))
+      .toSorted((a, b) => b.cents - a.cents),
+    threshold: formThreshold(year),
+  };
+}
+
 export interface TaxLine {
   readonly label: string;
   /** Where this figure usually goes on Schedule C, or empty when it is for reference. */
@@ -102,8 +178,9 @@ export interface TaxLine {
 }
 
 /** The figures in the order a Schedule C asks for them. */
-export function worksheet(stripe: StripeYear, ads: AdYear): TaxLine[] {
+export function worksheet(stripe: StripeYear, ads: AdYear, costs: Costs): TaxLine[] {
   const back = stripe.refunds + stripe.disputes;
+  const before = stripe.gross - back - ads.spent - stripe.fees;
   return [
     {
       label: "Gross receipts",
@@ -129,11 +206,12 @@ export function worksheet(stripe: StripeYear, ads: AdYear): TaxLine[] {
       cents: stripe.fees,
       note: "What Stripe kept for handling payments.",
     },
+    ...costLines(costs),
     {
       label: "Left after these",
       where: "",
-      cents: stripe.gross - back - ads.spent - stripe.fees,
-      note: "Before your other costs, which Studio does not know: software, the card's other charges, mileage, a home office.",
+      cents: before - costs.total,
+      note: "After every cost recorded under Money. Anything you paid and did not record there is not in this figure: mileage, a home office, a card's other charges.",
     },
     {
       label: "Clients' ad money not yet spent on December 31",
@@ -144,8 +222,26 @@ export function worksheet(stripe: StripeYear, ads: AdYear): TaxLine[] {
   ];
 }
 
+/** The recorded costs as worksheet lines, one for each kind. */
+export function costLines(costs: Costs): TaxLine[] {
+  return costs.kinds.map((one) => ({
+    label: one.label,
+    where: one.where,
+    cents: one.cents,
+    note:
+      one.kind === "photography"
+        ? "What you paid photographers for clients' shoots, by any means, cash included. What clients paid you for those shoots is inside gross receipts."
+        : "Recorded by hand under Money.",
+  }));
+}
+
 /** The worksheet as a file a spreadsheet opens. */
-export function taxCsv(year: number, lines: readonly TaxLine[], months: readonly number[]): string {
+export function taxCsv(
+  year: number,
+  lines: readonly TaxLine[],
+  months: readonly number[],
+  payees: readonly Payee[] = [],
+): string {
   const cell = (value: string) => `"${value.replaceAll('"', '""')}"`;
   const amount = (cents: number) => (cents / 100).toFixed(2);
   const name = (month: number) =>
@@ -156,5 +252,21 @@ export function taxCsv(year: number, lines: readonly TaxLine[], months: readonly
     "",
     [cell("Month"), cell(""), cell("Gross receipts"), cell("")].join(","),
     ...months.map((cents, month) => [cell(name(month)), cell(""), amount(cents), cell("")].join(",")),
+    ...(payees.length
+      ? [
+          "",
+          [cell("Paid for their work"), cell("W-9 on file"), cell("Amount"), cell("1099-NEC")].join(","),
+          ...payees.map((one) =>
+            [
+              cell(one.name),
+              cell(one.hasW9 ? "Yes" : "No"),
+              amount(one.cents),
+              cell(
+                one.form === "due" ? "At or over the threshold" : one.form === "near" ? "Close to the threshold" : "",
+              ),
+            ].join(","),
+          ),
+        ]
+      : []),
   ].join("\n");
 }

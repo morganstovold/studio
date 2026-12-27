@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   Globe,
+  Images,
   PenLine,
   Receipt,
   RefreshCw,
@@ -225,6 +226,7 @@ function PortalPage() {
             ))}
           {built && <Built url={built} client={client} />}
           <Writing token={token} p={p} />
+          <Shoots token={token} p={p} />
           {p.stage === "design" && <Approve token={token} sender={p.sender} />}
           {p.quotes.map((x) => (
             <Quote key={x.id} token={token} quote={x} />
@@ -311,6 +313,29 @@ function PortalPage() {
         <Contact name={p.sender} contact={p.contact} />
       </main>
     </div>
+  );
+}
+
+/** The way in to the photos from their shoots, once an album has been shared with them. */
+function Shoots({ token, p }: { token: string; p: Portal }) {
+  if (!p.albums) return null;
+  return (
+    <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-raised p-5 shadow-card sm:p-6">
+      <div className="min-w-0">
+        <h2 className="text-base font-semibold">Photos from your {p.albums === 1 ? "shoot" : "shoots"}</h2>
+        <p className="mt-1 text-sm leading-relaxed text-ink-2">
+          Every photo at full size. They are yours: look through them and download any, or all of them at once.
+        </p>
+      </div>
+      <Link
+        to="/portal/$token/photos"
+        params={{ token }}
+        className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-2"
+      >
+        <Images className="size-4" />
+        Open your photos
+      </Link>
+    </section>
   );
 }
 
@@ -519,6 +544,7 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
         </header>
         <div className="mb-5 empty:hidden">
           <Writing token={token} p={p} />
+          <Shoots token={token} p={p} />
         </div>
         <nav aria-label="Sections" className="flex gap-1 scrollbar-none overflow-x-auto border-b border-line-2">
           {DASH.filter(([name]) => (name !== "billing" || p.me.role !== "editor") && (name !== "ads" || !!p.ads)).map(

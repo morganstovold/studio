@@ -7,7 +7,7 @@
  *
  * Writing posts and managing photos always needs a signed-in person, client or not, because it changes their site.
  */
-import { deleteCookie, getCookie, getRequest, setCookie } from "@tanstack/react-start/server";
+import { deleteCookie, getCookie as readCookie, getRequest, setCookie } from "@tanstack/react-start/server";
 import { env } from "cloudflare:workers";
 import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 
@@ -56,8 +56,15 @@ export async function locked(company: Actor["company"]): Promise<boolean> {
   return !!one;
 }
 
-async function signedIn(company: Actor["company"]): Promise<Actor | null> {
-  const request = getRequest();
+/** A cookie read straight from a request, for the file addresses that are answered before a page is. */
+const cookieOf = (request: Request) => (name: string) =>
+  new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(request.headers.get("cookie") ?? "")?.[1];
+
+async function signedIn(
+  company: Actor["company"],
+  request: Request = getRequest(),
+  getCookie: (name: string) => string | undefined = readCookie,
+): Promise<Actor | null> {
   // You, from Studio: signed in to Studio itself, and having opened this company's page from there.
   if (getCookie(AS_STUDIO) === company.id) {
     const me = await authenticate(request, authModeFrom(env.AUTH as string));
@@ -107,6 +114,18 @@ export async function actor(token: string, need: "any" | "account" | "content" |
   if ((need === "any" || need === "account") && !(await locked(company)))
     return { company, personId: null, name: company.name, email: null, role: "link" };
   throw new Problem(SIGN_IN);
+}
+
+/**
+ * The same question as `actor(token, "any")`, asked by a plain file address (a photo, an album download) where
+ * there is no page to throw a message at: the company when the asker may read it, nothing otherwise.
+ */
+export async function reader(token: string, request: Request): Promise<Actor | null> {
+  const [company] = await db().select().from(t.companies).where(eq(t.companies.portalToken, token));
+  if (!company) return null;
+  const who = await signedIn(company, request, cookieOf(request));
+  if (who) return who;
+  return (await locked(company)) ? null : { company, personId: null, name: company.name, email: null, role: "link" };
 }
 
 /** Adds a line to what the client sees under Activity, and to the company's timeline in Studio. */
@@ -232,7 +251,7 @@ export async function verifyCode(token: string, email: string, code: string) {
 }
 
 export async function signOut() {
-  const value = getCookie(SESSION);
+  const value = readCookie(SESSION);
   if (value)
     await db()
       .delete(t.portalSessions)

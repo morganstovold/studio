@@ -20,14 +20,18 @@ import { Route as AppIntakeRouteImport } from './routes/app.intake'
 import { Route as AppLeadsRouteImport } from './routes/app.leads'
 import { Route as AppMoneyRouteImport } from './routes/app.money'
 import { Route as AppPeopleRouteImport } from './routes/app.people'
+import { Route as AppPhotographersRouteImport } from './routes/app.photographers'
 import { Route as AppSettingsRouteImport } from './routes/app.settings'
 import { Route as AppTasksRouteImport } from './routes/app.tasks'
 import { Route as PortalTokenRouteImport } from './routes/portal.$token'
 import { Route as AppCompaniesIndexRouteImport } from './routes/app.companies.index'
 import { Route as AppCompaniesIdRouteImport } from './routes/app.companies.$id'
+import { Route as AppShootsIndexRouteImport } from './routes/app.shoots.index'
+import { Route as AppShootsIdRouteImport } from './routes/app.shoots.$id'
 import { Route as AppSitesIndexRouteImport } from './routes/app.sites.index'
 import { Route as AppSitesIdRouteImport } from './routes/app.sites.$id'
 import { Route as PortalTokenContentRouteImport } from './routes/portal.$token_.content'
+import { Route as PortalTokenPhotosRouteImport } from './routes/portal.$token_.photos'
 import { Route as PortalTokenAlbumIdRouteImport } from './routes/portal.$token_.album.$id'
 import { Route as PortalTokenEventIdRouteImport } from './routes/portal.$token_.event.$id'
 import { Route as PortalTokenPostIdRouteImport } from './routes/portal.$token_.post.$id'
@@ -87,6 +91,11 @@ const AppPeopleRoute = AppPeopleRouteImport.update({
   path: '/people',
   getParentRoute: () => AppRoute,
 } as any)
+const AppPhotographersRoute = AppPhotographersRouteImport.update({
+  id: '/photographers',
+  path: '/photographers',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -112,6 +121,16 @@ const AppCompaniesIdRoute = AppCompaniesIdRouteImport.update({
   path: '/companies/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppShootsIndexRoute = AppShootsIndexRouteImport.update({
+  id: '/shoots/',
+  path: '/shoots/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppShootsIdRoute = AppShootsIdRouteImport.update({
+  id: '/shoots/$id',
+  path: '/shoots/$id',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSitesIndexRoute = AppSitesIndexRouteImport.update({
   id: '/sites/',
   path: '/sites/',
@@ -125,6 +144,11 @@ const AppSitesIdRoute = AppSitesIdRouteImport.update({
 const PortalTokenContentRoute = PortalTokenContentRouteImport.update({
   id: '/portal/$token_/content',
   path: '/portal/$token/content',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PortalTokenPhotosRoute = PortalTokenPhotosRouteImport.update({
+  id: '/portal/$token_/photos',
+  path: '/portal/$token/photos',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PortalTokenAlbumIdRoute = PortalTokenAlbumIdRouteImport.update({
@@ -154,14 +178,18 @@ export interface FileRoutesByFullPath {
   '/app/leads': typeof AppLeadsRoute
   '/app/money': typeof AppMoneyRoute
   '/app/people': typeof AppPeopleRoute
+  '/app/photographers': typeof AppPhotographersRoute
   '/app/settings': typeof AppSettingsRoute
   '/app/tasks': typeof AppTasksRoute
   '/portal/$token': typeof PortalTokenRoute
   '/app/': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
+  '/app/shoots/$id': typeof AppShootsIdRoute
   '/app/sites/$id': typeof AppSitesIdRoute
   '/portal/$token/content': typeof PortalTokenContentRoute
+  '/portal/$token/photos': typeof PortalTokenPhotosRoute
   '/app/companies/': typeof AppCompaniesIndexRoute
+  '/app/shoots/': typeof AppShootsIndexRoute
   '/app/sites/': typeof AppSitesIndexRoute
   '/portal/$token/album/$id': typeof PortalTokenAlbumIdRoute
   '/portal/$token/event/$id': typeof PortalTokenEventIdRoute
@@ -177,14 +205,18 @@ export interface FileRoutesByTo {
   '/app/leads': typeof AppLeadsRoute
   '/app/money': typeof AppMoneyRoute
   '/app/people': typeof AppPeopleRoute
+  '/app/photographers': typeof AppPhotographersRoute
   '/app/settings': typeof AppSettingsRoute
   '/app/tasks': typeof AppTasksRoute
   '/portal/$token': typeof PortalTokenRoute
   '/app': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
+  '/app/shoots/$id': typeof AppShootsIdRoute
   '/app/sites/$id': typeof AppSitesIdRoute
   '/portal/$token/content': typeof PortalTokenContentRoute
+  '/portal/$token/photos': typeof PortalTokenPhotosRoute
   '/app/companies': typeof AppCompaniesIndexRoute
+  '/app/shoots': typeof AppShootsIndexRoute
   '/app/sites': typeof AppSitesIndexRoute
   '/portal/$token/album/$id': typeof PortalTokenAlbumIdRoute
   '/portal/$token/event/$id': typeof PortalTokenEventIdRoute
@@ -202,14 +234,18 @@ export interface FileRoutesById {
   '/app/leads': typeof AppLeadsRoute
   '/app/money': typeof AppMoneyRoute
   '/app/people': typeof AppPeopleRoute
+  '/app/photographers': typeof AppPhotographersRoute
   '/app/settings': typeof AppSettingsRoute
   '/app/tasks': typeof AppTasksRoute
   '/portal/$token': typeof PortalTokenRoute
   '/app/': typeof AppIndexRoute
   '/app/companies/$id': typeof AppCompaniesIdRoute
+  '/app/shoots/$id': typeof AppShootsIdRoute
   '/app/sites/$id': typeof AppSitesIdRoute
   '/portal/$token_/content': typeof PortalTokenContentRoute
+  '/portal/$token_/photos': typeof PortalTokenPhotosRoute
   '/app/companies/': typeof AppCompaniesIndexRoute
+  '/app/shoots/': typeof AppShootsIndexRoute
   '/app/sites/': typeof AppSitesIndexRoute
   '/portal/$token_/album/$id': typeof PortalTokenAlbumIdRoute
   '/portal/$token_/event/$id': typeof PortalTokenEventIdRoute
@@ -228,14 +264,18 @@ export interface FileRouteTypes {
     | '/app/leads'
     | '/app/money'
     | '/app/people'
+    | '/app/photographers'
     | '/app/settings'
     | '/app/tasks'
     | '/portal/$token'
     | '/app/'
     | '/app/companies/$id'
+    | '/app/shoots/$id'
     | '/app/sites/$id'
     | '/portal/$token/content'
+    | '/portal/$token/photos'
     | '/app/companies/'
+    | '/app/shoots/'
     | '/app/sites/'
     | '/portal/$token/album/$id'
     | '/portal/$token/event/$id'
@@ -251,14 +291,18 @@ export interface FileRouteTypes {
     | '/app/leads'
     | '/app/money'
     | '/app/people'
+    | '/app/photographers'
     | '/app/settings'
     | '/app/tasks'
     | '/portal/$token'
     | '/app'
     | '/app/companies/$id'
+    | '/app/shoots/$id'
     | '/app/sites/$id'
     | '/portal/$token/content'
+    | '/portal/$token/photos'
     | '/app/companies'
+    | '/app/shoots'
     | '/app/sites'
     | '/portal/$token/album/$id'
     | '/portal/$token/event/$id'
@@ -275,14 +319,18 @@ export interface FileRouteTypes {
     | '/app/leads'
     | '/app/money'
     | '/app/people'
+    | '/app/photographers'
     | '/app/settings'
     | '/app/tasks'
     | '/portal/$token'
     | '/app/'
     | '/app/companies/$id'
+    | '/app/shoots/$id'
     | '/app/sites/$id'
     | '/portal/$token_/content'
+    | '/portal/$token_/photos'
     | '/app/companies/'
+    | '/app/shoots/'
     | '/app/sites/'
     | '/portal/$token_/album/$id'
     | '/portal/$token_/event/$id'
@@ -295,6 +343,7 @@ export interface RootRouteChildren {
   StartRoute: typeof StartRoute
   PortalTokenRoute: typeof PortalTokenRoute
   PortalTokenContentRoute: typeof PortalTokenContentRoute
+  PortalTokenPhotosRoute: typeof PortalTokenPhotosRoute
   PortalTokenAlbumIdRoute: typeof PortalTokenAlbumIdRoute
   PortalTokenEventIdRoute: typeof PortalTokenEventIdRoute
   PortalTokenPostIdRoute: typeof PortalTokenPostIdRoute
@@ -379,6 +428,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppPeopleRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/photographers': {
+      id: '/app/photographers'
+      path: '/photographers'
+      fullPath: '/app/photographers'
+      preLoaderRoute: typeof AppPhotographersRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/settings': {
       id: '/app/settings'
       path: '/settings'
@@ -414,6 +470,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCompaniesIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/shoots/': {
+      id: '/app/shoots/'
+      path: '/shoots'
+      fullPath: '/app/shoots/'
+      preLoaderRoute: typeof AppShootsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/shoots/$id': {
+      id: '/app/shoots/$id'
+      path: '/shoots/$id'
+      fullPath: '/app/shoots/$id'
+      preLoaderRoute: typeof AppShootsIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/sites/': {
       id: '/app/sites/'
       path: '/sites'
@@ -433,6 +503,13 @@ declare module '@tanstack/react-router' {
       path: '/portal/$token/content'
       fullPath: '/portal/$token/content'
       preLoaderRoute: typeof PortalTokenContentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/portal/$token_/photos': {
+      id: '/portal/$token_/photos'
+      path: '/portal/$token/photos'
+      fullPath: '/portal/$token/photos'
+      preLoaderRoute: typeof PortalTokenPhotosRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/portal/$token_/album/$id': {
@@ -467,12 +544,15 @@ interface AppRouteChildren {
   AppLeadsRoute: typeof AppLeadsRoute
   AppMoneyRoute: typeof AppMoneyRoute
   AppPeopleRoute: typeof AppPeopleRoute
+  AppPhotographersRoute: typeof AppPhotographersRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppTasksRoute: typeof AppTasksRoute
   AppIndexRoute: typeof AppIndexRoute
   AppCompaniesIdRoute: typeof AppCompaniesIdRoute
+  AppShootsIdRoute: typeof AppShootsIdRoute
   AppSitesIdRoute: typeof AppSitesIdRoute
   AppCompaniesIndexRoute: typeof AppCompaniesIndexRoute
+  AppShootsIndexRoute: typeof AppShootsIndexRoute
   AppSitesIndexRoute: typeof AppSitesIndexRoute
 }
 
@@ -484,12 +564,15 @@ const AppRouteChildren: AppRouteChildren = {
   AppLeadsRoute: AppLeadsRoute,
   AppMoneyRoute: AppMoneyRoute,
   AppPeopleRoute: AppPeopleRoute,
+  AppPhotographersRoute: AppPhotographersRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppTasksRoute: AppTasksRoute,
   AppIndexRoute: AppIndexRoute,
   AppCompaniesIdRoute: AppCompaniesIdRoute,
+  AppShootsIdRoute: AppShootsIdRoute,
   AppSitesIdRoute: AppSitesIdRoute,
   AppCompaniesIndexRoute: AppCompaniesIndexRoute,
+  AppShootsIndexRoute: AppShootsIndexRoute,
   AppSitesIndexRoute: AppSitesIndexRoute,
 }
 
@@ -501,6 +584,7 @@ const rootRouteChildren: RootRouteChildren = {
   StartRoute: StartRoute,
   PortalTokenRoute: PortalTokenRoute,
   PortalTokenContentRoute: PortalTokenContentRoute,
+  PortalTokenPhotosRoute: PortalTokenPhotosRoute,
   PortalTokenAlbumIdRoute: PortalTokenAlbumIdRoute,
   PortalTokenEventIdRoute: PortalTokenEventIdRoute,
   PortalTokenPostIdRoute: PortalTokenPostIdRoute,
