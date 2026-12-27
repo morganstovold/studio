@@ -493,6 +493,11 @@ function HomePage() {
                 Any plan can include a photo gallery or a showcase of your work. Send me new photos and I add them.
               </li>
               <li>
+                <b>Professional photography</b>
+                No good pictures of your work? I can bring in an experienced local photographer to shoot your business,
+                your people and your finished jobs. The photos are yours to use anywhere.
+              </li>
+              <li>
                 <b>It all stays yours</b>
                 Your name, web address, words and photos belong to you on every plan.
               </li>
