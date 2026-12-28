@@ -2,12 +2,14 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
 import { Mark } from "~/components/mark.tsx";
+import { shareTags } from "~/lib/hosts.ts";
 import { intakeCheck } from "~/server/fns.ts";
 
 const MAIL = "mailto:me@morgannstovold.com";
 const WRITE = `${MAIL}?subject=A%20website%20for%20my%20business`;
 const ABOUT =
   "Morgan Stovold designs, builds and looks after websites for local businesses and nonprofits in the Bay Area. You see the design before you pay anything.";
+const SHARED = shareTags("/", "Morgan Stovold | Websites for local businesses", ABOUT);
 
 const BEAT = "M0 60 H760 q10 -12 20 0 H808 l7 9 l11 -62 l12 82 l8 -29 H900 q16 -18 32 0 H1200";
 
@@ -86,10 +88,9 @@ export const Route = createFileRoute("/")({
     meta: [
       { title: "Morgan Stovold | Websites for local businesses, built and looked after" },
       { name: "description", content: ABOUT },
-      { property: "og:title", content: "Morgan Stovold | Websites for local businesses" },
-      { property: "og:description", content: ABOUT },
-      { property: "og:type", content: "website" },
+      ...SHARED.meta,
     ],
+    links: SHARED.links,
   }),
   component: HomePage,
 });

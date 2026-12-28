@@ -6,6 +6,37 @@
  */
 export type Site = "studio" | "public" | "both";
 
+/** The main address, as links shared elsewhere must spell it: a share picture and a canonical link need all of it. */
+export const HOME_URL = "https://morgannstovold.com";
+/** The picture a text message or a social post shows beside a link to the public pages. 1200 by 630. */
+export const SHARE = {
+  url: `${HOME_URL}/share.png`,
+  alt: "A website your business can be proud of, looked after for you. Morgan Stovold.",
+};
+
+/** What a link to a public page carries so that it is shown with its picture, under one address. */
+export function shareTags(path: "/" | "/start", title: string, about: string) {
+  const url = `${HOME_URL}${path}`;
+  return {
+    meta: [
+      { property: "og:title", content: title },
+      { property: "og:description", content: about },
+      { property: "og:type", content: "website" },
+      { property: "og:site_name", content: "Morgan Stovold" },
+      { property: "og:url", content: url },
+      { property: "og:image", content: SHARE.url },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
+      { property: "og:image:alt", content: SHARE.alt },
+      { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: title },
+      { name: "twitter:description", content: about },
+      { name: "twitter:image", content: SHARE.url },
+    ],
+    links: [{ rel: "canonical", href: url }],
+  };
+}
+
 const hostOnly = (host: string) => host.toLowerCase().replace(/:\d+$/, "");
 
 /** `publicHost` is the main address's host name, without a port. */

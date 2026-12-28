@@ -7,7 +7,7 @@ import { and, desc, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 
 import { agreements, companies, sites, submissions } from "./db/schema.ts";
 import { authenticate, authModeFrom } from "./lib/auth.ts";
-import { siteOf } from "./lib/hosts.ts";
+import { HOME_URL, siteOf } from "./lib/hosts.ts";
 import { tick as adsTick } from "./server/ads.server.ts";
 import * as keys from "./server/connections.server.ts";
 import * as content from "./server/content.server.ts";
@@ -307,7 +307,7 @@ async function owned(url: URL, request: Request, bindings: Env, ctx: ExecutionCo
 
 /** What the main address answers: the page, its form, and the files and calls the page itself makes. */
 const PUBLIC =
-  /^\/($|start$|preview\/|api\/intake$|assets\/|work\/|_serverFn\/|_build\/|favicon\.(svg|png)$|apple-touch-icon\.png$|robots\.txt$|@|src\/|node_modules\/)/;
+  /^\/($|start$|preview\/|api\/intake$|assets\/|work\/|_serverFn\/|_build\/|favicon\.(svg|png)$|apple-touch-icon\.png$|share\.png$|sitemap\.xml$|robots\.txt$|@|src\/|node_modules\/)/;
 
 export default {
   /** Websites handed out for grading. See `gradeBatch`. */
@@ -344,6 +344,14 @@ export default {
     if (pathname === "/favicon.ico") return Response.redirect(`${url.origin}/favicon.png`, 301);
     // The old portfolio had its form at /contact; links to it should land on the new one.
     if (site === "public" && /^\/contact\/?$/.test(pathname)) return Response.redirect(`${url.origin}/start`, 301);
+    // The two public pages, for search engines.
+    if (site === "public" && pathname === "/sitemap.xml")
+      return new Response(
+        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${["/", "/start"]
+          .map((path) => `<url><loc>${HOME_URL}${path}</loc></url>`)
+          .join("")}</urlset>\n`,
+        { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" } },
+      );
     if (site === "public" && !PUBLIC.test(pathname)) {
       // The form's address typed with a slash or a capital is still the form.
       if (pathname.toLowerCase().replace(/\/+$/, "") === "/start")
