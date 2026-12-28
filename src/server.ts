@@ -260,6 +260,14 @@ async function owned(url: URL, request: Request, bindings: Env, ctx: ExecutionCo
     const { photoFile, sizeOf } = await import("./server/shoots.server.ts");
     return photoFile(shot[1]!, sizeOf(shot[2]!));
   }
+  // The papers a photographer signs, to print: their agreement, and the release for one shoot.
+  const papers = /^\/api\/(photographers|shoots)\/([\w-]{36})\/(agreement|release)\.pdf$/.exec(pathname);
+  if (papers) {
+    const shoots = await import("./server/shoots.server.ts");
+    if (papers[1] === "photographers" && papers[3] === "agreement") return shoots.agreementPaper(papers[2]!);
+    if (papers[1] === "shoots" && papers[3] === "release") return shoots.releasePaper(papers[2]!);
+    return text("Not found", 404);
+  }
   const album = /^\/api\/shoots\/([\w-]{36})\.zip$/.exec(pathname);
   if (album) return (await import("./server/shoots.server.ts")).shootZip(album[1]!);
   const receipt = /^\/api\/expenses\/([\w-]{36})\/receipt$/.exec(pathname);
@@ -337,6 +345,12 @@ export default {
     // The old portfolio had its form at /contact; links to it should land on the new one.
     if (site === "public" && /^\/contact\/?$/.test(pathname)) return Response.redirect(`${url.origin}/start`, 301);
     if (site === "public" && !PUBLIC.test(pathname)) {
+      // The form's address typed with a slash or a capital is still the form.
+      if (pathname.toLowerCase().replace(/\/+$/, "") === "/start")
+        return Response.redirect(`${url.origin}/start${url.search}`, 301);
+      // Only Studio's own addresses hop to the studio address. Anything else is a mistyped address, and the home
+      // page is a better answer to a visitor than a sign-in wall.
+      if (!/^\/(app|portal|api)(\/|$)/.test(pathname)) return Response.redirect(`${url.origin}/`, 302);
       const screen = pathname === "/app" || pathname.startsWith("/app/");
       const there = screen ? DASH_URL(pathname.slice(4) || "/") : `${APP_URL()}${pathname}`;
       return Response.redirect(`${there}${url.search}`, 302);

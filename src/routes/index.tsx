@@ -487,26 +487,32 @@ function HomePage() {
                 </ul>
               </article>
             </div>
-            <ul className="every">
-              <li>
-                <b>Photos and galleries</b>
-                Any plan can include a photo gallery or a showcase of your work. Send me new photos and I add them.
-              </li>
-              <li>
-                <b>Professional photography</b>
-                No good pictures of your work? I can bring in an experienced local photographer to shoot your business,
-                your people and your finished jobs. The photos are yours to use anywhere.
-              </li>
-              <li>
-                <b>It all stays yours</b>
-                Your name, web address, words and photos belong to you on every plan.
-              </li>
-              <li>
-                <b>Monthly or yearly</b>
-                Paying monthly starts with a three-month term. Pay for a year and two months are free. After that first
-                term you can leave with 30 days’ notice.
-              </li>
-            </ul>
+            <dl className="every">
+              <div>
+                <dt>Photos and galleries</dt>
+                <dd>
+                  Any plan can include a photo gallery or a showcase of your work. Send me new photos and I add them.
+                </dd>
+              </div>
+              <div>
+                <dt>Professional photography</dt>
+                <dd>
+                  No good pictures of your work? I can bring in an experienced local photographer to shoot your
+                  business, your people and your finished jobs. The photos are yours to use anywhere.
+                </dd>
+              </div>
+              <div>
+                <dt>It all stays yours</dt>
+                <dd>Your name, web address, words and photos belong to you on every plan.</dd>
+              </div>
+              <div>
+                <dt>Monthly or yearly</dt>
+                <dd>
+                  Paying monthly starts with a three-month term. Pay for a year and two months are free. After that
+                  first term you can leave with 30 days’ notice.
+                </dd>
+              </div>
+            </dl>
           </section>
         </div>
 

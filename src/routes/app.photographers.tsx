@@ -5,6 +5,7 @@ import {
   BadgeCheck,
   Camera,
   CircleDollarSign,
+  Download,
   FileCheck,
   MapPin,
   Phone,
@@ -22,6 +23,7 @@ import { None, Table } from "~/components/table.tsx";
 import {
   Avatar,
   Button,
+  ButtonLink,
   Confirm,
   Editable,
   Empty,
@@ -232,6 +234,9 @@ function PhotographersPage() {
                 you have paid one person {money(formThreshold(year))} or more in a year, by any means, cash included.
                 Keep the signed forms yourself; Studio records only the day you got them.
               </p>
+              <ButtonLink href={`/api/photographers/${one.id}/agreement.pdf`} icon={<Download />}>
+                Agreement to sign
+              </ButtonLink>
               <Field label="Portfolio">
                 <Input
                   defaultValue={one.portfolio ?? ""}

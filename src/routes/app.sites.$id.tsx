@@ -346,7 +346,8 @@ function SitePage() {
                   <legend className="text-muted">Blog, gallery, events and sponsors</legend>
                   <p className="mt-1 text-xs leading-relaxed text-muted">
                     The page each is listed on, as in the site's plan. With one filled in, the client's page offers the
-                    editor for it. A deploy of a site that has them fills these in.
+                    editor for it. Every deploy writes these from the site's plan, so a change typed here lasts until
+                    the next one.
                   </p>
                   <div className="mt-2 grid gap-3 sm:grid-cols-2">
                     {(["posts", "albums", "events", "sponsors"] as const).map((kind) => (

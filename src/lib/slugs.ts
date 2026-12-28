@@ -10,3 +10,6 @@ export function remember(rows: readonly { id: string; slug: string | null }[] | 
 
 /** The readable name for a company's address, or what was given when it is not known yet. */
 export const addressOf = (id: string) => names.get(id) ?? id;
+
+/** The address of a list page on a site, as a site's plan writes it: "/news/" or "/about/team/". */
+export const PAGE_PATH = /^\/([a-z0-9-]+\/)+$/;

@@ -37,6 +37,7 @@ import {
   termsOf,
 } from "../lib/plans.ts";
 import { stageOf } from "../lib/portal.ts";
+import { PAGE_PATH } from "../lib/slugs.ts";
 import * as ads from "./ads.server.ts";
 import * as keys from "./connections.server.ts";
 import {
@@ -83,7 +84,7 @@ const cents = z.number().int().min(0).max(100_000_00);
 const time = z.number().int().nullable();
 
 /** What may be written to each table. Anything not listed here cannot be changed from the browser. */
-const pagePath = z.string().regex(/^\/([a-z0-9-]+\/)+$/, "A page path looks like /news/");
+const pagePath = z.string().regex(PAGE_PATH, "A page path looks like /news/");
 const FIELDS = {
   companies: z.object({
     name: short.min(1),

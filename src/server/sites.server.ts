@@ -20,6 +20,7 @@ import {
   tasks,
 } from "../db/schema.ts";
 import { guideFor, SITES_TARGET } from "../lib/portal.ts";
+import { PAGE_PATH } from "../lib/slugs.ts";
 import { db, log, Problem, settleTasks } from "./core.server.ts";
 
 const text = (body: string, status: number) => new Response(body, { status });
@@ -67,8 +68,11 @@ const Progress = z.object({
   run: z.url().max(300).optional(),
 });
 
-/** A deploy still counts as under way for this long without word from its job. The job itself stops at ten minutes. */
-export const DEPLOY_WAIT = 15 * 60_000;
+/**
+ * A deploy still counts as under way for this long without word from its job. The job itself stops at thirty
+ * minutes, so a note that arrives any later than this cannot be about the same run.
+ */
+export const DEPLOY_WAIT = 35 * 60_000;
 
 /** The row a note from the job belongs to: the deploy of that stage still under way, else a new one (a push). */
 async function deployRow(siteId: string, stage: "preview" | "live") {
@@ -90,6 +94,8 @@ async function deployRow(siteId: string, stage: "preview" | "live") {
   return made!;
 }
 
+const pagePath = z.string().regex(PAGE_PATH);
+
 const Deploy = z.object({
   stage: z.enum(["preview", "live"]),
   url: z.url().max(300),
@@ -103,6 +109,18 @@ const Deploy = z.object({
     seo: z.number().min(0).max(100),
   }),
   run: z.url().max(300).optional(),
+  /**
+   * The page each of the site's lists lives at, from its plan: {} for a site with none. A note from before sites
+   * sent this leaves what Studio has alone.
+   */
+  content: z
+    .object({
+      posts: pagePath.optional(),
+      albums: pagePath.optional(),
+      events: pagePath.optional(),
+      sponsors: pagePath.optional(),
+    })
+    .optional(),
 });
 
 /**
@@ -152,7 +170,10 @@ export async function siteDeployed(slug: string, request: Request): Promise<Resp
     return text("ok", 200);
   }
 
-  const deploy: SiteDeploy = { ...note, at: Date.now() };
+  const { content, ...shown } = note;
+  const deploy: SiteDeploy = { ...shown, at: Date.now() };
+  // The site's own plan is the truth about where its lists are, so each deploy writes them over what was typed.
+  const lists = content && { content: Object.keys(content).length ? content : null };
   const row = await deployRow(site.id, note.stage);
   await db()
     .update(siteDeploys)
@@ -173,9 +194,10 @@ export async function siteDeployed(slug: string, request: Request): Promise<Resp
         ? {
             previewDeploy: deploy,
             status: site.status === "planning" || site.status === "building" ? "review" : site.status,
+            ...lists,
           }
         : // The domain is typed in Studio, never taken from a deploy: a late one must not put an old domain back.
-          { liveDeploy: deploy },
+          { liveDeploy: deploy, ...lists },
     )
     .where(eq(sites.id, site.id));
   // Every deploy is in the site's own history. The company's activity keeps the moments that matter to the

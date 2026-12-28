@@ -388,6 +388,17 @@ function ShootPage() {
                 No release recorded. A site build will not take these photos until there is one.
               </p>
             )}
+            {shoot.photographerId && shoot.companyId ? (
+              <div className="mt-3">
+                <ButtonLink href={`/api/shoots/${id}/release.pdf`} icon={<Download />}>
+                  Release to sign
+                </ButtonLink>
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-muted">
+                Choose the photographer and the client to print the release for this shoot.
+              </p>
+            )}
           </Block>
 
           <Block

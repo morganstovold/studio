@@ -179,8 +179,8 @@ export const sites = sqliteTable("sites", {
   /** When a live site stopped answering, until it answers again. */
   downSince: integer(),
   /**
-   * The blog and gallery this site has, and the page each lives at, as its deploy reported them. Empty for a site
-   * that has neither. The client page offers the editor only for what is here.
+   * The blog, gallery, events and sponsors this site has, and the page each lives at, as its last deploy reported
+   * them. Empty for a site that has none. The client page offers the editor only for what is here.
    */
   content: text({ mode: "json" }).$type<SiteContent>(),
   createdAt: created(),

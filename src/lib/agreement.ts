@@ -108,7 +108,7 @@ export interface Template {
  * The wording every agreement starts from. Edits made in the app are saved on top of this and raise the version.
  */
 export const STARTER: Template = {
-  version: "2026-12 draft 8",
+  version: "2026-12 draft 9",
   savedAt: null,
   body: `WEBSITE SERVICE AGREEMENT
 
@@ -135,9 +135,10 @@ A redesign, a rebrand, new features, new pages that need new design, large conte
 
 4. What is not included
 Unless the plan above or an accepted quote says otherwise, this agreement does not include email accounts, domain registration and renewal fees, search ranking work, advertising, writing new content beyond editing what the Client supplies, photography, or fees charged by outside services. The domain is registered in the Client’s name and the Client pays for it. If the Studio registers a domain for the Client, it still belongs to the Client. Advertising, if the Client wants it, is covered by separate advertising terms.
+If the Client accepts a quote for a photo shoot, the Studio arranges an independent photographer it has chosen and agrees the day with the Client. The finished photos are delivered to the Client’s private page. Once the quote is paid, the photos belong to the Client, who may use them anywhere, and the Studio obtains the photographer’s signed release to make that so. The photographer and the Studio may show the photos in their own portfolios unless the Client asks otherwise before the shoot. The Client arranges access to its premises and the permission of its staff and of anyone else who will be photographed, as section 5 says. A shoot may be moved or cancelled without charge with 48 hours’ notice. With less notice, half the quoted price is owed. If the photos do not cover what was agreed, the Studio will arrange for them to be corrected or reshot.
 
 5. The Client’s content
-The Client confirms that it has the right to use everything it supplies, including text, logos and photos. It confirms that it has permission from the people shown in photos, and from a parent or guardian where a child is shown. The Client gives the Studio permission to use this content to build, host and show the website.
+The Client confirms that it has the right to use everything it supplies, including text, logos and photos. It confirms that it has permission from the people shown in photos, including photos taken at a shoot the Studio arranged for it, and from a parent or guardian where a child is shown. The Client gives the Studio permission to use this content to build, host and show the website.
 The Client is responsible for the accuracy of what the website says about it, including its services, prices, licences, credentials, testimonials, programs, finances, fundraising and tax status, and for checking these before the website goes live. The Client is responsible for following the advertising, licensing and professional rules that apply to its own work.
 
 6. Payments and donations

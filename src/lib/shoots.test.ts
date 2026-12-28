@@ -1,8 +1,9 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { photographerAgreement, photoRelease } from "./papers.ts";
 import {
   crc32,
   formState,
@@ -83,4 +84,25 @@ test("an empty album is still a zip", async () => {
   const made = new Uint8Array(await new Response(zipStream([])).arrayBuffer());
   expect(made.length).toBe(22);
   expect(zipLength([])).toBe(22);
+});
+
+describe("the photographer's papers", () => {
+  const who = { studio: "Stovold Studio", studioAddress: "1 Main St", studioEmail: "a@b.c", photographer: "Sam Lee" };
+  test("the agreement fills every field and never calls the work made for hire", () => {
+    const text = photographerAgreement(who);
+    expect(text).not.toMatch(/\{\{|\[\w/);
+    expect(text).toContain("Sam Lee");
+    expect(text.toLowerCase()).not.toContain("for hire");
+  });
+  test("the release names the client and leaves out what is not known", () => {
+    const base = { ...who, client: "Harbor Cafe", shoot: "Spring menu", when: "", place: "", photos: 0, fee: "" };
+    const bare = photoRelease(base);
+    expect(bare).toContain("Shoot: Spring menu\n");
+    expect(bare).toContain("the fee agreed for this shoot");
+    const full = photoRelease({ ...base, when: "January 14, 2027", place: "the cafe", photos: 25, fee: "$350" });
+    expect(full).toContain("Shoot: Spring menu, January 14, 2027, at the cafe");
+    expect(full).toContain("the 25 finished photos delivered");
+    expect(full).toContain("the fee of $350 for this shoot");
+    expect(full).not.toMatch(/\{\{|\[\w/);
+  });
 });

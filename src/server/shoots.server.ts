@@ -14,6 +14,8 @@ import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import * as t from "../db/schema.ts";
+import { money } from "../lib/format.ts";
+import { photographerAgreement, photoRelease } from "../lib/papers.ts";
 import {
   crc32,
   MAX_PHOTO_BYTES,
@@ -26,7 +28,7 @@ import {
   zipLength,
   zipStream,
 } from "../lib/shoots.ts";
-import { db, found, log, Problem, secretToken } from "./core.server.ts";
+import { db, found, log, Problem, profile, secretToken } from "./core.server.ts";
 import { type Actor, reader, record } from "./members.server.ts";
 import { signedBy } from "./sites.server.ts";
 
@@ -233,6 +235,69 @@ export async function clientZip(token: string, shootId: string, request: Request
 export async function shootZip(shootId: string): Promise<Response> {
   const [shoot] = await db().select().from(t.shoots).where(eq(t.shoots.id, shootId));
   return shoot ? zipOf(shoot, shoot.title) : text("Not found", 404);
+}
+
+// ── The photographer's papers ────────────────────────────────────────────────────────────────────────────────────
+
+const paper = async (body: string, signer: string, name: string): Promise<Response> => {
+  const { signedPdf } = await import("./agreements.server.ts");
+  return new Response((await signedPdf(body, [], signer)) as BodyInit, {
+    headers: {
+      "content-type": "application/pdf",
+      "content-disposition": `attachment; filename="${quoted(name)}.pdf"`,
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store",
+    },
+  });
+};
+
+const studioDetails = async () => {
+  const gmail = await import("./gmail.server.ts");
+  const [me, google] = await Promise.all([profile(), gmail.connection()]);
+  return { studio: me.studio, studioAddress: me.address, studioEmail: google?.email ?? "" };
+};
+
+/** The agreement a photographer signs once, as a page to print and sign. */
+export async function agreementPaper(photographerId: string): Promise<Response> {
+  const [who] = await db().select().from(t.photographers).where(eq(t.photographers.id, photographerId));
+  if (!who) return text("Not found", 404);
+  const body = photographerAgreement({ ...(await studioDetails()), photographer: who.name });
+  return paper(body, who.name, `Photographer agreement - ${who.name}`);
+}
+
+/** The release for one shoot, as a page to print and sign. It needs to know who shot it and for whom. */
+export async function releasePaper(shootId: string): Promise<Response> {
+  const [row] = await db()
+    .select({ shoot: t.shoots, photographer: t.photographers.name, client: t.companies.name })
+    .from(t.shoots)
+    .leftJoin(t.photographers, eq(t.shoots.photographerId, t.photographers.id))
+    .leftJoin(t.companies, eq(t.shoots.companyId, t.companies.id))
+    .where(eq(t.shoots.id, shootId));
+  if (!row) return text("Not found", 404);
+  if (!row.photographer || !row.client)
+    return text("Choose the photographer and the client for this shoot first. The release names both.", 409);
+  const [count] = await db()
+    .select({ n: sql<number>`count(*)` })
+    .from(t.shootPhotos)
+    .where(eq(t.shootPhotos.shootId, shootId));
+  const { shoot } = row;
+  const body = photoRelease({
+    ...(await studioDetails()),
+    photographer: row.photographer,
+    client: row.client,
+    shoot: shoot.title,
+    when: shoot.day
+      ? new Date(`${shoot.day}T12:00:00`).toLocaleDateString("en-US", {
+          month: "long",
+          day: "numeric",
+          year: "numeric",
+        })
+      : "",
+    place: shoot.place ?? "",
+    photos: count?.n ?? 0,
+    fee: shoot.feeCents > 0 ? money(shoot.feeCents) : "",
+  });
+  return paper(body, row.photographer, `Photo release - ${shoot.title}`);
 }
 
 async function zipOf(shoot: typeof t.shoots.$inferSelect, name: string): Promise<Response> {
