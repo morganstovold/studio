@@ -319,24 +319,24 @@ function NewPhotographer({ onClose }: { onClose: () => void }) {
       }
     >
       <form id={form} onSubmit={submit} className="space-y-4">
-        <Field label="Name">
+        <Field label="Name" error={add.problem("name")}>
           {/* oxlint-disable-next-line jsx-a11y/no-autofocus */}
           <Input required autoFocus {...text("name")} />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Email">
+          <Field label="Email" error={add.problem("email")}>
             <Input type="email" {...text("email")} />
           </Field>
-          <Field label="Phone">
+          <Field label="Phone" error={add.problem("phone")}>
             <Input type="tel" {...text("phone")} />
           </Field>
-          <Field label="Works in">
+          <Field label="Works in" error={add.problem("area")}>
             <Input placeholder="Benicia and Vallejo" {...text("area")} />
           </Field>
-          <Field label="Portfolio">
+          <Field label="Portfolio" error={add.problem("portfolio")}>
             <Input placeholder="https://" {...text("portfolio")} />
           </Field>
-          <Field label="Paid by">
+          <Field label="Paid by" error={add.problem("payBy")}>
             <Pick
               plain
               label="Paid by"
@@ -345,11 +345,11 @@ function NewPhotographer({ onClose }: { onClose: () => void }) {
               onPick={(value) => setV((now) => ({ ...now, payBy: value }))}
             />
           </Field>
-          <Field label="Pay to">
+          <Field label="Pay to" error={add.problem("payTo")}>
             <Input placeholder="@name or number" {...text("payTo")} />
           </Field>
         </div>
-        <Field label="Rates">
+        <Field label="Rates" error={add.problem("rates")}>
           <Textarea rows={2} placeholder="What they charge, in their words" {...text("rates")} />
         </Field>
       </form>

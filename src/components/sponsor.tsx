@@ -117,7 +117,7 @@ export function SponsorEditor({
     >
       <div className="space-y-4">
         {sponsor && <StateTag state={sponsor.state} />}
-        <Field label="Name">
+        <Field label="Name" error={save.problem("title")}>
           <Input value={name} maxLength={140} autoComplete="off" onChange={(event) => setName(event.target.value)} />
         </Field>
         <div>
@@ -140,7 +140,7 @@ export function SponsorEditor({
             A PNG or JPEG file. It is shown whole, never cut to fit.
           </p>
         </div>
-        <Field label="Website" hint="Their own website. Leave empty if they have none.">
+        <Field label="Website" hint="Their own website. Leave empty if they have none." error={save.problem("link")}>
           <Input
             value={link}
             maxLength={500}
@@ -151,10 +151,10 @@ export function SponsorEditor({
             onChange={(event) => setLink(event.target.value)}
           />
         </Field>
-        <Field label="Group" hint="Such as Business, Family or Gold">
+        <Field label="Group" hint="Such as Business, Family or Gold" error={save.problem("tier")}>
           <Input value={tier} maxLength={80} onChange={(event) => setTier(event.target.value)} />
         </Field>
-        <Field label="Note" hint="A few words shown with them, if you want any.">
+        <Field label="Note" hint="A few words shown with them, if you want any." error={save.problem("note")}>
           <Input value={note} maxLength={140} onChange={(event) => setNote(event.target.value)} />
         </Field>
       </div>

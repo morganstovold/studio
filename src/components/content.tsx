@@ -4,13 +4,26 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ImagePlus, Loader2, LogOut } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import type { Picture } from "~/db/schema.ts";
 import { pictureSet, pictureSrc } from "~/lib/doc.ts";
 import { addPicture, askCode, leave, enterCode } from "~/server/content.ts";
 
-import { Button, cx, Field, Input, problemText, Tag, Textarea, toast, useAct } from "./ui.tsx";
+import {
+  Button,
+  cx,
+  Field,
+  FileDrop,
+  FileDropButton,
+  Input,
+  problemText,
+  Tag,
+  Textarea,
+  TextButton,
+  toast,
+  useAct,
+} from "./ui.tsx";
 
 /** The server says this when a screen needs a signed-in person. */
 export const needsSignIn = (error: unknown) => problemText(error) === "Please sign in to continue.";
@@ -33,14 +46,9 @@ export function Whose({
   return (
     <p className="flex min-w-0 items-center gap-2 text-muted">
       <span className="truncate">{me.role === "studio" ? "You, from Studio" : me.name}</span>
-      <button
-        type="button"
-        disabled={out.isPending}
-        onClick={() => out.mutate(undefined)}
-        className="shrink-0 underline decoration-line-2 underline-offset-4 hover:text-ink"
-      >
+      <TextButton line disabled={out.isPending} onClick={() => out.mutate(undefined)} className="shrink-0">
         Sign out
-      </button>
+      </TextButton>
     </p>
   );
 }
@@ -72,7 +80,7 @@ export function SignIn({ token, name, studio }: { token: string; name: string; s
               <p className="text-sm leading-relaxed text-ink-2">
                 Type your email address and we will send you a code. There is no password.
               </p>
-              <Field label="Your email">
+              <Field label="Your email" error={ask.problem("email")}>
                 <Input
                   type="email"
                   autoComplete="email"
@@ -100,7 +108,7 @@ export function SignIn({ token, name, studio }: { token: string; name: string; s
                 If <b className="font-medium text-ink">{email}</b> is on this account, a six-digit code is on its way.
                 It can take a minute. Check your spam folder too.
               </p>
-              <Field label="Code">
+              <Field label="Code" error={enter.problem("code")}>
                 <Input
                   inputMode="numeric"
                   autoComplete="one-time-code"
@@ -118,17 +126,16 @@ export function SignIn({ token, name, studio }: { token: string; name: string; s
                 Sign in
               </Button>
               <div className="flex justify-between text-sm">
-                <button type="button" className="text-muted underline" onClick={() => setSent(false)}>
+                <TextButton line onClick={() => setSent(false)}>
                   Use another address
-                </button>
-                <button
-                  type="button"
-                  className="text-muted underline"
+                </TextButton>
+                <TextButton
+                  line
                   disabled={ask.isPending}
                   onClick={() => ask.mutate(undefined, { onSuccess: () => toast("A new code is on its way") })}
                 >
                   Send a new code
-                </button>
+                </TextButton>
               </div>
             </form>
           )}
@@ -274,9 +281,7 @@ export function AddPhotos({
   onAdd: (picture: Picture) => void;
   className?: string;
 }) {
-  const input = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<string | null>(null);
-  const [over, setOver] = useState(false);
   const take = async (list: FileList | File[] | null) => {
     const files = [...(list ?? [])].filter(
       (file) => file.type.startsWith("image/") || /\.(heic|heif)$/i.test(file.name),
@@ -291,46 +296,27 @@ export function AddPhotos({
     setProgress(null);
   };
   return (
-    // The label is the button: a click anywhere on it opens the file chooser, and a drop is the same act by mouse.
-    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
-    <label
-      onDragOver={(event) => {
-        event.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(event) => {
-        event.preventDefault();
-        setOver(false);
-        void take(event.dataTransfer.files);
-      }}
-      className={cx(
-        "flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed px-4 py-6 text-center text-sm transition-colors",
-        over ? "border-accent bg-accent/5" : "border-line-2 hover:bg-hover",
-        className,
-      )}
+    <FileDrop
+      many={many}
+      accept="image/*,.heic,.heif"
+      busy={!!progress}
+      onFiles={(files) => void take(files)}
+      className={cx("flex flex-col items-center justify-center gap-1.5 px-4 py-6 text-center text-sm", className)}
     >
       {progress ? <Loader2 className="size-5 animate-spin text-muted" /> : <ImagePlus className="size-5 text-muted" />}
-      <span className="font-medium">{progress ?? label}</span>
-      {!progress && (
-        <span className="text-xs text-muted">
-          {many ? "Choose photos, or drop them here" : "Choose a photo, or drop one here"}
-        </span>
+      {progress ? (
+        <output className="font-medium">{progress}</output>
+      ) : (
+        <>
+          <FileDropButton className="rounded-md px-1.5 font-medium outline-none after:absolute after:inset-0 hover:underline focus-visible:ring-2 focus-visible:ring-accent/40">
+            {label}
+          </FileDropButton>
+          <span className="text-xs text-muted">
+            {many ? "Choose photos, or drop them here" : "Choose a photo, or drop one here"}
+          </span>
+        </>
       )}
-      <input
-        ref={input}
-        type="file"
-        accept="image/*,.heic,.heif"
-        multiple={!!many}
-        disabled={!!progress}
-        className="sr-only"
-        onChange={(event) => {
-          void take(event.target.files).then(() => {
-            if (input.current) input.current.value = "";
-          });
-        }}
-      />
-    </label>
+    </FileDrop>
   );
 }
 

@@ -38,12 +38,16 @@ import {
 import { AgreementEditor } from "./agreement.tsx";
 import { Block, copy } from "./site.tsx";
 import {
+  Amount,
   Button,
   ButtonLink,
   Checkbox,
   Confirm,
+  DayPick,
   Failed,
   Field,
+  FilePick,
+  Hint,
   Input,
   Leaving,
   Loading,
@@ -52,6 +56,7 @@ import {
   Segmented,
   Tag,
   Textarea,
+  TextButton,
   useAct,
 } from "./ui.tsx";
 
@@ -126,13 +131,9 @@ export function BillingTab({ record: r }: { record: Company }) {
         <p className="text-sm leading-relaxed text-muted">
           One private link where {c.name} can see their new site, sign the agreement, pay, and ask for changes.{" "}
           {r.portalUrl && (
-            <button
-              type="button"
-              className="text-ink underline decoration-line-2 underline-offset-3"
-              onClick={() => setClosing(true)}
-            >
+            <TextButton tone="ink" line onClick={() => setClosing(true)}>
               Switch off this link
-            </button>
+            </TextButton>
           )}
         </p>
         {r.portalUrl && <PortalNote key={c.id} id={c.id} saved={r.portalNote} name={c.name} />}
@@ -209,14 +210,15 @@ export function BillingTab({ record: r }: { record: Company }) {
                   </Button>
                 )}
                 {(a.status === "signed" || a.status === "sent") && (
-                  <a
-                    href={`/api/agreement/${a.id}`}
-                    aria-label={a.status === "signed" ? "Download signed agreement" : "Download a copy to print"}
-                    title={a.status === "signed" ? "Download signed agreement" : "Download a copy to print"}
-                    className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-ink"
-                  >
-                    <Download className="size-4" />
-                  </a>
+                  <Hint label={a.status === "signed" ? "Download signed agreement" : "Download a copy to print"}>
+                    <a
+                      href={`/api/agreement/${a.id}`}
+                      aria-label={a.status === "signed" ? "Download signed agreement" : "Download a copy to print"}
+                      className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-ink"
+                    >
+                      <Download className="size-4" />
+                    </a>
+                  </Hint>
                 )}
                 {a.status === "sent" && (
                   <Button look="ghost" onClick={() => undo.mutate({ table: "agreements", id: a.id })}>
@@ -518,7 +520,7 @@ function PriceModal({ companyId, offer, onClose }: { companyId: string; offer: T
     >
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Plan" hint={PLANS[plan].includes}>
+          <Field label="Plan" hint={PLANS[plan].includes} error={save.problem("plan")}>
             <Pick
               plain
               label="Plan"
@@ -530,7 +532,11 @@ function PriceModal({ companyId, offer, onClose }: { companyId: string; offer: T
               onPick={(value) => isPlan(value) && move(value, yearly)}
             />
           </Field>
-          <Field label="They pay" hint="A year at once costs ten months, so two are free.">
+          <Field
+            label="They pay"
+            hint="A year at once costs ten months, so two are free."
+            error={save.problem("yearly")}
+          >
             <Segmented
               label="They pay"
               value={yearly ? "year" : "month"}
@@ -541,13 +547,25 @@ function PriceModal({ companyId, offer, onClose }: { companyId: string; offer: T
               onPick={(value) => move(plan, value === "year")}
             />
           </Field>
-          <Field label={yearly ? "Price each year" : "Price each month"} hint={`Standard is ${money(usual.price)}.`}>
-            <Input type="number" min={1} step="1" value={price} onChange={(e) => setPrice(e.target.value)} />
+          <Field
+            label={yearly ? "Price each year" : "Price each month"}
+            hint={`Standard is ${money(usual.price)}.`}
+            error={save.problem("price")}
+          >
+            <Amount whole min={1} value={price} onChange={setPrice} />
           </Field>
-          <Field label="Setup, paid once" hint={`Standard is ${money(usual.setup)}. Enter 0 to waive it.`}>
-            <Input type="number" min={0} step="1" value={setup} onChange={(e) => setSetup(e.target.value)} />
+          <Field
+            label="Setup, paid once"
+            hint={`Standard is ${money(usual.setup)}. Enter 0 to waive it.`}
+            error={save.problem("setup")}
+          >
+            <Amount whole value={setup} onChange={setSetup} />
           </Field>
-          <Field label="Free months at the start" hint="They give their card when they sign up and are charged after.">
+          <Field
+            label="Free months at the start"
+            hint="They give their card when they sign up and are charged after."
+            error={save.problem("freeMonths")}
+          >
             <Pick
               plain
               label="Free months at the start"
@@ -559,7 +577,7 @@ function PriceModal({ companyId, offer, onClose }: { companyId: string; offer: T
               onPick={(value) => setFreeMonths(Number(value))}
             />
           </Field>
-          <Field label="Why this price" hint="Only you see this.">
+          <Field label="Why this price" hint="Only you see this." error={save.problem("note")}>
             <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="First client in Benicia" />
           </Field>
         </div>
@@ -609,22 +627,14 @@ function QuoteModal({ companyId, onClose }: { companyId: string; onClose: () => 
       }
     >
       <div className="space-y-4">
-        <Field label="What it is">
+        <Field label="What it is" error={save.problem("title")}>
           <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Event registration page" />
         </Field>
-        <Field label="What is included" hint="They read this before they accept.">
+        <Field label="What is included" hint="They read this before they accept." error={save.problem("scope")}>
           <Textarea rows={4} value={scope} onChange={(e) => setScope(e.target.value)} />
         </Field>
-        <Field label="Price" hint="One price for the whole job, charged once.">
-          <Input
-            type="number"
-            min={0}
-            step="1"
-            placeholder="$"
-            className="w-40!"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
+        <Field label="Price" hint="One price for the whole job, charged once." error={save.problem("cents")}>
+          <Amount whole className="w-40!" value={amount} onChange={setAmount} />
         </Field>
         <div className="flex items-center gap-2.5 text-sm">
           <Checkbox on={agreed} onChange={setAgreed} label="They already agreed" />
@@ -650,6 +660,7 @@ function PortalNote({ id, saved, name }: { id: string; saved: string; name: stri
       <Field
         label="A note from you"
         hint={`Shown at the top of their page, signed with your name. Write it the way you would say it to ${name} in person: what you noticed about them, and why you made this.`}
+        error={save.problem("note")}
       >
         <Textarea rows={4} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
@@ -688,7 +699,11 @@ function Lost({ id, name, onClose }: { id: string; name: string; onClose: () => 
         <li>Their client page link stops working, and your note to them is removed.</li>
         <li>The company, its notes, its sites and its timeline all stay.</li>
       </ul>
-      <Field label="Why was it lost?" hint="Only you see this. Price, timing, went with someone else, no reply.">
+      <Field
+        label="Why was it lost?"
+        hint="Only you see this. Price, timing, went with someone else, no reply."
+        error={close.problem("reason")}
+      >
         <Textarea rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
     </Modal>
@@ -747,23 +762,26 @@ function RecordSigned({
           For “{agreement.title}” signed on paper or sent back by email. It counts the same as signing on their page:
           they can then pay, and the text can no longer change.
         </p>
-        <Field label="Who signed">
+        <Field label="Who signed" error={save.problem("name")}>
           <Input required minLength={2} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Their email (optional)">
+          <Field label="Their email (optional)" error={save.problem("email")}>
             <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
-          <Field label="Date signed">
-            <Input required type="date" value={on} onChange={(e) => setOn(e.target.value)} />
+          <Field label="Date signed" error={save.problem("on")}>
+            <DayPick past label="Date signed" value={on || null} onPick={(day) => setOn(day ?? "")} />
           </Field>
         </div>
-        <Field label="Their signed copy (PDF, JPEG or PNG)">
-          <input
-            type="file"
+        <Field
+          label="Their signed copy (PDF, JPEG or PNG)"
+          error={save.problem("file") || save.problem("type") || save.problem("data")}
+        >
+          <FilePick
+            label="Choose file"
             accept="application/pdf,image/jpeg,image/png"
-            onChange={(e) => setFile(e.target.files?.[0])}
-            className="block w-full text-sm file:mr-3 file:rounded-lg file:border file:border-line-2 file:bg-raised file:px-3 file:py-1.5 file:text-sm"
+            value={file ?? null}
+            onPick={(next) => setFile(next ?? undefined)}
           />
         </Field>
         {!file && (

@@ -23,8 +23,11 @@ import { AgreementEditor } from "~/components/agreement.tsx";
 import { Top } from "~/components/shell.tsx";
 import { copy } from "~/components/site.tsx";
 import {
+  Amount,
   Button,
   ButtonLink,
+  Choice,
+  ChoiceGroup,
   Confirm,
   cx,
   Failed,
@@ -34,6 +37,7 @@ import {
   Loading,
   Modal,
   Pick,
+  Secret,
   Tag,
   toast,
   useAct,
@@ -159,19 +163,24 @@ function Studio({ s }: { s: Saved }) {
         }}
       >
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Studio name">
+          <Field label="Studio name" error={save.problem("studio")}>
             <Input required {...text("studio")} />
           </Field>
-          <Field label="Your name">
+          <Field label="Your name" error={save.problem("sender")}>
             <Input required {...text("sender")} />
           </Field>
         </div>
-        <Field label="Postal address" hint="US law requires a postal address on first-contact email. A PO box is fine.">
+        <Field
+          label="Postal address"
+          hint="US law requires a postal address on first-contact email. A PO box is fine."
+          error={save.problem("address")}
+        >
           <Input placeholder="PO Box 123, Benicia, CA 94510" {...text("address")} />
         </Field>
         <Field
           label="About you"
           hint="One or two sentences in your own words, such as where you live and why you do this. The first email to a business opens with it."
+          error={save.problem("about")}
         >
           <Input
             placeholder="I live in Benicia and build websites for businesses around the East Bay."
@@ -179,18 +188,29 @@ function Studio({ s }: { s: Saved }) {
           />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Phone" hint="Optional. Shown under your name on outreach email.">
+          <Field label="Phone" hint="Optional. Shown under your name on outreach email." error={save.problem("phone")}>
             <Input type="tel" placeholder="(707) 555-0123" {...text("phone")} />
           </Field>
-          <Field label="Your website" hint="Optional. Shown as a plain address, not a link.">
+          <Field
+            label="Your website"
+            hint="Optional. Shown as a plain address, not a link."
+            error={save.problem("website")}
+          >
             <Input placeholder="morgannstovold.com" {...text("website")} />
           </Field>
         </div>
         <Field
           label="Outreach emails in 24 hours"
           hint="10 at most. Your client email uses the same mailbox, so a low number protects it."
+          error={save.problem("dailyLimit")}
         >
-          <Input type="number" min={0} max={10} className="w-24!" {...text("dailyLimit")} />
+          <Amount
+            unit="count"
+            max={10}
+            className="w-24!"
+            value={v.dailyLimit}
+            onChange={(dailyLimit) => setV((now) => ({ ...now, dailyLimit }))}
+          />
         </Field>
         <Button type="submit" look="primary" busy={save.isPending}>
           Save
@@ -461,11 +481,11 @@ function Connect({ service, appUrl, onClose }: { service: Service; appUrl: strin
               <Step n={3}>
                 Paste the two values Google shows. You only do this once.
                 <div className="mt-3 space-y-4">
-                  <Field label="Client ID">
+                  <Field label="Client ID" error={save.problem("id")}>
                     <Input {...text("id")} placeholder="….apps.googleusercontent.com" />
                   </Field>
-                  <Field label="Client secret">
-                    <Input type="password" {...text("secret")} />
+                  <Field label="Client secret" error={save.problem("secret")}>
+                    <Secret {...text("secret")} />
                   </Field>
                 </div>
               </Step>
@@ -481,8 +501,8 @@ function Connect({ service, appUrl, onClose }: { service: Service; appUrl: strin
                 Make a restricted key with write access to Customers, Checkout Sessions, Invoices, Subscriptions,
                 Products, Prices and Webhook Endpoints, then paste it here.
                 <div className="mt-3">
-                  <Field label="Key">
-                    <Input type="password" {...text("key")} placeholder="rk_test_…" />
+                  <Field label="Key" error={save.problem("key")}>
+                    <Secret {...text("key")} placeholder="rk_test_…" />
                   </Field>
                 </div>
               </Step>
@@ -493,8 +513,9 @@ function Connect({ service, appUrl, onClose }: { service: Service; appUrl: strin
                     <Field
                       label="Signing secret"
                       hint={`Leave it empty and Studio sets this up once it has its own web address. By hand, use ${appUrl}/api/stripe/webhook. To add a secret to the key already saved, leave the key empty.`}
+                      error={save.problem("hook")}
                     >
-                      <Input type="password" {...text("hook")} placeholder="whsec_…" />
+                      <Secret {...text("hook")} placeholder="whsec_…" />
                     </Field>
                   </div>
                 </details>
@@ -512,11 +533,11 @@ function Connect({ service, appUrl, onClose }: { service: Service; appUrl: strin
               <Step n={3}>
                 Paste the two keys Cloudflare shows.
                 <div className="mt-3 space-y-4">
-                  <Field label="Site key">
+                  <Field label="Site key" error={save.problem("id")}>
                     <Input {...text("id")} placeholder="0x…" />
                   </Field>
-                  <Field label="Secret key">
-                    <Input type="password" {...text("secret")} />
+                  <Field label="Secret key" error={save.problem("secret")}>
+                    <Secret {...text("secret")} />
                   </Field>
                 </div>
               </Step>
@@ -607,13 +628,7 @@ const sketch = ([surface, side, line, accent]: readonly string[], half?: boolean
 function Look() {
   const { value } = usePreference(theme);
   const card = (key: "light" | "dark" | "system", label: string, picture: ReactNode) => (
-    <button
-      key={key}
-      type="button"
-      aria-pressed={value === key}
-      onClick={() => theme.set(key)}
-      className="text-left text-sm font-medium"
-    >
+    <Choice key={key} value={key} className="text-left text-sm font-medium">
       <span
         className={cx(
           "relative block overflow-hidden rounded-xl",
@@ -626,14 +641,19 @@ function Look() {
         {label}
         {value === key && <Check className="size-4 text-accent" />}
       </span>
-    </button>
+    </Choice>
   );
   return (
     <>
       <Heading title="Appearance">
         Saved in this browser. You can also switch from the menu under your studio name.
       </Heading>
-      <div className="grid gap-5 sm:grid-cols-3">
+      <ChoiceGroup
+        aria-label="Appearance"
+        value={value}
+        onValueChange={(next) => next && theme.set(next as "light" | "dark" | "system")}
+        className="grid gap-5 sm:grid-cols-3"
+      >
         {LOOKS.map(([key, label, colors]) => card(key, label, sketch(colors)))}
         {card(
           "system",
@@ -643,7 +663,7 @@ function Look() {
             {sketch(LOOKS[1][2], true)}
           </>,
         )}
-      </div>
+      </ChoiceGroup>
     </>
   );
 }

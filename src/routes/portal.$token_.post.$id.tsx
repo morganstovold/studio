@@ -70,13 +70,14 @@ function PostEditor({ token, entry, onRestored }: { token: string; entry: Entry;
       <div className="mx-auto grid max-w-[92rem] gap-6 px-4 pb-16 xl:grid-cols-[minmax(0,46rem)_minmax(0,1fr)] xl:pt-6">
         <main className={cx("min-w-0 space-y-5", view === "preview" && "hidden xl:block")}>
           <section className="rounded-2xl bg-raised p-5 shadow-card sm:p-7">
-            <input
+            <Input
+              bare
               aria-label="Title"
               placeholder="Title"
               value={draft.title}
               maxLength={140}
-              onChange={(event) => change({ title: event.target.value })}
-              className="w-full bg-transparent font-serif text-3xl leading-tight outline-none placeholder:text-muted/70"
+              onValueChange={(title) => change({ title })}
+              className="w-full font-serif text-3xl leading-tight placeholder:text-muted/70"
             />
             <div className="mt-5">
               <Writer

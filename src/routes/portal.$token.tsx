@@ -26,11 +26,15 @@ import {
   Empty,
   Field,
   Input,
+  Pick,
+  problemText,
   Segmented,
   Skeleton,
-  problemText,
+  TabPanel,
+  Tabs,
   Tag,
   Textarea,
+  TextButton,
   useAct,
   VisitorsLoading,
 } from "~/components/ui.tsx";
@@ -546,27 +550,24 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
           <Writing token={token} p={p} />
           <Shoots token={token} p={p} />
         </div>
-        <nav aria-label="Sections" className="flex gap-1 scrollbar-none overflow-x-auto border-b border-line-2">
-          {DASH.filter(([name]) => (name !== "billing" || p.me.role !== "editor") && (name !== "ads" || !!p.ads)).map(
-            ([name, label]) => (
-              <button
-                key={name}
-                type="button"
-                aria-current={tab === name && "page"}
-                onClick={() => go(name)}
-                className={cx(
-                  "-mb-px h-11 border-b-2 px-3 text-sm font-medium whitespace-nowrap",
-                  tab === name ? "border-ink text-ink" : "border-transparent text-muted hover:text-ink",
-                )}
-              >
+        <Tabs
+          label="Sections"
+          value={tab}
+          onPick={go}
+          tabs={DASH.filter(
+            ([name]) => (name !== "billing" || p.me.role !== "editor") && (name !== "ads" || !!p.ads),
+          ).map(([name, label]) => ({
+            value: name,
+            label: (
+              <>
                 {label}
                 {name === "changes" && open.length > 0 && (
                   <span className="ml-1.5 rounded-md bg-hover px-1.5 text-xs tabular-nums">{open.length}</span>
                 )}
-              </button>
+              </>
             ),
-          )}
-        </nav>
+          }))}
+        >
         <div className="space-y-4 pt-6">
           {now && (
             <section
@@ -599,11 +600,12 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
           )}
 
           {p.ads && tab !== "ads" && <AdsNotice ads={p.ads} sender={p.sender} onOpen={() => go("ads")} />}
-          {tab === "ads" && p.ads && (
-            <AdsSteps token={token} ads={p.ads} name={p.name} sender={p.sender} canPay={p.canPay} returned={adpaid} />
+          {p.ads && (
+            <TabPanel value="ads">
+              <AdsSteps token={token} ads={p.ads} name={p.name} sender={p.sender} canPay={p.canPay} returned={adpaid} />
+            </TabPanel>
           )}
-          {tab === "overview" && (
-            <>
+          <TabPanel value="overview" className="space-y-4">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Tile label={`Visits, ${days} days`}>{count(seen.data && total("visits"))}</Tile>
                 <Tile label={`Page views, ${days} days`}>{count(seen.data && total("views"))}</Tile>
@@ -625,13 +627,9 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
                 <Card
                   title="Changes in progress"
                   aside={
-                    <button
-                      type="button"
-                      className="text-sm underline underline-offset-2"
-                      onClick={() => go("changes")}
-                    >
+                    <TextButton tone="ink" line className="text-sm" onClick={() => go("changes")}>
                       See all
-                    </button>
+                    </TextButton>
                   }
                 >
                   <Requests list={open} />
@@ -682,10 +680,9 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
                   </ul>
                 )}
               </Card>
-            </>
-          )}
+          </TabPanel>
 
-          {tab === "visitors" && (
+          <TabPanel value="visitors">
             <Card
               title="Who visited your site"
               aside={
@@ -711,21 +708,18 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
                 <VisitorChart data={seen.data} />
               )}
             </Card>
-          )}
+          </TabPanel>
 
-          {tab === "changes" && (
-            <>
+          <TabPanel value="changes" className="space-y-4">
               <Ask token={token} client sender={p.sender} />
               {p.changes.length > 0 && (
                 <Card title="Your requests">
                   <Requests list={p.changes} />
                 </Card>
               )}
-            </>
-          )}
+          </TabPanel>
 
-          {tab === "billing" && (
-            <>
+          <TabPanel value="billing" className="space-y-4">
               <Card title="Your plan">
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div>
@@ -805,18 +799,19 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
                   </Fold>
                 </section>
               )}
-            </>
-          )}
+          </TabPanel>
 
-          {tab === "domain" &&
-            (site && domain ? (
+          <TabPanel value="domain">
+            {site && domain ? (
               <DomainHealth token={token} siteId={site.id} domain={domain} sender={p.sender} kept={site.health} />
             ) : (
               <Card title="Your domain">
                 <p className="text-sm text-muted">Your site does not have its own domain yet.</p>
               </Card>
-            ))}
+            )}
+          </TabPanel>
         </div>
+        </Tabs>
         <Contact name={p.sender} contact={p.contact} />
       </main>
     </div>
@@ -1154,28 +1149,28 @@ function Domain({
             It takes about five minutes. If you would rather not do this yourself, reply to {sender} and we will do it
             together on a call.
           </p>
-          <label className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
             <span className="text-muted">
               {d?.provider && !chosen ? "It looks like your domain is managed at" : "My domain is managed at"}
             </span>
-            <select
-              value={id}
-              onChange={(e) => setChosen(e.target.value)}
-              className="h-9 rounded-md border border-line bg-transparent px-2 font-medium"
-            >
-              {DNS_GUIDES.map((one) => (
-                <option key={one.id} value={one.id}>
-                  {one.name}
-                </option>
-              ))}
-              <option value="other">Somewhere else, or not sure</option>
-            </select>
+            <span className="w-64 max-w-full">
+              <Pick
+                plain
+                label="The company that manages your domain"
+                value={id}
+                onPick={setChosen}
+                options={[
+                  ...DNS_GUIDES.map((one) => ({ value: one.id, label: one.name })),
+                  { value: "other", label: "Somewhere else, or not sure" },
+                ]}
+              />
+            </span>
             {guide && (
               <a href={guide.signIn} target="_blank" rel="noreferrer" className="text-accent underline">
                 Sign in to {guide.name.split(" (")[0]}
               </a>
             )}
-          </label>
+          </div>
           <div className="mt-5 space-y-6">
             <div>
               <div className="flex items-center justify-between gap-3">
@@ -1239,12 +1234,13 @@ function Approve({ token, sender }: { token: string; sender: string }) {
             const on = wants.includes(want.key);
             return (
               <label key={want.key} className="flex cursor-pointer items-start gap-2.5 text-sm">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 size-4 accent-[var(--color-accent)]"
-                  checked={on}
-                  onChange={() => setWants(on ? wants.filter((key) => key !== want.key) : [...wants, want.key])}
-                />
+                <span className="mt-0.5 flex">
+                  <Checkbox
+                    label={want.label}
+                    on={on}
+                    onChange={() => setWants(on ? wants.filter((key) => key !== want.key) : [...wants, want.key])}
+                  />
+                </span>
                 <span>
                   {want.label}
                   <span className="block text-xs leading-relaxed text-muted">{want.about}</span>
@@ -1287,7 +1283,7 @@ function Decline({ token, sender }: { token: string; sender: string }) {
           That is fine, and nothing is owed. If the price or anything in the agreement is the problem, say so here:{" "}
           {sender} would rather change it than lose you over it.
         </p>
-        <Field label="What is in the way? Optional.">
+        <Field label="What is in the way? Optional." error={decline.problem("reason")}>
           <Textarea rows={3} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>
         <Button type="submit" busy={decline.isPending}>
@@ -1401,10 +1397,10 @@ function Sign({
         }}
       >
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Your full name">
+          <Field label="Your full name" error={sign.problem("name")}>
             <Input required minLength={2} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <Field label="Your email">
+          <Field label="Your email" error={sign.problem("email")}>
             <Input
               required
               type="email"
@@ -1506,7 +1502,7 @@ function Quote({ token, quote: q }: { token: string; quote: Portal["quotes"][num
           }}
         >
           <div className="flex-1">
-            <Field label="Your full name">
+            <Field label="Your full name" error={accept.problem("name")}>
               <Input
                 required
                 minLength={2}
@@ -1547,6 +1543,7 @@ function Ask({ token, client, sender }: { token: string; client: boolean; sender
               ? "Small changes are part of your plan. If it is a bigger job, we send a quote first."
               : `Anything at all: colors, photos, wording, a service we left out. ${sender} reads every one and replies personally.`
           }
+          error={ask.problem("text")}
         >
           <Textarea required minLength={3} rows={4} value={text} onChange={(e) => setText(e.target.value)} />
         </Field>

@@ -4,12 +4,13 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useShortcut } from "@ui-sdk/react/shortcuts";
 import { Unzip, UnzipInflate } from "fflate";
-import { Camera, ImageUp, Plus } from "lucide-react";
-import { type SubmitEvent, useId, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Camera, ImageUp, Plus } from "lucide-react";
+import { type ReactNode, type SubmitEvent, useId, useRef, useState } from "react";
 
 import type { PayMethod, ShootKind } from "~/db/schema.ts";
-import { dateInput, fromDateInput, money } from "~/lib/format.ts";
+import { dateInput, money } from "~/lib/format.ts";
 import { load } from "~/lib/queries.ts";
 import { EXPENSE_KINDS, MAX_PHOTO_BYTES, PAY_METHODS, photoName, SHOOT_KINDS, SHOOT_STATUS } from "~/lib/shoots.ts";
 import { addExpense, createShoot, type listShoots } from "~/server/shoots.ts";
@@ -17,11 +18,13 @@ import { addExpense, createShoot, type listShoots } from "~/server/shoots.ts";
 import { CompanyPicker } from "./create.tsx";
 import { Block } from "./site.tsx";
 import {
+  Amount,
   Button,
   cx,
-  DatePick,
+  DayPick,
   Empty,
   Field,
+  FilePick,
   Input,
   Leaving,
   Modal,
@@ -41,29 +44,7 @@ export const centsOf = (typed: string): number => {
 };
 export const dollarsOf = (cents: number) => (cents ? String(cents / 100) : "");
 
-/** A day kept as 2027-01-14, picked from the same calendar the rest of Studio uses. */
-export function DayPick({
-  label,
-  value,
-  onPick,
-  past,
-}: {
-  label: string;
-  value: string | null;
-  onPick: (day: string | null) => void;
-  /** A day that has already happened, such as a payment or a signature. */
-  past?: boolean;
-}) {
-  return (
-    <DatePick
-      plain
-      past={past}
-      label={label}
-      value={fromDateInput(value ?? "")}
-      onPick={(next) => onPick(next ? dateInput(next) : null)}
-    />
-  );
-}
+export { DayPick } from "./ui.tsx";
 
 /** A day in words: "Jan 14, 2027". */
 export const dayWords = (day: string | null | undefined) =>
@@ -142,20 +123,21 @@ export function NewShoot({
       }
     >
       <form id={form} onSubmit={submit} className="space-y-4">
-        <Field label="Company">
+        <Field label="Company" error={make.problem("companyId")}>
           <CompanyPicker value={company} onPick={setCompany} />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Kind">
+          <Field label="Kind" error={make.problem("kind")}>
             <Pick plain label="Kind" value={kind} options={SHOOT_KINDS} onPick={(next) => setKind(next as ShootKind)} />
           </Field>
-          <Field label="Day">
+          <Field label="Day" error={make.problem("day")}>
             <DayPick label="Day" value={day} onPick={setDay} />
           </Field>
         </div>
         <Field
           label="Photographer"
           hint={working.length ? "Leave empty until one is booked." : "Add photographers under Photographers first."}
+          error={make.problem("photographerId")}
         >
           <Pick
             plain
@@ -166,11 +148,19 @@ export function NewShoot({
           />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="You pay the photographer" hint="The fee you agreed for this job.">
-            <Input inputMode="decimal" placeholder="350" value={fee} onChange={(e) => setFee(e.target.value)} />
+          <Field
+            label="You pay the photographer"
+            hint="The fee you agreed for this job."
+            error={make.problem("feeCents")}
+          >
+            <Amount placeholder="$350" value={fee} onChange={setFee} />
           </Field>
-          <Field label="The client pays you" hint="Leave empty when the shoot is included.">
-            <Input inputMode="decimal" placeholder="495" value={price} onChange={(e) => setPrice(e.target.value)} />
+          <Field
+            label="The client pays you"
+            hint="Leave empty when the shoot is included."
+            error={make.problem("priceCents")}
+          >
+            <Amount placeholder="$495" value={price} onChange={setPrice} />
           </Field>
         </div>
       </form>
@@ -193,7 +183,7 @@ export interface PayFor {
 /** One payment out, with what proves it. Used for a photographer on a shoot and for any other cost under Money. */
 export function PayModal({ start, onClose }: { start: PayFor; onClose: () => void }) {
   const form = useId();
-  const file = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
   const [kind, setKind] = useState(start.kind ?? (start.shootId || start.photographerId ? "photography" : "software"));
   const [payee, setPayee] = useState(start.payee ?? "");
   const [amount, setAmount] = useState(dollarsOf(start.cents ?? 0));
@@ -217,7 +207,7 @@ export function PayModal({ start, onClose }: { start: PayFor; onClose: () => voi
           companyId: start.companyId ?? null,
         },
       });
-      const receipt = file.current?.files?.[0];
+      const receipt = file;
       if (receipt) await sendReceipt(made.id, receipt);
       return made;
     },
@@ -256,21 +246,21 @@ export function PayModal({ start, onClose }: { start: PayFor; onClose: () => voi
     >
       <form id={form} onSubmit={submit} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Paid to">
+          <Field label="Paid to" error={save.problem("payee")}>
             <Input required value={payee} onChange={(e) => setPayee(e.target.value)} />
           </Field>
-          <Field label="Amount">
-            <Input required inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <Field label="Amount" error={save.problem("cents")}>
+            <Amount required value={amount} onChange={setAmount} />
           </Field>
-          <Field label="Day paid">
+          <Field label="Day paid" error={save.problem("date")}>
             <DayPick past label="Day paid" value={date} onPick={setDate} />
           </Field>
-          <Field label="How">
+          <Field label="How" error={save.problem("method")}>
             <Pick plain label="How" value={method} options={PAY_METHODS} onPick={(v) => setMethod(v as PayMethod)} />
           </Field>
         </div>
         {!start.shootId && (
-          <Field label="What for">
+          <Field label="What for" error={save.problem("kind")}>
             <Pick
               plain
               label="What for"
@@ -280,18 +270,19 @@ export function PayModal({ start, onClose }: { start: PayFor; onClose: () => voi
             />
           </Field>
         )}
-        <Field label="Reference" hint={proof}>
+        <Field label="Reference" hint={proof} error={save.problem("reference")}>
           <Input value={reference} onChange={(e) => setReference(e.target.value)} />
         </Field>
         <Field label="Receipt" hint="A photo or a PDF, 15 MB at most. It can be added later too.">
-          <input
-            ref={file}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
-            className="block w-full text-sm text-ink-2 file:mr-3 file:h-8 file:rounded-lg file:border file:border-line-2 file:bg-raised file:px-3 file:text-sm file:font-medium"
+          <FilePick
+            label="Choose file"
+            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,application/pdf"
+            maxMb={15}
+            value={file}
+            onPick={setFile}
           />
         </Field>
-        <Field label="Note">
+        <Field label="Note" error={save.problem("note")}>
           <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
       </form>
@@ -609,5 +600,78 @@ export function ShootsTab({ companyId, onOpen }: { companyId: string; onOpen: (i
       )}
       <Leaving>{adding && <NewShoot companyId={companyId} onClose={() => setAdding(false)} onMade={onOpen} />}</Leaving>
     </Block>
+  );
+}
+
+/** The window an element is drawn in. Keys meant for a window are tied to it, since the page's own keys rest while one is open. */
+export const windowOf = (inside: Element | null) => inside?.closest<HTMLElement>('[role="dialog"]') ?? null;
+
+/**
+ * One photo, large, in a window. The arrow keys and the two arrow buttons move through the list it came from.
+ * `facts` is the line under it (where it is in the list, its size), `actions` go beside the arrows, and `aside` is a
+ * column of controls next to the photo on a wide screen.
+ */
+export function PhotoLook({
+  name,
+  alt,
+  src,
+  dim,
+  facts,
+  actions,
+  aside,
+  onClose,
+  onStep,
+  children,
+}: {
+  name: string;
+  alt: string;
+  src: string;
+  dim?: boolean;
+  facts: ReactNode;
+  actions?: ReactNode;
+  aside?: ReactNode;
+  onClose: () => void;
+  onStep: (by: number) => void;
+  children?: ReactNode;
+}) {
+  const frame = useRef<HTMLDivElement>(null);
+  const layer = () => windowOf(frame.current);
+  useShortcut("arrowright", () => onStep(1), { layer, description: "Next photo" });
+  useShortcut("arrowleft", () => onStep(-1), { layer, description: "Photo before" });
+  const picture = (
+    <div ref={frame} className="grid min-h-[40vh] place-items-center rounded-lg bg-sunken">
+      <img
+        key={src}
+        src={src}
+        alt={alt}
+        className={cx("max-h-[72vh] max-w-full object-contain", dim && "opacity-50")}
+      />
+    </div>
+  );
+  return (
+    <Modal
+      open
+      wide="full"
+      onClose={onClose}
+      title={name}
+      footer={
+        <>
+          <span className="mr-auto text-xs text-muted">{facts}</span>
+          <Button look="ghost" aria-label="Previous photo" icon={<ArrowLeft />} onClick={() => onStep(-1)} />
+          <Button look="ghost" aria-label="Next photo" icon={<ArrowRight />} onClick={() => onStep(1)} />
+          {actions}
+        </>
+      }
+    >
+      {aside ? (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+          {picture}
+          <div className="space-y-3">{aside}</div>
+        </div>
+      ) : (
+        picture
+      )}
+      {children}
+    </Modal>
   );
 }

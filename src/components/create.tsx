@@ -200,7 +200,7 @@ export function CreateRecord({
     />
   );
   const company = (
-    <Field label="Company">
+    <Field label="Company" error={create.problem("companyId")}>
       <CompanyPicker value={v.companyId ?? null} onPick={set("companyId")} />
     </Field>
   );
@@ -226,58 +226,58 @@ export function CreateRecord({
     >
       <form id={form} onSubmit={submit} className="space-y-4">
         {what !== "tasks" && what !== "changeRequests" && (
-          <Field label="Name">
+          <Field label="Name" error={create.problem("name")}>
             {/* oxlint-disable-next-line jsx-a11y/no-autofocus */}
             <Input required autoFocus {...text("name")} />
           </Field>
         )}
         {(what === "tasks" || what === "changeRequests") && (
-          <Field label={what === "tasks" ? "What needs doing?" : "What should change?"}>
+          <Field label={what === "tasks" ? "What needs doing?" : "What should change?"} error={create.problem("title")}>
             {/* oxlint-disable-next-line jsx-a11y/no-autofocus */}
             <Input required autoFocus {...text("title")} />
           </Field>
         )}
         {what === "companies" && (
           <>
-            <Field label="Known as">
+            <Field label="Known as" error={create.problem("knownAs")}>
               <Input placeholder="A short name, if the full one is long" {...text("knownAs")} />
             </Field>
             <p className="-mt-2 text-xs text-muted">
               Used in emails, and it becomes their site's folder and preview address.
             </p>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Type">
+              <Field label="Type" error={create.problem("kind")}>
                 <Pick plain label="Type" value={v.kind ?? null} options={COMPANY_KIND} onPick={set("kind")} />
               </Field>
-              <Field label="Status">
+              <Field label="Status" error={create.problem("status")}>
                 <Pick plain label="Status" value={v.status ?? null} options={COMPANY_STATUS} onPick={set("status")} />
               </Field>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Website">
+              <Field label="Website" error={create.problem("website")}>
                 <Input {...text("website")} />
               </Field>
-              <Field label="City">
+              <Field label="City" error={create.problem("city")}>
                 <Input {...text("city")} />
               </Field>
-              <Field label="Email">
+              <Field label="Email" error={create.problem("email")}>
                 <Input type="email" {...text("email")} />
               </Field>
-              <Field label="Phone">
+              <Field label="Phone" error={create.problem("phone")}>
                 <Input type="tel" {...text("phone")} />
               </Field>
             </div>
-            <Field label="Address">
+            <Field label="Address" error={create.problem("address")}>
               <Input {...text("address")} />
             </Field>
-            <Field label="Introduced by">
+            <Field label="Introduced by" error={create.problem("introducedBy")}>
               <Input {...text("introducedBy")} />
             </Field>
             <fieldset className="space-y-4 border-t border-line pt-4">
               <legend className="sr-only">Who to talk to</legend>
               <p className="text-sm font-medium">Who to talk to, if you know</p>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Their name">
+                <Field label="Their name" error={create.problem("contactName")}>
                   <Input {...text("contactName")} />
                 </Field>
                 <Field label="Role">
@@ -296,14 +296,14 @@ export function CreateRecord({
         {what === "people" && (
           <>
             {company}
-            <Field label="Role">
+            <Field label="Role" error={create.problem("title")}>
               <Input {...text("title")} />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Email">
+              <Field label="Email" error={create.problem("email")}>
                 <Input type="email" {...text("email")} />
               </Field>
-              <Field label="Phone">
+              <Field label="Phone" error={create.problem("phone")}>
                 <Input type="tel" {...text("phone")} />
               </Field>
             </div>
@@ -312,21 +312,25 @@ export function CreateRecord({
         {what === "deals" && (
           <>
             {company}
-            <Field label="Stage">
+            <Field label="Stage" error={create.problem("stage")}>
               <Pick plain label="Stage" value={v.stage ?? null} options={STAGES} onPick={set("stage")} />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Next step">
+              <Field label="Next step" error={create.problem("nextStep")}>
                 <Input {...text("nextStep")} />
               </Field>
-              <Field label="When">{date}</Field>
+              <Field label="When" error={create.problem("nextStepAt")}>
+                {date}
+              </Field>
             </div>
           </>
         )}
         {what === "tasks" && (
           <>
             {company}
-            <Field label="Due">{date}</Field>
+            <Field label="Due" error={create.problem("dueAt")}>
+              {date}
+            </Field>
           </>
         )}
         {what === "sites" && (
@@ -335,6 +339,7 @@ export function CreateRecord({
             <Field
               label="Preview address"
               hint={`${v.slug || (v.name ? slugFrom(v.name) : "name")}.morgannstovold.com`}
+              error={create.problem("slug")}
             >
               <Input placeholder={v.name ? slugFrom(v.name) : ""} {...text("slug")} />
             </Field>
@@ -343,10 +348,10 @@ export function CreateRecord({
         {what === "changeRequests" && (
           <>
             {company}
-            <Field label="Details">
+            <Field label="Details" error={create.problem("detail")}>
               <Textarea rows={4} {...text("detail")} />
             </Field>
-            <Field label="Size">
+            <Field label="Size" error={create.problem("size")}>
               <Pick plain label="Size" value={v.size ?? null} options={CHANGE_SIZE} onPick={set("size")} />
             </Field>
           </>

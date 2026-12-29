@@ -9,7 +9,7 @@ import { addressOf } from "~/lib/slugs.ts";
 import { tradeLabel } from "~/lib/trades.ts";
 import { auditProspect, queueProspects, type listProspects, updateProspect } from "~/server/fns.ts";
 
-import { Button, ButtonLink, cx, Editable, Tag, useAct } from "./ui.tsx";
+import { Bar, Button, ButtonLink, cx, Editable, Tag, useAct } from "./ui.tsx";
 
 export type Lead = Awaited<ReturnType<typeof listProspects>>["rows"][number];
 
@@ -106,12 +106,7 @@ export function LeadFacts({
                   {p.points} of {p.of}
                 </span>
               </div>
-              <div className="mt-1 h-1 overflow-hidden rounded-full bg-gray-bg">
-                <div
-                  className={cx("h-full rounded-full", p.known ? "bg-accent" : "bg-muted/50")}
-                  style={{ width: `${(p.points / p.of) * 100}%` }}
-                />
-              </div>
+              <Bar label={p.label} value={p.points} of={p.of} dim={!p.known} className="mt-1 block" />
               <p className="mt-1 text-xs leading-relaxed text-muted">{p.why}</p>
             </li>
           ))}

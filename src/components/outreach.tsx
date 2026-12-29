@@ -5,7 +5,7 @@ import { score } from "~/lib/score.ts";
 import { logTouch, setOutreach } from "~/server/fns.ts";
 
 import { type Lead, LeadFacts, Score } from "./lead.tsx";
-import { Button, Field, Modal, Tag, Textarea, useAct } from "./ui.tsx";
+import { Button, Field, Modal, Tag, Textarea, TextButton, useAct } from "./ui.tsx";
 
 /** Where winning one company stands, taken from the company itself. `id` is the company's. */
 export interface Winning {
@@ -74,7 +74,7 @@ export function useTouches(lead: Winning | null) {
               </a>
             </p>
           )}
-          <Field label="What happened?">
+          <Field label="What happened?" error={touch.problem("note")}>
             <Textarea rows={4} value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
         </div>
@@ -89,7 +89,6 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">{children}</div>
   </div>
 );
-const ACTION = "text-accent hover:underline disabled:opacity-50";
 
 /**
  * Where winning this company stands, as a few quiet rows beside its details: what is due, and the preview of the
@@ -113,9 +112,9 @@ export function OutreachSide({ lead, preview }: { lead: Winning; preview: string
         {aside ? (
           <>
             <Tag>Set aside</Tag>
-            <button type="button" className={ACTION} disabled={back.isPending} onClick={() => back.mutate(undefined)}>
+            <TextButton tone="accent" disabled={back.isPending} onClick={() => back.mutate(undefined)}>
               Put back
-            </button>
+            </TextButton>
           </>
         ) : (
           <Tag tone={due ? "amber" : "blue"}>

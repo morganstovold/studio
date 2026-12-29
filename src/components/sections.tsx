@@ -31,7 +31,7 @@ import type { Doc, DocNode, Picture } from "~/db/schema.ts";
 import { type Fact, isPicture, picturesOf, safeHref, videoOf } from "~/lib/doc.ts";
 
 import { AddPhotos, Pic, PhotoWords } from "./content.tsx";
-import { cx, Input, Modal, Segmented, Textarea } from "./ui.tsx";
+import { Button, cx, Hint, Input, Modal, Segmented, Textarea, TextButton } from "./ui.tsx";
 
 /** The client page's key, which a section needs to add a photo. The editor provides it. */
 export const TokenContext = createContext("");
@@ -55,16 +55,14 @@ function move(editor: Editor, pos: number | undefined, by: -1 | 1) {
 
 function Bar({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
-    <button
-      type="button"
+    <Button
+      look="ghost"
       aria-label={label}
-      title={label}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onClick}
-      className="grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink [&_svg]:size-4"
-    >
-      {children}
-    </button>
+      icon={children}
+      className="size-7! rounded-md! text-muted"
+    />
   );
 }
 
@@ -173,15 +171,15 @@ function SplitView(props: ReactNodeViewProps) {
             <div className="space-y-2">
               <div className="relative">
                 <Pic picture={picture} sizes="22rem" className="max-h-72 w-full rounded-lg object-cover" />
-                <button
-                  type="button"
-                  aria-label="Choose a different photo"
-                  title="Choose a different photo"
-                  onClick={() => props.updateAttributes({ picture: null })}
-                  className="absolute top-2 right-2 grid size-7 place-items-center rounded-full bg-black/60 text-white hover:bg-black/80"
-                >
-                  <X className="size-4" />
-                </button>
+                <Hint label="Choose a different photo">
+                  <Button
+                    look="over"
+                    aria-label="Choose a different photo"
+                    onClick={() => props.updateAttributes({ picture: null })}
+                    icon={<X />}
+                    className="absolute top-2 right-2 size-7!"
+                  />
+                </Hint>
               </div>
               <PhotoWords picture={picture} onChange={(next) => props.updateAttributes({ picture: next })} />
             </div>
@@ -222,15 +220,15 @@ function PhotosView(props: ReactNodeViewProps) {
                     {at === 0 ? "Before" : "After"}
                   </span>
                 )}
-                <button
-                  type="button"
-                  aria-label="Remove this photo"
-                  title="Remove this photo"
-                  onClick={() => set(pictures.filter((p) => p.id !== picture.id))}
-                  className="absolute top-2 right-2 grid size-7 place-items-center rounded-full bg-black/60 text-white hover:bg-black/80"
-                >
-                  <X className="size-4" />
-                </button>
+                <Hint label="Remove this photo">
+                  <Button
+                    look="over"
+                    aria-label="Remove this photo"
+                    onClick={() => set(pictures.filter((p) => p.id !== picture.id))}
+                    icon={<X />}
+                    className="absolute top-2 right-2 size-7!"
+                  />
+                </Hint>
               </div>
               <Input
                 aria-label="Caption"
@@ -262,13 +260,13 @@ function PhotosView(props: ReactNodeViewProps) {
           )}
         </div>
         {compare && pictures.length === 2 && (
-          <button
-            type="button"
+          <TextButton
             onClick={() => set([pictures[1]!, pictures[0]!])}
-            className="mt-2 inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink"
+            icon={<ArrowLeftRight />}
+            className="mt-2 text-sm"
           >
-            <ArrowLeftRight className="size-4" /> Swap before and after
-          </button>
+            Swap before and after
+          </TextButton>
         )}
       </div>
     </Shell>
@@ -338,13 +336,9 @@ function FactsView(props: ReactNodeViewProps) {
           </div>
         ))}
         {items.length < 8 && (
-          <button
-            type="button"
-            onClick={() => set([...items, { label: "", value: "" }])}
-            className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink"
-          >
-            <Plus className="size-4" /> Add a fact
-          </button>
+          <TextButton onClick={() => set([...items, { label: "", value: "" }])} icon={<Plus />} className="text-sm">
+            Add a fact
+          </TextButton>
         )}
       </div>
     </Shell>

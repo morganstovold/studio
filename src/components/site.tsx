@@ -9,7 +9,7 @@ import { type getCompany, type getSitesStatus, type listSites, type Table } from
 
 import { useDelete, useSave } from "./records.ts";
 import { useShell } from "./shell.tsx";
-import { Button, Empty, Menu, MenuItem, Pick, Tag, toast } from "./ui.tsx";
+import { Button, Empty, Hint, Menu, MenuItem, Pick, Tag, toast } from "./ui.tsx";
 
 type Company = Awaited<ReturnType<typeof getCompany>>;
 type Site = Omit<Awaited<ReturnType<typeof listSites>>[number], "companyName" | "plan" | "forms">;
@@ -47,14 +47,15 @@ export function SiteTab({ record: r }: { record: Company }) {
               <span className="font-mono text-xs text-ink">{r.company.slug}</span>, which comes from "Known as" (or the
               name). Start it there with:
             </p>
-            <button
-              type="button"
-              title="Copy"
-              onClick={() => copy(`bun run site new ${r.company.slug}`, "Command copied")}
-              className="mt-2 rounded-lg bg-sunken px-3 py-2 text-left font-mono text-xs text-ink hover:bg-hover"
-            >
-              bun run site new {r.company.slug}
-            </button>
+            <Hint about label="Copy">
+              <button
+                type="button"
+                onClick={() => copy(`bun run site new ${r.company.slug}`, "Command copied")}
+                className="mt-2 rounded-lg bg-sunken px-3 py-2 text-left font-mono text-xs text-ink hover:bg-hover"
+              >
+                bun run site new {r.company.slug}
+              </button>
+            </Hint>
             <p className="mt-2">
               The first preview deploy adds the site here by itself. Its preview will be at {r.company.slug}
               .morgannstovold.com.

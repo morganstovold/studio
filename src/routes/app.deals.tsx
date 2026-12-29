@@ -16,6 +16,7 @@ import { useState } from "react";
 import { useDelete, useSave } from "~/components/records.ts";
 import { Top, useShell } from "~/components/shell.tsx";
 import {
+  Amount,
   Avatar,
   Button,
   Confirm,
@@ -136,13 +137,11 @@ function DealsPage() {
               </Field>
               <div className="grid grid-cols-2 gap-4">
                 {(["monthly", "setup"] as const).map((key) => (
-                  <Field key={key} label={key === "monthly" ? "Monthly price ($)" : "Setup fee ($)"}>
-                    <Input
-                      type="number"
-                      min={0}
+                  <Field key={key} label={key === "monthly" ? "Monthly price" : "Setup fee"}>
+                    <Amount
                       defaultValue={String(edited[key] / 100)}
-                      onBlur={(e) =>
-                        update.mutate({ id: edited.id, values: { [key]: Math.round(Number(e.target.value) * 100) } })
+                      onCommit={(value) =>
+                        update.mutate({ id: edited.id, values: { [key]: Math.round(Number(value) * 100) } })
                       }
                     />
                   </Field>

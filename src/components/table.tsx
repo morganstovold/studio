@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, ListFilter, Search, X } from "lucide-react";
+import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { Button, Checkbox, cx, Menu, MenuItem } from "./ui.tsx";
@@ -241,13 +242,21 @@ export const SearchBox = ({
 }) => (
   <div className="relative w-64 max-w-full max-sm:w-40">
     <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted" />
-    <input
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder={label}
-      aria-label={label}
-      className="h-8 w-full rounded-lg bg-sunken pr-2 pl-8.5 text-sm outline-none transition-shadow placeholder:text-muted focus:bg-raised focus:shadow-[inset_0_0_0_1px_var(--color-line-2)]"
-    />
+    <InputGroup className="group flex h-8 items-center rounded-lg bg-sunken pr-1 pl-8.5 transition-shadow focus-within:bg-raised focus-within:shadow-[inset_0_0_0_1px_var(--color-line-2)]">
+      <Input
+        value={value}
+        onValueChange={onChange}
+        placeholder={label}
+        aria-label={label}
+        className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+      />
+      <InputClear
+        aria-label="Clear the search"
+        className="grid size-6 shrink-0 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink"
+      >
+        <X className="size-3.5" />
+      </InputClear>
+    </InputGroup>
   </div>
 );
 

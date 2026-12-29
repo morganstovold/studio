@@ -23,13 +23,15 @@ import {
   Button,
   Confirm,
   cx,
+  DayPick,
   Field,
-  Input,
   Menu,
   MenuItem,
   MenuLine,
   Modal,
   problemText,
+  Segmented,
+  TimePick,
   toast,
   useAct,
 } from "./ui.tsx";
@@ -287,17 +289,21 @@ export function EntryActions({
         <Field
           label="When it goes on your site"
           hint={`It appears on your site by itself at this time. Until then you can keep changing it, publish it sooner, or take it off.`}
+          error={later && !(chosen > Date.now()) ? "Choose a time that is still to come." : undefined}
         >
-          <Input
-            type="datetime-local"
-            value={later ?? ""}
-            min={soon().slice(0, 11) + "00:00"}
-            onChange={(event) => setLater(event.target.value)}
-          />
+          <div className="flex flex-wrap gap-2">
+            <DayPick
+              label="Day"
+              value={later?.slice(0, 10) || null}
+              onPick={(day) => day && setLater(`${day}T${later?.slice(11, 16) || "09:00"}`)}
+            />
+            <TimePick
+              label="Time"
+              value={later?.slice(11, 16) || null}
+              onPick={(at) => at && setLater(`${(later || soon()).slice(0, 10)}T${at}`)}
+            />
+          </div>
         </Field>
-        {later && !(chosen > Date.now()) && (
-          <p className="mt-2 text-sm text-red-fg">Choose a time that is still to come.</p>
-        )}
       </Modal>
       <Confirm
         open={asking === "unpublish"}
@@ -416,22 +422,15 @@ export function Preview({ url, saved, className }: { url: string | null; saved: 
     <div className={cx("flex min-h-0 flex-col overflow-hidden rounded-2xl bg-raised shadow-card", className)}>
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line px-3 text-sm">
         <span className="text-muted">How it will look on your site</span>
-        <div className="flex gap-1">
-          {(["phone", "wide"] as const).map((one) => (
-            <button
-              key={one}
-              type="button"
-              aria-pressed={width === one}
-              onClick={() => setWidth(one)}
-              className={cx(
-                "h-7 rounded-md px-2",
-                width === one ? "bg-accent/10 text-accent" : "text-ink-2 hover:bg-hover",
-              )}
-            >
-              {one === "phone" ? "Phone" : "Computer"}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="Size of the preview"
+          value={width}
+          onPick={setWidth}
+          options={[
+            { value: "phone", label: "Phone" },
+            { value: "wide", label: "Computer" },
+          ]}
+        />
       </div>
       <div className="min-h-0 flex-1 overflow-auto bg-sunken">
         <iframe

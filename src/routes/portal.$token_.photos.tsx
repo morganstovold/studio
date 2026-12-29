@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, Download, Images } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Download, Images } from "lucide-react";
+import { useState } from "react";
 
 import { Frame, needsSignIn, SignIn } from "~/components/content.tsx";
-import { Button, ButtonLink, Empty, Leaving, Loading, Modal, problemText, Tag } from "~/components/ui.tsx";
+import { PhotoLook } from "~/components/shoots.tsx";
+import { ButtonLink, Empty, Leaving, Loading, problemText, Tag } from "~/components/ui.tsx";
 import { getPortal } from "~/server/portal.ts";
 import { getAlbums } from "~/server/shoots.ts";
 
@@ -145,41 +146,19 @@ function Look({
   onClose: () => void;
   onStep: (by: number) => void;
 }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "ArrowRight") onStep(1);
-      else if (e.key === "ArrowLeft") onStep(-1);
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  });
   return (
-    <Modal
-      open
-      wide="full"
+    <PhotoLook
+      name={photo.name}
+      alt={photo.name}
+      src={src(photo, 1600)}
+      facts={`${place} · ${photo.width} × ${photo.height}`}
       onClose={onClose}
-      title={photo.name}
-      footer={
-        <>
-          <span className="mr-auto text-xs text-muted">
-            {place} · {photo.width} × {photo.height}
-          </span>
-          <Button look="ghost" aria-label="Previous photo" icon={<ArrowLeft />} onClick={() => onStep(-1)} />
-          <Button look="ghost" aria-label="Next photo" icon={<ArrowRight />} onClick={() => onStep(1)} />
-          <ButtonLink look="primary" icon={<Download />} href={src(photo, "original")}>
-            Download ({megabytes(photo.bytes)})
-          </ButtonLink>
-        </>
+      onStep={onStep}
+      actions={
+        <ButtonLink look="primary" icon={<Download />} href={src(photo, "original")}>
+          Download ({megabytes(photo.bytes)})
+        </ButtonLink>
       }
-    >
-      <div className="grid min-h-[40vh] place-items-center rounded-lg bg-sunken">
-        <img
-          key={photo.id}
-          src={src(photo, 1600)}
-          alt={photo.name}
-          className="max-h-[72vh] max-w-full object-contain"
-        />
-      </div>
-    </Modal>
+    />
   );
 }

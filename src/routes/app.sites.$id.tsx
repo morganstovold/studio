@@ -33,6 +33,9 @@ import {
   Editable,
   Empty,
   Failed,
+  Field,
+  Hint,
+  Input,
   Loading,
   Menu,
   MenuItem,
@@ -41,10 +44,12 @@ import {
   Segmented,
   Skeleton,
   Tag,
+  Textarea,
+  TextButton,
   toast,
   Toggle,
-  VisitorsLoading,
   useAct,
+  VisitorsLoading,
 } from "~/components/ui.tsx";
 import { ago, mid } from "~/lib/format.ts";
 import { SITE_STATUS } from "~/lib/plans.ts";
@@ -272,13 +277,9 @@ function SitePage() {
               {s.liveDeploy ? (
                 <Out href={s.liveDeploy.url} />
               ) : (
-                <button
-                  type="button"
-                  className="text-accent hover:underline"
-                  onClick={() => void navigate({ search: { tab: "domain" } })}
-                >
+                <TextButton tone="accent" onClick={() => void navigate({ search: { tab: "domain" } })}>
                   {s.domain ? `www.${s.domain}, not deployed` : "Add a domain"}
-                </button>
+                </TextButton>
               )}
             </Row>
             {s.previewDeploy && (
@@ -288,13 +289,9 @@ function SitePage() {
               </Row>
             )}
             <Row label="Form messages">
-              <button
-                type="button"
-                className="hover:underline"
-                onClick={() => void navigate({ search: { tab: "messages" } })}
-              >
+              <TextButton tone="ink" onClick={() => void navigate({ search: { tab: "messages" } })}>
                 {r.messages.length || "None yet"}
-              </button>
+              </TextButton>
             </Row>
           </div>
         </aside>
@@ -353,7 +350,7 @@ function SitePage() {
                     {(["posts", "albums", "events", "sponsors"] as const).map((kind) => (
                       <label key={kind} className="block">
                         <span className="text-xs text-muted capitalize">{kind}</span>
-                        <input
+                        <Input
                           key={s.content?.[kind] ?? ""}
                           defaultValue={s.content?.[kind] ?? ""}
                           placeholder={
@@ -367,23 +364,24 @@ function SitePage() {
                               content: next.posts || next.albums || next.events || next.sponsors ? next : null,
                             });
                           }}
-                          className="mt-1 block h-8.5 w-full rounded-lg border border-line bg-transparent px-2.5 outline-none focus:border-accent"
+                          className="mt-1"
                         />
                       </label>
                     ))}
                   </div>
                   <p className="mt-3 text-xs text-muted">Write and edit them under the Content tab.</p>
                 </fieldset>
-                <label className="mt-6 block text-sm">
-                  <span className="text-muted">Brief</span>
-                  <textarea
-                    defaultValue={s.brief ?? ""}
-                    rows={6}
-                    placeholder="Pages, style, what matters to them"
-                    onBlur={(e) => e.target.value !== (s.brief ?? "") && update({ brief: e.target.value || null })}
-                    className="mt-1 block w-full resize-y rounded-lg border border-line bg-transparent px-2.5 py-2 leading-relaxed outline-none focus:border-accent"
-                  />
-                </label>
+                <div className="mt-6">
+                  <Field label="Brief">
+                    <Textarea
+                      defaultValue={s.brief ?? ""}
+                      autoResize
+                      placeholder="Pages, style, what matters to them"
+                      onBlur={(e) => e.target.value !== (s.brief ?? "") && update({ brief: e.target.value || null })}
+                      className="max-h-[32rem] min-h-36"
+                    />
+                  </Field>
+                </div>
                 <p className="mt-6 text-xs text-muted">
                   Preview name <span className="font-mono">{s.slug ?? "none"}</span>. It is the site's folder, its
                   preview address and its form address, so it is not changed here.
@@ -420,13 +418,16 @@ const Out = ({ href }: { href: string }) => (
 function Scores({ scores }: { scores: NonNullable<Deploy["scores"]> }) {
   const lowest = Math.min(scores.performance, scores.accessibility, scores.bestPractices, scores.seo);
   return (
-    <span
-      title={`Speed ${scores.performance}, accessibility ${scores.accessibility}, best practices ${scores.bestPractices}, search ${scores.seo}`}
+    <Hint
+      about
+      label={`Speed ${scores.performance}, accessibility ${scores.accessibility}, best practices ${scores.bestPractices}, search ${scores.seo}`}
     >
-      <Tag tone={lowest >= 100 ? "green" : lowest >= 90 ? "amber" : "red"}>
-        {lowest === 100 ? "All 100" : `Lowest ${lowest}`}
-      </Tag>
-    </span>
+      <span>
+        <Tag tone={lowest >= 100 ? "green" : lowest >= 90 ? "amber" : "red"}>
+          {lowest === 100 ? "All 100" : `Lowest ${lowest}`}
+        </Tag>
+      </span>
+    </Hint>
   );
 }
 
@@ -732,14 +733,9 @@ function Domain({ r, running, deploy }: { r: Loaded; running: boolean; deploy: (
                 (running || set.isPending ? (
                   <span className="text-muted"> (deploying now)</span>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={!r.canDeploy}
-                    onClick={deploy}
-                    className="ml-2 text-accent hover:underline"
-                  >
+                  <TextButton tone="accent" disabled={!r.canDeploy} onClick={deploy} className="ml-2">
                     Deploy it
-                  </button>
+                  </TextButton>
                 ))}
             </Step>
             <Step done={cloud.data ? cloud.data.registered : undefined} busy={cloud.isFetching}>
@@ -812,9 +808,9 @@ function Domain({ r, running, deploy }: { r: Loaded; running: boolean; deploy: (
                   <td className="px-3 py-2">CNAME</td>
                   <td className="px-3 py-2">www</td>
                   <td className="px-3 py-2">
-                    <button type="button" className="hover:underline" onClick={() => copy(SITES_TARGET)}>
+                    <TextButton tone="ink" onClick={() => copy(SITES_TARGET)}>
                       {SITES_TARGET}
-                    </button>
+                    </TextButton>
                   </td>
                 </tr>
                 <tr>
@@ -1003,14 +999,9 @@ function Messages({ r, save }: { r: Loaded; save: (email: string) => void }) {
                     </a>
                   )}
                   <span className="ml-auto text-xs text-muted">{mid(ago(m.createdAt))}</span>
-                  <button
-                    type="button"
-                    className="text-xs text-muted underline-offset-2 hover:text-ink hover:underline"
-                    disabled={drop.isPending}
-                    onClick={() => drop.mutate(m.id)}
-                  >
+                  <TextButton className="text-xs" disabled={drop.isPending} onClick={() => drop.mutate(m.id)}>
                     Delete
-                  </button>
+                  </TextButton>
                 </p>
                 <p className="mt-1 max-w-prose leading-relaxed break-words whitespace-pre-line text-ink-2">
                   {m.message}

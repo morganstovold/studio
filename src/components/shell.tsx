@@ -10,6 +10,7 @@ import {
   CommandList,
 } from "@ui-sdk/react/command";
 import { usePreference } from "@ui-sdk/react/preferences";
+import { useShortcut } from "@ui-sdk/react/shortcuts";
 import {
   Aperture,
   Building2,
@@ -46,7 +47,7 @@ import { checkMail, searchAll } from "~/server/fns.ts";
 
 import { type Creatable, CreateRecord } from "./create.tsx";
 import { Mark } from "./mark.tsx";
-import { Avatar, Button, cx, Leaving, Menu, MenuItem, Sheet } from "./ui.tsx";
+import { Avatar, Button, cx, Leaving, Menu, MenuItem, Sheet, SidePanel, useScreen } from "./ui.tsx";
 
 const GROUPS: {
   label?: string;
@@ -138,6 +139,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [palette, setPalette] = useState(false);
   const [making, setMaking] = useState<{ what: Creatable; companyId?: string }>();
   const [nav, setNav] = useState(false);
+  const wide = useScreen("(min-width: 48rem)");
   // On a large screen the sidebar can be kept small. It widens while the pointer or the keyboard is in it.
   const [small, setSmall] = useState(false);
   useEffect(() => setSmall(localStorage.getItem(SMALL) === "1"), []);
@@ -154,16 +156,7 @@ export function Shell({ children }: { children: ReactNode }) {
   useMailCheck();
 
   useEffect(() => setNav(false), [path]);
-  useEffect(() => {
-    const keys = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPalette((open) => !open);
-      }
-    };
-    addEventListener("keydown", keys);
-    return () => removeEventListener("keydown", keys);
-  }, []);
+  useShortcut("mod+k", () => setPalette((open) => !open), { allowInInput: true, description: "Search and commands" });
 
   const context = useMemo(
     () => ({
@@ -173,112 +166,106 @@ export function Shell({ children }: { children: ReactNode }) {
     [],
   );
 
+  // The sidebar's contents: drawn in the sidebar on a wide screen, and in a panel that slides in on a small one.
+  const rail = (
+    <div
+      className={cx(
+        "flex h-full w-60 flex-col transition-[translate] duration-200 ease-out",
+        // Small, the icons sit in the middle of what is left; the labels are cut off cleanly.
+        small &&
+          "md:-translate-x-1.5 md:group-hover/rail:translate-x-0 md:group-hover/rail:delay-75 md:group-has-focus-visible/rail:translate-x-0",
+      )}
+    >
+      <div className="flex h-14 shrink-0 items-center gap-2.5 pr-2 pl-4">
+        <Mark />
+        <span className="flex-1 truncate font-serif text-xl tracking-tight">Studio</span>
+        <Button look="ghost" aria-label="Close menu" icon={<X />} className="md:hidden" onClick={() => setNav(false)} />
+        <Button
+          look="ghost"
+          aria-label={small ? "Keep the sidebar open" : "Make the sidebar small"}
+          icon={small ? <PanelLeftOpen /> : <PanelLeftClose />}
+          className="text-muted max-md:hidden"
+          onClick={() => keepSmall(!small)}
+        />
+      </div>
+      <div className="flex shrink-0 gap-1.5 px-3 pb-4">
+        <button
+          type="button"
+          onClick={() => setPalette(true)}
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line-2 bg-raised px-2 text-sm text-muted shadow-btn hover:bg-hover"
+        >
+          <Search className="size-4" />
+          Search
+          <kbd className="ml-auto rounded border border-line-2 px-1 font-sans text-[0.6875rem] leading-4">⌘K</kbd>
+        </button>
+        <Button aria-label="New company" icon={<Plus />} onClick={() => setMaking({ what: "companies" })} />
+      </div>
+      <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-3" aria-label="Main">
+        {GROUPS.map((group) => (
+          <div key={group.label ?? "top"} className="mb-5">
+            {group.label && (
+              <p className="px-2 pb-1.5 text-[0.6875rem] font-medium tracking-[0.08em] text-muted uppercase transition-opacity duration-200 md:group-[[data-small]:not(:hover):not(:has(:focus-visible))]/rail:opacity-0">
+                {group.label}
+              </p>
+            )}
+            {group.items.map(({ to, label, icon: Icon, count }) => {
+              const here =
+                to === "/app" ? path === "/app" || path === "/app/" : path === to || path.startsWith(`${to}/`);
+              const n = count ? (counts.data?.[count] ?? 0) : 0;
+              return (
+                <Link
+                  key={to}
+                  to={to}
+                  // Home is only "here" on Home itself, not on every screen under it.
+                  activeOptions={{ exact: to === "/app" }}
+                  aria-current={here ? "page" : undefined}
+                  className={cx(NAV, here ? "bg-hover text-ink" : "text-ink-2 hover:bg-hover hover:text-ink")}
+                >
+                  <Icon className={cx("size-4", here ? "text-brass" : "text-muted")} />
+                  <span className="flex-1 truncate">{label}</span>
+                  {n > 0 && <span className="text-xs font-medium text-muted tabular-nums">{n > 99 ? "99+" : n}</span>}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+      <Account studio={counts.data?.studio ?? "Your studio"} path={path} />
+    </div>
+  );
+
   return (
     <ShellContext value={context}>
       {/* Only a hint that a link may be opened soon, so it needs no keyboard twin. */}
       {/* oxlint-disable-next-line jsx-a11y/mouse-events-have-key-events, jsx-a11y/no-static-element-interactions */}
       <div className="flex h-dvh overflow-hidden bg-[#0f0e0d]" onPointerOver={(e) => ahead(e.target)}>
-        <button
-          type="button"
-          aria-label="Close menu"
-          tabIndex={nav ? 0 : -1}
-          className={cx(
-            "fixed inset-0 z-30 bg-black/40 transition-opacity duration-200 md:hidden",
-            !nav && "pointer-events-none opacity-0",
-          )}
-          onClick={() => setNav(false)}
-        />
         {/* Holds the sidebar's place in the row. The sidebar itself floats over it, so it can widen over the page. */}
         <div
-          className={cx("shrink-0 transition-[width] duration-200 ease-out md:relative", small ? "md:w-11" : "md:w-60")}
+          className={cx(
+            "shrink-0 transition-[width] duration-200 ease-out max-md:hidden md:relative",
+            small ? "md:w-11" : "md:w-60",
+          )}
         >
           <aside
             data-small={small || undefined}
             className={cx(
-              "rail group/rail fixed inset-y-0 left-0 z-40 w-60 overflow-hidden bg-side duration-200 ease-out",
-              "max-md:transition-[translate,visibility] md:absolute md:transition-[width,box-shadow]",
-              !nav && "max-md:invisible max-md:-translate-x-full",
+              "rail group/rail absolute inset-y-0 left-0 z-40 w-60 overflow-hidden bg-side transition-[width,box-shadow] duration-200 ease-out max-md:hidden",
               small &&
                 "md:w-11 md:hover:w-60 md:hover:shadow-[1px_0_0_rgb(255_255_255/0.08),16px_0_40px_rgb(0_0_0/0.45)] md:hover:delay-75 md:has-focus-visible:w-60",
             )}
           >
-            <div
-              className={cx(
-                "flex h-full w-60 flex-col transition-[translate] duration-200 ease-out",
-                // Small, the icons sit in the middle of what is left; the labels are cut off cleanly.
-                small &&
-                  "md:-translate-x-1.5 md:group-hover/rail:translate-x-0 md:group-hover/rail:delay-75 md:group-has-focus-visible/rail:translate-x-0",
-              )}
-            >
-              <div className="flex h-14 shrink-0 items-center gap-2.5 pr-2 pl-4">
-                <Mark />
-                <span className="flex-1 truncate font-serif text-xl tracking-tight">Studio</span>
-                <Button
-                  look="ghost"
-                  aria-label="Close menu"
-                  icon={<X />}
-                  className="md:hidden"
-                  onClick={() => setNav(false)}
-                />
-                <Button
-                  look="ghost"
-                  aria-label={small ? "Keep the sidebar open" : "Make the sidebar small"}
-                  title={small ? "Keep the sidebar open" : "Make the sidebar small"}
-                  icon={small ? <PanelLeftOpen /> : <PanelLeftClose />}
-                  className="text-muted max-md:hidden"
-                  onClick={() => keepSmall(!small)}
-                />
-              </div>
-              <div className="flex shrink-0 gap-1.5 px-3 pb-4">
-                <button
-                  type="button"
-                  onClick={() => setPalette(true)}
-                  className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line-2 bg-raised px-2 text-sm text-muted shadow-btn hover:bg-hover"
-                >
-                  <Search className="size-4" />
-                  Search
-                  <kbd className="ml-auto rounded border border-line-2 px-1 font-sans text-[0.6875rem] leading-4">
-                    ⌘K
-                  </kbd>
-                </button>
-                <Button aria-label="New company" icon={<Plus />} onClick={() => setMaking({ what: "companies" })} />
-              </div>
-              <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-3" aria-label="Main">
-                {GROUPS.map((group) => (
-                  <div key={group.label ?? "top"} className="mb-5">
-                    {group.label && (
-                      <p className="px-2 pb-1.5 text-[0.6875rem] font-medium tracking-[0.08em] text-muted uppercase transition-opacity duration-200 md:group-[[data-small]:not(:hover):not(:has(:focus-visible))]/rail:opacity-0">
-                        {group.label}
-                      </p>
-                    )}
-                    {group.items.map(({ to, label, icon: Icon, count }) => {
-                      const here =
-                        to === "/app" ? path === "/app" || path === "/app/" : path === to || path.startsWith(`${to}/`);
-                      const n = count ? (counts.data?.[count] ?? 0) : 0;
-                      return (
-                        <Link
-                          key={to}
-                          to={to}
-                          // Home is only "here" on Home itself, not on every screen under it.
-                          activeOptions={{ exact: to === "/app" }}
-                          aria-current={here ? "page" : undefined}
-                          className={cx(NAV, here ? "bg-hover text-ink" : "text-ink-2 hover:bg-hover hover:text-ink")}
-                        >
-                          <Icon className={cx("size-4", here ? "text-brass" : "text-muted")} />
-                          <span className="flex-1 truncate">{label}</span>
-                          {n > 0 && (
-                            <span className="text-xs font-medium text-muted tabular-nums">{n > 99 ? "99+" : n}</span>
-                          )}
-                        </Link>
-                      );
-                    })}
-                  </div>
-                ))}
-              </nav>
-              <Account studio={counts.data?.studio ?? "Your studio"} path={path} />
-            </div>
+            {rail}
           </aside>
         </div>
+        <SidePanel
+          open={nav && !wide}
+          onClose={() => setNav(false)}
+          side="left"
+          label="Menu"
+          className="rail w-60 bg-side"
+        >
+          {rail}
+        </SidePanel>
         <main className="canvas flex min-w-0 flex-1 flex-col overflow-hidden bg-surface md:my-2 md:mr-2 md:rounded-xl md:shadow-[0_0_0_1px_rgb(255_255_255/0.07)]">
           {/* A page waits a moment for the names, so none of its links is written without them. */}
           {names.isPending ? null : children}

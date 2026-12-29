@@ -93,13 +93,14 @@ function EventEditor({ token, entry, onRestored }: { token: string; entry: Entry
       <div className="mx-auto grid max-w-[92rem] gap-6 px-4 pb-16 xl:grid-cols-[minmax(0,46rem)_minmax(0,1fr)] xl:pt-6">
         <main className={cx("min-w-0 space-y-5", view === "preview" && "hidden xl:block")}>
           <section className="space-y-5 rounded-2xl bg-raised p-5 shadow-card sm:p-7">
-            <input
+            <Input
+              bare
               aria-label="Title"
               placeholder="Name of the event"
               value={draft.title}
               maxLength={140}
-              onChange={(e) => change({ title: e.target.value })}
-              className="w-full bg-transparent font-serif text-3xl leading-tight outline-none placeholder:text-muted/70"
+              onValueChange={(title) => change({ title })}
+              className="w-full font-serif text-3xl leading-tight placeholder:text-muted/70"
             />
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Day">
@@ -110,7 +111,10 @@ function EventEditor({ token, entry, onRestored }: { token: string; entry: Entry
                   onPick={(next) => change({ startsOn: next ? dateInput(next) : null })}
                 />
               </Field>
-              <Field label="Ends (if more than one day)">
+              <Field
+                label="Ends (if more than one day)"
+                error={backwards ? "The day it ends is before the day it starts." : undefined}
+              >
                 <DatePick
                   plain
                   label="Ends"
@@ -119,7 +123,6 @@ function EventEditor({ token, entry, onRestored }: { token: string; entry: Entry
                 />
               </Field>
             </div>
-            {backwards && <p className="-mt-2 text-sm text-red-fg">The day it ends is before the day it starts.</p>}
             <Field label="Time" hint="In your own words. Leave empty for one that lasts all day.">
               <Input
                 value={draft.time ?? ""}

@@ -25,7 +25,9 @@ import { Frame, needsSignIn, Pic, SignIn, StateTag } from "~/components/content.
 import { SponsorEditor } from "~/components/sponsor.tsx";
 import {
   Avatar,
+  Bar,
   Button,
+  Choices,
   Confirm,
   cx,
   Empty,
@@ -615,36 +617,22 @@ function People({ token, c }: { token: string; c: Content }) {
         }
       >
         <div className="space-y-4">
-          <Field label="Name">
+          <Field label="Name" error={save.problem("name")}>
             <Input value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
           </Field>
           <Field
             label="Email"
             hint="They sign in with this address. A code is emailed to it each time; there is no password."
+            error={save.problem("email")}
           >
             <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="off" />
           </Field>
-          <Field label="What they can do">
-            <div className="space-y-2">
-              {(["editor", "owner"] as const).map((one) => (
-                <label
-                  key={one}
-                  className={cx(
-                    "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm",
-                    role === one ? "border-accent bg-accent/5" : "border-line-2",
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name="role"
-                    className="mt-0.5"
-                    checked={role === one}
-                    onChange={() => setRole(one)}
-                  />
-                  {ROLE[one]}
-                </label>
-              ))}
-            </div>
+          <Field label="What they can do" error={save.problem("role")}>
+            <Choices
+              value={role}
+              onPick={setRole}
+              options={(["editor", "owner"] as const).map((one) => ({ value: one, label: ROLE[one] }))}
+            />
           </Field>
         </div>
       </Modal>
@@ -841,7 +829,7 @@ function BringIn({ token, c }: { token: string; c: Content }) {
       )}
       {progress && (
         <output className="mt-3 block" aria-live="polite">
-          <progress className="w-full" value={progress.done} max={progress.of} />
+          <Bar task label={progress.doing} value={progress.done} of={progress.of} />
           <p className="mt-1 text-sm text-muted">
             {progress.doing} ({progress.done} of {progress.of})
           </p>

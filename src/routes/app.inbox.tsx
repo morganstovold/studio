@@ -16,6 +16,7 @@ import {
   Leaving,
   Loading,
   Segmented,
+  TextButton,
   useAct,
 } from "~/components/ui.tsx";
 import { ago } from "~/lib/format.ts";
@@ -113,7 +114,11 @@ function InboxPage() {
                           {t.companyName ?? "Not filed"}
                         </span>
                         <span className="text-xs text-muted">{ago(t.lastAt)}</span>
-                        {t.unread && <span className="size-2 rounded-full bg-accent" title="Unread" />}
+                        {t.unread && (
+                          <span className="size-2 rounded-full bg-accent">
+                            <span className="sr-only">Unread</span>
+                          </span>
+                        )}
                       </span>
                       <span className={cx("block truncate", t.unread && "font-medium")}>
                         {t.subject || "No subject"}
@@ -131,13 +136,13 @@ function InboxPage() {
           </div>
           {thread ? (
             <div className="flex min-w-0 flex-1 flex-col">
-              <button
-                type="button"
-                className="flex items-center gap-1.5 px-4 pt-3 text-sm text-muted md:hidden"
+              <TextButton
+                icon={<ArrowLeft />}
+                className="w-fit px-4 pt-3 text-sm md:hidden"
                 onClick={() => void navigate({ search: {} })}
               >
-                <ArrowLeft className="size-3.5" /> All email
-              </button>
+                All email
+              </TextButton>
               <ThreadView id={thread} />
             </div>
           ) : (

@@ -18,7 +18,7 @@ import {
 } from "~/server/fns.ts";
 
 import { Block } from "./site.tsx";
-import { Button, Checkbox, Confirm, cx, Field, Input, Segmented, Tag, useAct } from "./ui.tsx";
+import { Amount, Button, Checkbox, Confirm, cx, DayPick, Field, Input, Segmented, Tag, useAct } from "./ui.tsx";
 
 type Company = Awaited<ReturnType<typeof getCompany>>;
 type Ads = NonNullable<Company["ads"]>;
@@ -163,15 +163,16 @@ function Terms({
       <div className="grid gap-4 sm:grid-cols-3">
         <Field
           label="Ad budget each month"
+          error={save.problem("budget")}
           hint={`At least ${money(AD_DEFAULTS.budgetMin)}. All of it goes to Google.`}
         >
-          <Input inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} />
+          <Amount value={budget} onChange={setBudget} />
         </Field>
-        <Field label="Your fee, percent of budget">
-          <Input inputMode="decimal" value={percent} onChange={(e) => setPercent(e.target.value)} />
+        <Field label="Your fee, percent of budget" error={save.problem("feePercent")}>
+          <Amount unit="percent" max={100} value={percent} onChange={setPercent} />
         </Field>
-        <Field label="Your fee, at least">
-          <Input inputMode="decimal" value={least} onChange={(e) => setLeast(e.target.value)} />
+        <Field label="Your fee, at least" error={save.problem("feeMin")}>
+          <Amount value={least} onChange={setLeast} />
         </Field>
       </div>
       {ok && (
@@ -361,7 +362,7 @@ function Card({ companyId, ads: a, said }: { companyId: string; ads: Ads; said: 
           save.mutate(undefined);
         }}
       >
-        <Field label="Last four digits">
+        <Field label="Last four digits" error={save.problem("last4")}>
           <Input
             inputMode="numeric"
             maxLength={4}
@@ -370,8 +371,8 @@ function Card({ companyId, ads: a, said }: { companyId: string; ads: Ads; said: 
             onChange={(e) => setLast4(e.target.value.replace(/\D/g, ""))}
           />
         </Field>
-        <Field label="Monthly limit">
-          <Input inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} />
+        <Field label="Monthly limit" error={save.problem("limit")}>
+          <Amount value={limit} onChange={setLimit} />
         </Field>
         <Button type="submit" busy={save.isPending} disabled={last4.length !== 4}>
           Save
@@ -467,11 +468,11 @@ function Money({ ads: a, companyId }: { ads: Ads; companyId: string }) {
             spend.mutate(undefined);
           }}
         >
-          <Field label="Day">
-            <Input type="date" max={a.today} value={date} onChange={(e) => setDate(e.target.value)} />
+          <Field label="Day" error={spend.problem("date")}>
+            <DayPick past label="Day" value={date || null} onPick={(day) => setDate(day ?? "")} />
           </Field>
-          <Field label="Cost that day at Google">
-            <Input inputMode="decimal" placeholder="0.00" value={cost} onChange={(e) => setCost(e.target.value)} />
+          <Field label="Cost that day at Google" error={spend.problem("cents")}>
+            <Amount placeholder="$0.00" value={cost} onChange={setCost} />
           </Field>
           <Button type="submit" busy={spend.isPending} disabled={!cost.trim() || !Number.isFinite(dollars(cost))}>
             Save the day's spending
@@ -523,10 +524,14 @@ function Money({ ads: a, companyId }: { ads: Ads; companyId: string }) {
             ]}
           />
           <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
-            <Field label="Amount" hint={kind === "adjust" ? "A minus takes money off the balance." : undefined}>
-              <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <Field
+              label="Amount"
+              hint={kind === "adjust" ? "A minus takes money off the balance." : undefined}
+              error={line.problem("cents")}
+            >
+              <Amount value={amount} onChange={setAmount} />
             </Field>
-            <Field label="Why">
+            <Field label="Why" error={line.problem("note")}>
               <Input value={note} onChange={(e) => setNote(e.target.value)} />
             </Field>
           </div>

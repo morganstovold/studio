@@ -8,7 +8,7 @@ import { EXPENSE_KINDS, PAY_METHODS } from "~/lib/shoots.ts";
 import { listExpenses, removeExpense } from "~/server/shoots.ts";
 
 import { dayWords, PayModal, sendReceipt } from "./shoots.tsx";
-import { Button, ButtonLink, Confirm, Failed, Leaving, Segmented, Skeleton, Tag, useAct } from "./ui.tsx";
+import { Button, ButtonLink, Confirm, Failed, FilePick, Leaving, Segmented, Skeleton, Tag, useAct } from "./ui.tsx";
 
 /**
  * What the business paid out, a year at a time: photographers, software, anything Stripe never sees. Every line
@@ -81,18 +81,13 @@ export function Expenses() {
                     Receipt
                   </ButtonLink>
                 ) : (
-                  <label className="cursor-pointer rounded-md px-1.5 py-1 text-xs text-amber-fg hover:bg-hover">
-                    Add receipt
-                    <input
-                      type="file"
-                      accept="image/*,application/pdf"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) attach.mutate({ id: line.id, file });
-                      }}
-                    />
-                  </label>
+                  <FilePick
+                    quiet
+                    label="Add receipt"
+                    accept="image/*,.heic,.heif,application/pdf"
+                    maxMb={15}
+                    onPick={(file) => file && attach.mutate({ id: line.id, file })}
+                  />
                 )}
                 <span className="w-20 text-right font-medium tabular-nums">{money(line.cents)}</span>
                 <Button

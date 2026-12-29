@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useShortcut } from "@ui-sdk/react/shortcuts";
+import { Toggle as Pressed } from "@ui-sdk/react/toggle";
 import {
-  ArrowLeft,
-  ArrowRight,
   Ban,
   Camera,
   Check,
@@ -15,7 +15,7 @@ import {
   Star,
   Trash2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 
 import { CompanyPicker } from "~/components/create.tsx";
 import { Top } from "~/components/shell.tsx";
@@ -26,12 +26,15 @@ import {
   DeliveryBox,
   dollarsOf,
   PayModal,
+  PhotoLook,
   photoSrc,
   sendReceipt,
   StatusTag,
+  windowOf,
 } from "~/components/shoots.tsx";
 import { Block, copy } from "~/components/site.tsx";
 import {
+  Amount,
   Button,
   ButtonLink,
   Confirm,
@@ -39,10 +42,10 @@ import {
   Editable,
   Failed,
   Field,
+  FilePick,
   Input,
   Leaving,
   Loading,
-  Modal,
   Pick,
   Segmented,
   Tag,
@@ -276,20 +279,18 @@ function ShootPage() {
           >
             <div className="grid grid-cols-2 gap-3">
               <Field label="You pay">
-                <Input
+                <Amount
                   key={shoot.feeCents}
-                  inputMode="decimal"
                   defaultValue={dollarsOf(shoot.feeCents)}
-                  onBlur={(e) => save.mutate({ feeCents: centsOf(e.target.value) })}
+                  onCommit={(value) => save.mutate({ feeCents: centsOf(value) })}
                 />
               </Field>
               <Field label="Client pays">
-                <Input
+                <Amount
                   key={shoot.priceCents}
-                  inputMode="decimal"
                   defaultValue={dollarsOf(shoot.priceCents)}
                   disabled={!!s.quote}
-                  onBlur={(e) => save.mutate({ priceCents: centsOf(e.target.value) })}
+                  onCommit={(value) => save.mutate({ priceCents: centsOf(value) })}
                 />
               </Field>
             </div>
@@ -316,18 +317,13 @@ function ShootPage() {
                         Receipt
                       </ButtonLink>
                     ) : (
-                      <label className="cursor-pointer rounded-md px-1.5 py-1 text-xs text-amber-fg hover:bg-hover">
-                        Add receipt
-                        <input
-                          type="file"
-                          accept="image/*,application/pdf"
-                          className="hidden"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) attach.mutate({ id: line.id, file });
-                          }}
-                        />
-                      </label>
+                      <FilePick
+                        quiet
+                        label="Add receipt"
+                        accept="image/*,.heic,.heif,application/pdf"
+                        maxMb={15}
+                        onPick={(file) => file && attach.mutate({ id: line.id, file })}
+                      />
                     )}
                     <Button
                       look="ghost"
@@ -529,22 +525,19 @@ function PickButton({
 }) {
   const on = photo.pick === what;
   return (
-    <button
-      type="button"
-      aria-pressed={on}
+    <Pressed
+      pressed={on}
       aria-label={what === "pick" ? "Use this on the site" : "Set this aside"}
-      onClick={() => onMark({ ids: [photo.id], pick: on ? null : what })}
+      onPressedChange={() => onMark({ ids: [photo.id], pick: on ? null : what })}
       className={cx(
-        "grid size-7 place-items-center rounded-full shadow-card [&_svg]:size-3.5",
-        on
-          ? what === "pick"
-            ? "bg-accent text-on-accent"
-            : "bg-ink text-raised"
-          : "bg-raised/90 text-ink-2 hover:bg-raised",
+        "grid size-7 place-items-center rounded-full bg-raised/90 text-ink-2 shadow-card hover:bg-raised [&_svg]:size-3.5",
+        what === "pick"
+          ? "data-[pressed]:bg-accent data-[pressed]:text-on-accent"
+          : "data-[pressed]:bg-ink data-[pressed]:text-raised",
       )}
     >
       {what === "pick" ? <Star fill={on ? "currentColor" : "none"} /> : <Ban />}
-    </button>
+    </Pressed>
   );
 }
 
@@ -571,43 +564,27 @@ function Look({
   const [confirm, setConfirm] = useState(false);
   const words = useAct((shows: string) => markPhotos({ data: { ids: [photo.id], shows } }));
   const remove = useAct(() => removePhotos({ data: { ids: [photo.id] } }), { done: "Photo deleted", after: onGone });
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
-      if (e.key === "ArrowRight") onStep(1);
-      else if (e.key === "ArrowLeft") onStep(-1);
-      else if (e.key === "s") onMark({ ids: [photo.id], pick: photo.pick === "pick" ? null : "pick" });
-      else if (e.key === "x") onMark({ ids: [photo.id], pick: photo.pick === "skip" ? null : "skip" });
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+  const keys = useRef<HTMLParagraphElement>(null);
+  const layer = () => windowOf(keys.current);
+  useShortcut("s", () => onMark({ ids: [photo.id], pick: photo.pick === "pick" ? null : "pick" }), {
+    layer,
+    description: "Pick this photo",
+  });
+  useShortcut("x", () => onMark({ ids: [photo.id], pick: photo.pick === "skip" ? null : "skip" }), {
+    layer,
+    description: "Set this photo aside",
   });
   return (
-    <Modal
-      open
-      wide="full"
+    <PhotoLook
+      name={photo.name}
+      alt={photo.shows ?? photo.name}
+      src={photoSrc(photo.id, 1600)}
+      dim={photo.pick === "skip"}
+      facts={`${place} · ${photo.width} × ${photo.height} · ${(photo.bytes / 1_048_576).toFixed(1)} MB`}
       onClose={onClose}
-      title={photo.name}
-      footer={
+      onStep={onStep}
+      aside={
         <>
-          <span className="mr-auto text-xs text-muted">
-            {place} · {photo.width} × {photo.height} · {(photo.bytes / 1_048_576).toFixed(1)} MB
-          </span>
-          <Button look="ghost" aria-label="Previous photo" icon={<ArrowLeft />} onClick={() => onStep(-1)} />
-          <Button look="ghost" aria-label="Next photo" icon={<ArrowRight />} onClick={() => onStep(1)} />
-        </>
-      }
-    >
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <div className="grid min-h-[40vh] place-items-center rounded-lg bg-sunken">
-          <img
-            key={photo.id}
-            src={photoSrc(photo.id, 1600)}
-            alt={photo.shows ?? photo.name}
-            className={cx("max-h-[70vh] max-w-full object-contain", photo.pick === "skip" && "opacity-50")}
-          />
-        </div>
-        <div className="space-y-3">
           <div className="flex flex-wrap gap-2">
             <Button
               look={photo.pick === "pick" ? "primary" : "plain"}
@@ -645,9 +622,12 @@ function Look({
               Delete
             </Button>
           </div>
-          <p className="text-xs text-muted">Keys: arrows to move, S to star, X to set aside.</p>
-        </div>
-      </div>
+          <p ref={keys} className="text-xs text-muted">
+            Keys: arrows to move, S to star, X to set aside.
+          </p>
+        </>
+      }
+    >
       <Confirm
         open={confirm}
         onClose={() => setConfirm(false)}
@@ -656,6 +636,6 @@ function Look({
         action="Delete"
         onConfirm={() => remove.mutate(undefined)}
       />
-    </Modal>
+    </PhotoLook>
   );
 }

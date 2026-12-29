@@ -1,7 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowUpRight, Building2, Copy, Download, MailOpen, Paperclip, Send, Wrench, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  Combobox,
+  ComboboxChip,
+  ComboboxChipRemove,
+  ComboboxChips,
+  ComboboxContent,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxItemIndicator,
+  ComboboxList,
+  ComboboxValue,
+} from "@ui-sdk/react/combobox";
+import { ArrowUpRight, Building2, Check, Copy, Download, MailOpen, Paperclip, Send, Wrench, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { footer, type MailTemplate } from "~/lib/outreach.ts";
 import { load } from "~/lib/queries.ts";
@@ -9,7 +21,23 @@ import { draftOutreach, getThread, sendEmail, sendOutreach, updateThread } from 
 
 import { CompanyPicker, CreateRecord } from "./create.tsx";
 import type { Winning } from "./outreach.tsx";
-import { Avatar, Button, cx, Failed, Input, Leaving, Loading, Modal, Popover, Tag, toast, useAct } from "./ui.tsx";
+import {
+  Avatar,
+  Button,
+  cx,
+  Failed,
+  Hint,
+  Input,
+  Leaving,
+  Loading,
+  Modal,
+  Popover,
+  Tag,
+  Textarea,
+  TextButton,
+  toast,
+  useAct,
+} from "./ui.tsx";
 
 /** A file picked to send, already read. */
 interface Picked {
@@ -62,14 +90,13 @@ function Files({ files, onChange }: { files: readonly Picked[]; onChange: (next:
         >
           <span className="max-w-44 truncate">{f.name}</span>
           <span className="text-xs text-muted">{kb(f.size)}</span>
-          <button
-            type="button"
+          <Button
+            small
+            look="ghost"
             aria-label={`Remove ${f.name}`}
             onClick={() => onChange(files.filter((_, at) => at !== n))}
-            className="grid size-6 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink"
-          >
-            <X className="size-3.5" />
-          </button>
+            icon={<X />}
+          />
         </span>
       ))}
     </>
@@ -96,58 +123,83 @@ function Addresses({
   useEffect(() => {
     if (focus) field.current?.focus();
   }, [focus]);
-  const list = useId();
+  /** Takes every finished address out of what was typed or pasted. What is not an address yet stays to be finished. */
   const take = (text: string) => {
     const found = text
       .split(/[\s,;]+/)
       .map((one) => one.trim().toLowerCase())
-      .filter((one) => ADDRESS.test(one) && !value.includes(one));
+      .filter((one, at, all) => ADDRESS.test(one) && !value.includes(one) && all.indexOf(one) === at);
     if (found.length) onChange([...value, ...found]);
-    // What is not an address yet stays in the field to be finished.
     setTyped(found.length || !text.trim() ? "" : text);
   };
+  const people = known.filter(
+    (p, at): p is { name: string; email: string } => !!p.email && known.findIndex((k) => k.email === p.email) === at,
+  );
   return (
-    <div className="flex min-h-8.5 flex-1 flex-wrap items-center gap-1.5">
-      {value.map((one) => (
-        <span key={one} className="flex h-7 items-center gap-1 rounded-md bg-hover pr-0.5 pl-2 text-sm">
-          {one}
-          <button
-            type="button"
-            aria-label={`Remove ${one}`}
-            onClick={() => onChange(value.filter((other) => other !== one))}
-            className="grid size-6 place-items-center rounded text-muted hover:text-ink"
-          >
-            <X className="size-3" />
-          </button>
-        </span>
-      ))}
-      <input
-        ref={field}
-        aria-label={label}
-        type="email"
-        list={list}
-        value={typed}
-        onChange={(e) => (/[,;\s]$/.test(e.target.value) ? take(e.target.value) : setTyped(e.target.value))}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            take(typed);
+    <Combobox
+      multiple
+      allowCustomValue
+      autoHighlight={false}
+      value={[...value]}
+      onValueChange={(next: string[]) => {
+        const good = next.map((one) => one.trim().toLowerCase()).filter((one) => ADDRESS.test(one));
+        onChange(good.filter((one, at) => good.indexOf(one) === at));
+      }}
+      query={typed}
+      onQueryChange={(text) => (/[,;\s]$/.test(text) || /\S[\s,;]+\S/.test(text) ? take(text) : setTyped(text))}
+      itemToLabel={(one: string) => one}
+    >
+      <ComboboxChips className="flex min-h-8.5 min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        <ComboboxValue>
+          {(state) =>
+            (state.value as string[]).map((one) => (
+              <ComboboxChip
+                key={one}
+                value={one}
+                className="flex h-7 max-w-full items-center gap-1 rounded-md bg-hover pr-0.5 pl-2 text-sm outline-none data-[highlighted]:ring-2 data-[highlighted]:ring-accent/40"
+              >
+                <span className="truncate">{one}</span>
+                <ComboboxChipRemove
+                  aria-label={`Remove ${one}`}
+                  className="grid size-6 shrink-0 place-items-center rounded text-muted hover:text-ink"
+                >
+                  <X className="size-3" />
+                </ComboboxChipRemove>
+              </ComboboxChip>
+            ))
           }
-          if (e.key === "Backspace" && !typed && value.length) onChange(value.slice(0, -1));
-        }}
-        onBlur={() => take(typed)}
-        className="h-7 min-w-40 flex-1 bg-transparent outline-none"
-      />
-      <datalist id={list}>
-        {known
-          .filter((p, at) => p.email && !value.includes(p.email) && known.findIndex((k) => k.email === p.email) === at)
-          .map((p) => (
-            <option key={p.email} value={p.email!}>
-              {p.name}
-            </option>
-          ))}
-      </datalist>
-    </div>
+        </ComboboxValue>
+        <ComboboxInput
+          ref={field}
+          aria-label={label}
+          inputMode="email"
+          autoCapitalize="off"
+          spellCheck={false}
+          onBlur={() => take(typed)}
+          className="h-7 min-w-40 flex-1 bg-transparent outline-none"
+        />
+      </ComboboxChips>
+      {people.length > 0 && (
+        <ComboboxContent sideOffset={6} className="float max-h-72 min-w-64 overflow-y-auto">
+          <ComboboxList>
+            {people.map((p) => (
+              <ComboboxItem
+                key={p.email}
+                value={p.email}
+                label={`${p.name} ${p.email}`}
+                className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm outline-none select-none data-[highlighted]:bg-hover"
+              >
+                <span className="truncate">{p.name}</span>
+                <span className="min-w-0 flex-1 truncate text-muted">{p.email}</span>
+                <ComboboxItemIndicator>
+                  <Check className="size-3.5 text-muted" />
+                </ComboboxItemIndicator>
+              </ComboboxItem>
+            ))}
+          </ComboboxList>
+        </ComboboxContent>
+      )}
+    </Combobox>
   );
 }
 
@@ -245,9 +297,9 @@ export function Composer({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-3 border-b border-line px-5 pt-3 pb-3 md:px-6">
-        <button type="button" onClick={onClose} className="text-sm text-muted hover:text-ink">
+        <TextButton onClick={onClose} className="text-sm">
           ← All emails
-        </button>
+        </TextButton>
         <h2 className="min-w-0 flex-1 truncate text-right font-serif text-lg tracking-tight">New email to {company}</h2>
       </div>
       {(templates.length > 0 || lead) && (
@@ -287,29 +339,31 @@ export function Composer({
             {lead.email ?? <span className="text-red-fg">No email address yet</span>}
           </span>
           {body && (
-            <span
-              className="pt-1"
-              title={
+            <Hint
+              about
+              label={
                 body !== written
                   ? "Your changes go out when you send. They are not kept if you leave this page."
                   : "Written from your settings each time you open it."
               }
             >
-              <Tag tone={body !== written ? "amber" : "gray"}>
-                {body !== written ? "Edited, not saved" : "Standard email"}
-              </Tag>
-            </span>
+              <span className="pt-1">
+                <Tag tone={body !== written ? "amber" : "gray"}>
+                  {body !== written ? "Edited, not saved" : "Standard email"}
+                </Tag>
+              </span>
+            </Hint>
           )}
           {outreach && body !== written && (
-            <button
-              type="button"
-              className="shrink-0 py-1.5 text-sm whitespace-nowrap text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-50"
-              title="Throws this one away and writes the standard email again."
-              disabled={draft.isPending}
-              onClick={() => writeDraft(undefined)}
-            >
-              Start over
-            </button>
+            <Hint about label="Throws this one away and writes the standard email again.">
+              <TextButton
+                className="shrink-0 py-1.5 text-sm whitespace-nowrap"
+                disabled={draft.isPending}
+                onClick={() => writeDraft(undefined)}
+              >
+                Start over
+              </TextButton>
+            </Hint>
           )}
         </div>
       )}
@@ -317,9 +371,9 @@ export function Composer({
         <span className={ROW_LABEL}>To</span>
         <Addresses label="To" value={to} onChange={setTo} known={known} />
         {!copying && (
-          <button type="button" onClick={() => setCopying(true)} className="pt-1.5 text-sm text-muted hover:text-ink">
+          <TextButton onClick={() => setCopying(true)} className="shrink-0 pt-1.5 text-sm whitespace-nowrap">
             Add Cc
-          </button>
+          </TextButton>
         )}
       </div>
       {copying && !outreach && (
@@ -330,19 +384,21 @@ export function Composer({
       )}
       <div className={ROW}>
         <span className={ROW_LABEL}>Subject</span>
-        <input
+        <Input
+          bare
           aria-label="Subject"
           value={subject}
-          onChange={(e) => setSubject(e.target.value)}
-          className="h-8.5 min-w-0 flex-1 bg-transparent font-medium outline-none"
+          onValueChange={setSubject}
+          className="h-8.5 min-w-0 flex-1 font-medium"
         />
       </div>
-      <textarea
+      <Textarea
+        bare
         aria-label="Message"
         value={body}
-        onChange={(e) => setBody(e.target.value)}
+        onValueChange={setBody}
         placeholder="Write your message"
-        className="block min-h-56 w-full flex-1 resize-none bg-transparent px-5 py-4 leading-relaxed outline-none md:px-6"
+        className="min-h-56 flex-1 px-5 py-4 md:px-6"
       />
       {outreach && q && (
         <p
@@ -520,11 +576,11 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="shrink-0 border-b border-line px-5 pt-4 pb-3 md:px-6">
-        <div className="flex items-start gap-3">
-          <h2 className="min-w-0 flex-1 font-serif text-xl leading-snug tracking-tight text-balance">
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+          <h2 className="min-w-56 flex-1 font-serif text-xl leading-snug tracking-tight text-balance">
             {t.subject || "No subject"}
           </h2>
-          <div className="-mr-2 flex shrink-0 items-center">
+          <div className="-mr-2 ml-auto flex shrink-0 items-center">
             {t.companyId && (
               <Button look="ghost" icon={<Wrench />} onClick={() => setChange(true)}>
                 Change request
@@ -629,13 +685,14 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
       </div>
       <div className="shrink-0 border-t border-line p-3">
         <div className="rounded-xl border border-line-2 shadow-btn focus-within:border-accent">
-          <textarea
+          <Textarea
+            bare
+            autoResize
             aria-label="Reply"
-            rows={body ? 7 : 3}
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            onValueChange={setBody}
             placeholder={`Reply to ${to}`}
-            className="block w-full resize-none bg-transparent px-3 py-2.5 leading-relaxed outline-none"
+            className={cx("max-h-80 px-3 py-2.5", body ? "min-h-40" : "min-h-20")}
           />
           {(cc.length > 0 || copied) && (
             <div className="flex items-start gap-2 border-t border-line px-3 py-1.5 text-sm">

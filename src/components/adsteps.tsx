@@ -220,10 +220,10 @@ function Agree({ token, ads: a, name: company }: { token: string; ads: Ads; name
         }}
       >
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Your full name">
+          <Field label="Your full name" error={sign.problem("name")}>
             <Input required minLength={2} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <Field label="Your email">
+          <Field label="Your email" error={sign.problem("email")}>
             <Input
               required
               type="email"
@@ -267,16 +267,24 @@ function Brief({ token, ads: a, bare }: { token: string; ads: Ads; bare?: boolea
         save.mutate(undefined);
       }}
     >
-      <Field label="What do you most want calls about?" hint="The work you want more of, most wanted first.">
+      <Field
+        label="What do you most want calls about?"
+        hint="The work you want more of, most wanted first."
+        error={save.problem("services")}
+      >
         <Textarea required rows={3} value={services} onChange={(e) => setServices(e.target.value)} />
       </Field>
-      <Field label="Where are your customers?" hint="Towns you serve, or how far you travel.">
+      <Field
+        label="Where are your customers?"
+        hint="Towns you serve, or how far you travel."
+        error={save.problem("area")}
+      >
         <Input required value={area} onChange={(e) => setArea(e.target.value)} />
       </Field>
-      <Field label="Which phone number should the ads ring?">
+      <Field label="Which phone number should the ads ring?" error={save.problem("phone")}>
         <Input required type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
       </Field>
-      <Field label="Anything we should not advertise, or anything else?">
+      <Field label="Anything we should not advertise, or anything else?" error={save.problem("notes")}>
         <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>
       <Button

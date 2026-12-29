@@ -1,33 +1,39 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { ChevronLeft, ChevronRight, Compass, Pause, Play, Plus, Search, X } from "lucide-react";
-import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { Compass, Pause, Play, Plus, Search, X } from "lucide-react";
+import { type ReactElement, useDeferredValue, useEffect, useRef, useState } from "react";
 
 import { LeadFacts, Score } from "~/components/lead.tsx";
 import { Top } from "~/components/shell.tsx";
 import { FilterButton, None, SearchBox, SelectionBar, Toolbar } from "~/components/table.tsx";
 import {
   Avatar,
+  Bar,
   Button,
   Checkbox,
   cx,
   Empty,
   Failed,
   Field,
+  Hint,
   Input,
   Leaving,
   Loading,
   Menu,
   MenuItem,
   Modal,
+  Pager,
   Pick,
   Popover,
   problemText,
   Segmented,
+  SidePanel,
   Tag,
   Textarea,
+  TextButton,
   toast,
   useAct,
+  useScreen,
 } from "~/components/ui.tsx";
 import { compactDollars, hostOf } from "~/lib/format.ts";
 import { BUSINESS_CATEGORIES } from "~/lib/places.ts";
@@ -138,6 +144,20 @@ function LeadsPage() {
   const hidden = Object.entries(d?.hidden ?? {}).reduce((sum, [fit, n]) => sum + (fit === "good" ? 0 : n), 0);
   const filtered = JSON.stringify({ ...f, page: 0, status: "new" }) !== JSON.stringify(NONE);
 
+  const wide = useScreen("(min-width: 64rem)");
+  // The opened lead: beside the list on a wide screen, in a panel that slides over it on a small one.
+  const panel = lead && (
+    <>
+      <div className="flex shrink-0 items-start gap-2.5 border-b border-line p-4">
+        <Avatar name={lead.name} size={28} />
+        <h2 className="min-w-0 flex-1 pt-1 leading-5 font-semibold">{lead.name}</h2>
+        <Button look="ghost" aria-label="Close" icon={<X />} onClick={() => setOpen(undefined)} />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <LeadFacts key={lead.id} lead={lead} />
+      </div>
+    </>
+  );
   return (
     <>
       <Top icon={<Compass />} title="Lead finder">
@@ -326,11 +346,15 @@ function LeadsPage() {
                           <td className={cell}>
                             <Score value={r.score} />
                           </td>
+                          {/* The cell's words are the grade and the address inside; the check does not look that deep. */}
+                          {/* oxlint-disable-next-line jsx-a11y/control-has-associated-label */}
                           <td className={cell}>
-                            <span className="flex items-center gap-2" title={r.audit?.dated?.signs.join("\n")}>
-                              <Tag tone={look.tone}>{look.label}</Tag>
-                              {r.website && <span className="max-w-40 truncate text-muted">{hostOf(r.website)}</span>}
-                            </span>
+                            <Signs signs={r.audit?.dated?.signs}>
+                              <span className="flex items-center gap-2">
+                                <Tag tone={look.tone}>{look.label}</Tag>
+                                {r.website && <span className="max-w-40 truncate text-muted">{hostOf(r.website)}</span>}
+                              </span>
+                            </Signs>
                           </td>
                           <td className={cell}>
                             {r.revenue ? compactDollars(r.revenue) : size ? SIZE_LABEL[size] : <None />}
@@ -351,26 +375,17 @@ function LeadsPage() {
                 {d.total.toLocaleString("en-US")} {d.total === 1 ? "lead" : "leads"}, best first
               </span>
               {f.fit === "best" && f.status === "new" && hidden > 0 && (
-                <button type="button" className="hover:text-ink max-sm:hidden" onClick={() => change({ fit: "any" })}>
+                <TextButton className="max-sm:hidden" onClick={() => change({ fit: "any" })}>
                   {hidden.toLocaleString("en-US")} others set aside
-                </button>
+                </TextButton>
               )}
               {d.pages > 1 && (
-                <span className="ml-auto flex items-center gap-1">
-                  <Button
-                    look="ghost"
-                    aria-label="Previous page"
-                    icon={<ChevronLeft />}
-                    disabled={f.page === 0}
-                    onClick={() => change({ page: f.page - 1 })}
-                  />
-                  Page {f.page + 1} of {d.pages}
-                  <Button
-                    look="ghost"
-                    aria-label="Next page"
-                    icon={<ChevronRight />}
-                    disabled={f.page + 1 >= d.pages}
-                    onClick={() => change({ page: f.page + 1 })}
+                <span className="ml-auto">
+                  <Pager
+                    label="Pages of leads"
+                    page={f.page + 1}
+                    pages={d.pages}
+                    onPage={(page) => change({ page: page - 1 })}
                   />
                 </span>
               )}
@@ -390,21 +405,20 @@ function LeadsPage() {
               </SelectionBar>
             )}
           </div>
-          {lead && (
-            <aside
-              className="flex w-92 shrink-0 flex-col border-l border-line bg-surface max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:w-[min(23rem,100vw)] max-lg:shadow-float"
-              aria-label={lead.name}
-            >
-              <div className="flex shrink-0 items-start gap-2.5 border-b border-line p-4">
-                <Avatar name={lead.name} size={28} />
-                <h2 className="min-w-0 flex-1 pt-1 leading-5 font-semibold">{lead.name}</h2>
-                <Button look="ghost" aria-label="Close" icon={<X />} onClick={() => setOpen(undefined)} />
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                <LeadFacts key={lead.id} lead={lead} />
-              </div>
+          {lead && wide && (
+            <aside className="flex w-92 shrink-0 flex-col border-l border-line bg-surface" aria-label={lead.name}>
+              {panel}
             </aside>
           )}
+          <SidePanel
+            open={!!lead && !wide}
+            onClose={() => setOpen(undefined)}
+            side="right"
+            label={lead?.name ?? "Lead"}
+            className="w-[min(23rem,100vw)] bg-surface"
+          >
+            {panel}
+          </SidePanel>
         </div>
       )}
       <Leaving>
@@ -526,12 +540,7 @@ function GradeBar({ on, start, left, busy, toggle }: ReturnType<typeof useGradin
         )}
         {!on && done > 0 && <span className="text-muted"> (paused)</span>}
       </span>
-      <span className="h-1 min-w-16 flex-1 overflow-hidden rounded-full bg-gray-bg">
-        <span
-          className="block h-full rounded-full bg-accent transition-[width] duration-500"
-          style={{ width: `${start ? (done / start) * 100 : 0}%` }}
-        />
-      </span>
+      <Bar task label="Websites graded" value={done} of={start} className="min-w-16 flex-1" />
       <Button look="ghost" className="h-7 px-2!" icon={on ? <Pause /> : <Play />} disabled={busy} onClick={toggle}>
         {on ? "Pause" : done > 0 ? "Continue" : "Grade websites"}
       </Button>
@@ -660,7 +669,7 @@ function FindModal({ state, cities, onClose }: { state: string; cities: readonly
             ? "Every independent business with its own website, from the open Overture Maps list. Chains, franchises and public places are left out. Then each website is visited, and each business is scored on its line of work, how established it looks, and how much better its site could be."
             : "Public charities from the IRS list that report at least $250,000 a year. Their websites are not on that list, so search for businesses in the same cities too, which fills many of them in."}
         </p>
-        <Field label="State">
+        <Field label="State" error={run.problem("state") || widen.problem("state")}>
           <Input value={st} maxLength={2} className="w-20! uppercase" onChange={(e) => setSt(e.target.value)} />
         </Field>
         <Field label="Cities" hint="One on each line. Searching again adds new ones and keeps everything you have.">
@@ -746,10 +755,10 @@ function AddModal({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="space-y-4">
-        <Field label="Name">
+        <Field label="Name" error={add.problem("name")}>
           <Input {...set("name")} />
         </Field>
-        <Field label="Type">
+        <Field label="Type" error={add.problem("kind")}>
           <Pick
             plain
             label="Type"
@@ -758,13 +767,24 @@ function AddModal({ onClose }: { onClose: () => void }) {
             onPick={(kind) => setV((now) => ({ ...now, kind: kind as "charity" }))}
           />
         </Field>
-        <Field label="City">
+        <Field label="City" error={add.problem("city")}>
           <Input {...set("city")} />
         </Field>
-        <Field label="Website">
+        <Field label="Website" error={add.problem("website")}>
           <Input {...set("website")} />
         </Field>
       </div>
     </Modal>
+  );
+}
+
+/** What made a website look dated, shown when the pointer rests on its grade. */
+function Signs({ signs, children }: { signs: readonly string[] | undefined; children: ReactElement }) {
+  return signs?.length ? (
+    <Hint about label={signs.join("\n")}>
+      {children}
+    </Hint>
+  ) : (
+    children
   );
 }

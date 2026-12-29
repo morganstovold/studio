@@ -61,6 +61,8 @@ import {
   Pick,
   Segmented,
   Tag,
+  Textarea,
+  TextButton,
   toast,
   useAct,
 } from "~/components/ui.tsx";
@@ -330,14 +332,14 @@ function CompanyPage() {
             </Row>
             <div className="pt-2">
               <span className="text-sm text-muted">What they do</span>
-              <textarea
+              <Textarea
                 key={c.description ?? ""}
                 defaultValue={c.description ?? ""}
                 onBlur={(e) => e.target.value !== (c.description ?? "") && save("description")(e.target.value)}
-                rows={3}
+                autoResize
                 placeholder="A line or two about them"
                 aria-label="What they do"
-                className="mt-1 block w-full resize-y rounded-lg border border-line bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none focus:border-accent"
+                className="mt-1 max-h-60 min-h-18 text-sm"
               />
             </div>
           </Section>
@@ -527,13 +529,16 @@ function QuickNote({ companyId }: { companyId: string }) {
   );
   return (
     <div className="mb-4 rounded-xl border border-line-2 shadow-btn focus-within:border-accent">
-      <textarea
-        rows={body ? 3 : 1}
+      <Textarea
+        bare
+        autoResize
         value={body}
-        onChange={(e) => setBody(e.target.value)}
+        onValueChange={setBody}
+        submitShortcut="mod+enter"
+        onSubmit={() => body.trim() && !add.isPending && add.mutate(undefined)}
         placeholder="Write a note"
         aria-label="Write a note"
-        className="block w-full resize-none bg-transparent px-3 py-2.5 leading-relaxed outline-none"
+        className="max-h-80 min-h-11 px-3 py-2.5"
       />
       {body.trim() && (
         <div className="flex justify-end px-2 pb-2">
@@ -654,9 +659,9 @@ function EmailTab({
   if (thread) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <button type="button" onClick={() => onOpen()} className="w-fit px-4 pt-3 text-sm text-muted hover:text-ink">
+        <TextButton onClick={() => onOpen()} className="w-fit px-4 pt-3 text-sm">
           ← All emails
-        </button>
+        </TextButton>
         <ThreadView id={thread} hideCompany />
       </div>
     );
@@ -746,22 +751,23 @@ function NotesTab({ record: r }: { record: CompanyRecord }) {
                 />
               </div>
               <span className="text-xs text-muted">{ago(n.updatedAt)}</span>
-              <button
-                type="button"
+              <Button
+                small
+                look="ghost"
                 aria-label="Delete note"
                 onClick={() => remove.mutate([n.id])}
-                className="text-muted opacity-0 group-hover:opacity-100 hover:text-red-fg focus-visible:opacity-100"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
+                icon={<Trash2 />}
+                className="opacity-0 group-hover:opacity-100 hover:text-red-fg focus-visible:opacity-100"
+              />
             </div>
-            <textarea
+            <Textarea
+              bare
+              autoResize
               key={n.updatedAt}
               defaultValue={n.body}
-              rows={Math.min(14, Math.max(2, n.body.split("\n").length + 1))}
               aria-label="Note"
               onBlur={(e) => e.target.value !== n.body && update.mutate({ id: n.id, values: { body: e.target.value } })}
-              className="mt-1 block w-full resize-y bg-transparent leading-relaxed outline-none"
+              className="mt-1 max-h-96 min-h-12"
             />
           </article>
         ))}

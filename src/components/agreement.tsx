@@ -3,7 +3,7 @@ import { useMemo, useRef } from "react";
 
 import { agreementPieces, FIELDS, type FieldName, fillAgreement, pricesTyped, type Values } from "~/lib/agreement.ts";
 
-import { Button, cx, Menu, MenuItem } from "./ui.tsx";
+import { Button, cx, Menu, MenuItem, Textarea } from "./ui.tsx";
 
 /** Wording on the left, what the client reads on the right. Fields fill themselves in as you type. */
 export function AgreementEditor({
@@ -41,12 +41,12 @@ export function AgreementEditor({
               ))}
             </Menu>
           </div>
-          <textarea
+          <Textarea
             ref={box}
             aria-label="Agreement wording"
             value={body}
-            onChange={(e) => onChange(e.target.value)}
-            className="h-[46vh] w-full resize-none rounded-lg border border-line-2 bg-raised p-4 text-sm leading-relaxed outline-none focus:border-accent"
+            onValueChange={onChange}
+            className="h-[46vh] resize-none p-4 text-sm"
           />
         </section>
         <section className="flex min-w-0 flex-col" aria-label="Preview">

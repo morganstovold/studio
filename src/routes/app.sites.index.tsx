@@ -7,7 +7,7 @@ import { useSave } from "~/components/records.ts";
 import { Top, useShell } from "~/components/shell.tsx";
 import { Incidents } from "~/components/site.tsx";
 import { None, Table } from "~/components/table.tsx";
-import { Avatar, Button, Empty, Failed, Loading, Pick, Skeleton, Tag } from "~/components/ui.tsx";
+import { Avatar, Button, Empty, Failed, Loading, Pick, Skeleton, Tag, TextButton } from "~/components/ui.tsx";
 import { ago } from "~/lib/format.ts";
 import { SITE_STATUS } from "~/lib/plans.ts";
 import { load } from "~/lib/queries.ts";
@@ -246,15 +246,10 @@ function Status({
             <Skeleton className="h-4 w-48" />
           )}
         </span>
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="ml-auto text-sm text-muted hover:text-ink"
-        >
+        <TextButton aria-expanded={open} onClick={() => setOpen(!open)} className="ml-auto text-sm">
           {incidents.length === 0 ? "No problems in 30 days" : `${incidents.length} in 30 days`}{" "}
           {incidents.length > 0 && (open ? "▴" : "▾")}
-        </button>
+        </TextButton>
       </div>
       {(open || down + issues > 0) && incidents.length > 0 && (
         <div className="mt-3">

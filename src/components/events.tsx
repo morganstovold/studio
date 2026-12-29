@@ -17,11 +17,12 @@ import {
   Sparkles,
   StickyNote,
   Wrench,
+  X,
 } from "lucide-react";
 
 import { ago } from "~/lib/format.ts";
 
-import { cx } from "./ui.tsx";
+import { Button, cx } from "./ui.tsx";
 
 const ICON: Record<string, LucideIcon> = {
   created: Plus,
@@ -97,15 +98,14 @@ export function Timeline({ events, onRemove }: { events: readonly Event[]; onRem
                 )}
               </div>
               {onRemove && (
-                <button
-                  type="button"
+                <Button
+                  small
+                  look="ghost"
                   aria-label={`Remove from activity: ${e.title}`}
-                  title="Remove from activity"
                   onClick={() => onRemove(e.id)}
-                  className="mt-0.5 size-6 shrink-0 rounded text-muted opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
-                >
-                  ×
-                </button>
+                  icon={<X />}
+                  className="mt-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                />
               )}
             </div>
           </li>

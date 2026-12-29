@@ -6,6 +6,8 @@
 import Placeholder from "@tiptap/extension-placeholder";
 import { type Editor, EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { Toggle } from "@ui-sdk/react/toggle";
+import { Toolbar, ToolbarButton, ToolbarSeparator } from "@ui-sdk/react/toolbar";
 import {
   Bold,
   Heading2,
@@ -28,8 +30,19 @@ import { safeHref } from "~/lib/doc.ts";
 
 import { sendPhotos } from "./content.tsx";
 import { insertSection, SectionPicker, SECTIONS, STARTS, TokenContext } from "./sections.tsx";
-import { Button, cx, Field, Input, Modal } from "./ui.tsx";
+import { Button, Field, Hint, Input, Modal } from "./ui.tsx";
 
+const TOOL =
+  "grid size-9 shrink-0 place-items-center rounded-lg text-ink-2 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent/40 data-[disabled]:opacity-40 data-[pressed]:bg-accent/10 data-[pressed]:text-accent [&_svg]:size-4.5";
+const WORDED =
+  "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium whitespace-nowrap text-ink-2 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent/40 data-[disabled]:opacity-50 [&_svg]:size-4.5";
+/** Keeps the place in the text: a click on a tool must not move the cursor out of the writing area. */
+const stay = (event: { preventDefault: () => void }) => event.preventDefault();
+
+/**
+ * One tool in the row. With `active` given it is a switch that shows whether the text under the cursor has that
+ * style; without, a plain button. The arrow keys move along the row, and Tab leaves it.
+ */
 function Tool({
   label,
   active,
@@ -44,22 +57,24 @@ function Tool({
   children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      aria-pressed={active ?? false}
-      disabled={disabled}
-      // Keeps the place in the text: a click on a tool must not move the cursor out of the writing area.
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={onClick}
-      className={cx(
-        "grid size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-hover disabled:opacity-40 [&_svg]:size-4.5",
-        active && "bg-accent/10 text-accent",
+    <Hint label={label}>
+      {active === undefined ? (
+        <ToolbarButton aria-label={label} disabled={disabled} onMouseDown={stay} onClick={onClick} className={TOOL}>
+          {children}
+        </ToolbarButton>
+      ) : (
+        <Toggle
+          aria-label={label}
+          pressed={active}
+          disabled={disabled}
+          onMouseDown={stay}
+          onPressedChange={onClick}
+          className={TOOL}
+        >
+          {children}
+        </Toggle>
       )}
-    >
-      {children}
-    </button>
+    </Hint>
   );
 }
 
@@ -107,71 +122,79 @@ function Tools({
   };
   const href = safeHref(link?.includes(":") || link?.startsWith("/") ? link : `https://${link ?? ""}`);
   return (
-    <div className="sticky top-14 z-10 -mx-1 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-line bg-raised p-1 shadow-btn sm:flex-wrap sm:overflow-visible">
-      <Tool label="Heading" active={on.h2} onClick={() => run().toggleHeading({ level: 2 }).run()}>
-        <Heading2 />
-      </Tool>
-      <Tool label="Smaller heading" active={on.h3} onClick={() => run().toggleHeading({ level: 3 }).run()}>
-        <Heading3 />
-      </Tool>
-      <span className="mx-1 h-5 w-px bg-line" />
-      <Tool label="Bold" active={on.bold} onClick={() => run().toggleBold().run()}>
-        <Bold />
-      </Tool>
-      <Tool label="Italic" active={on.italic} onClick={() => run().toggleItalic().run()}>
-        <Italic />
-      </Tool>
-      <Tool
-        label={on.link ? "Change or remove the link" : "Link"}
-        active={on.link}
-        onClick={() => setLink((editor.getAttributes("link").href as string | undefined) ?? "")}
+    <>
+      <Toolbar
+        aria-label="Formatting"
+        className="sticky top-14 z-10 -mx-1 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-line bg-raised p-1 shadow-btn sm:flex-wrap sm:overflow-visible"
       >
-        <Link2 />
-      </Tool>
-      <span className="mx-1 h-5 w-px bg-line" />
-      <Tool label="List" active={on.ul} onClick={() => run().toggleBulletList().run()}>
-        <List />
-      </Tool>
-      <Tool label="Numbered list" active={on.ol} onClick={() => run().toggleOrderedList().run()}>
-        <ListOrdered />
-      </Tool>
-      <Tool label="Quote" active={on.quote} onClick={() => run().toggleBlockquote().run()}>
-        <Quote />
-      </Tool>
+        <Tool label="Heading" active={on.h2} onClick={() => run().toggleHeading({ level: 2 }).run()}>
+          <Heading2 />
+        </Tool>
+        <Tool label="Smaller heading" active={on.h3} onClick={() => run().toggleHeading({ level: 3 }).run()}>
+          <Heading3 />
+        </Tool>
+        <ToolbarSeparator className="mx-1 h-5 w-px shrink-0 bg-line" />
+        <Tool label="Bold" active={on.bold} onClick={() => run().toggleBold().run()}>
+          <Bold />
+        </Tool>
+        <Tool label="Italic" active={on.italic} onClick={() => run().toggleItalic().run()}>
+          <Italic />
+        </Tool>
+        <Tool
+          label={on.link ? "Change or remove the link" : "Link"}
+          active={on.link}
+          onClick={() => setLink((editor.getAttributes("link").href as string | undefined) ?? "")}
+        >
+          <Link2 />
+        </Tool>
+        <ToolbarSeparator className="mx-1 h-5 w-px shrink-0 bg-line" />
+        <Tool label="List" active={on.ul} onClick={() => run().toggleBulletList().run()}>
+          <List />
+        </Tool>
+        <Tool label="Numbered list" active={on.ol} onClick={() => run().toggleOrderedList().run()}>
+          <ListOrdered />
+        </Tool>
+        <Tool label="Quote" active={on.quote} onClick={() => run().toggleBlockquote().run()}>
+          <Quote />
+        </Tool>
+        {photos && (
+          <>
+            <ToolbarSeparator className="mx-1 h-5 w-px shrink-0 bg-line" />
+            <ToolbarButton
+              disabled={adding}
+              onMouseDown={stay}
+              onClick={() => file.current?.click()}
+              className={WORDED}
+            >
+              {adding ? <Loader2 className="animate-spin" /> : <ImagePlus />}
+              {adding ? "Adding…" : "Photo"}
+            </ToolbarButton>
+          </>
+        )}
+        <ToolbarButton onMouseDown={stay} onClick={() => setPicking(true)} className={WORDED}>
+          <Plus />
+          Add section
+        </ToolbarButton>
+        <span className="hidden flex-1 sm:block" />
+        <Tool label="Undo" disabled={!on.undo} onClick={() => run().undo().run()}>
+          <Undo2 />
+        </Tool>
+        <Tool label="Redo" disabled={!on.redo} onClick={() => run().redo().run()}>
+          <Redo2 />
+        </Tool>
+      </Toolbar>
       {photos && (
-        <>
-          <span className="mx-1 h-5 w-px bg-line" />
-          <button
-            type="button"
-            disabled={adding}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => file.current?.click()}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium whitespace-nowrap text-ink-2 hover:bg-hover disabled:opacity-50 [&_svg]:size-4.5"
-          >
-            {adding ? <Loader2 className="animate-spin" /> : <ImagePlus />}
-            {adding ? "Adding…" : "Photo"}
-          </button>
-          <input
-            ref={file}
-            type="file"
-            accept="image/*,.heic,.heif"
-            multiple
-            className="sr-only"
-            tabIndex={-1}
-            aria-hidden
-            onChange={(event) => void add(event.target.files)}
-          />
-        </>
+        <input
+          ref={file}
+          type="file"
+          accept="image/*,.heic,.heif"
+          multiple
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(event) => void add(event.target.files)}
+        />
       )}
-      <button
-        type="button"
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => setPicking(true)}
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium whitespace-nowrap text-ink-2 hover:bg-hover [&_svg]:size-4.5"
-      >
-        <Plus />
-        Add section
-      </button>
       <SectionPicker
         open={picking}
         onClose={() => setPicking(false)}
@@ -179,13 +202,6 @@ function Tools({
         photos={photos}
         onPhoto={() => file.current?.click()}
       />
-      <span className="hidden flex-1 sm:block" />
-      <Tool label="Undo" disabled={!on.undo} onClick={() => run().undo().run()}>
-        <Undo2 />
-      </Tool>
-      <Tool label="Redo" disabled={!on.redo} onClick={() => run().redo().run()}>
-        <Redo2 />
-      </Tool>
       <Modal
         open={link !== null}
         onClose={() => setLink(null)}
@@ -232,7 +248,7 @@ function Tools({
           />
         </Field>
       </Modal>
-    </div>
+    </>
   );
 }
 
