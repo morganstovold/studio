@@ -347,7 +347,10 @@ export default {
     // The two public pages, for search engines.
     if (site === "public" && pathname === "/sitemap.xml")
       return new Response(
-        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${["/", "/start"]
+        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${[
+          "/",
+          "/start",
+        ]
           .map((path) => `<url><loc>${HOME_URL}${path}</loc></url>`)
           .join("")}</urlset>\n`,
         { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" } },
@@ -435,6 +438,9 @@ export default {
       // The site builder's deploy job: a note that a site was deployed. Locked by SITES_KEY.
       const siteNote = /^\/api\/sites\/([a-z0-9-]{1,40})\/deploys$/.exec(pathname);
       if (siteNote) return await siteDeployed(siteNote[1]!, request);
+      // A large shoot photo, for Cloudflare's resizer only: a signed address that works for ten minutes.
+      const source = /^\/api\/media\/source\/([\w-]{36})\/([\w-]{36})$/.exec(pathname);
+      if (source) return await (await import("./server/shoots.server.ts")).photoSource(source[1]!, source[2]!, url);
       // The site builder reading a client's shoot: the list, one photo, and its word on which photos a site uses.
       const shootList =
         /^\/api\/sites\/([a-z0-9-]{1,40})\/shoots(?:\/(used)|\/([\w-]{36})\/(480|1600|original))?$/.exec(pathname);

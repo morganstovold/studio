@@ -18,6 +18,7 @@ import { money } from "../lib/format.ts";
 import { photographerAgreement, photoRelease } from "../lib/papers.ts";
 import {
   crc32,
+  DIRECT_BYTES,
   MAX_PHOTO_BYTES,
   MOST_PHOTOS,
   type PhotoSize,
@@ -25,16 +26,18 @@ import {
   photoType,
   PREVIEWS,
   SHOOT_KINDS,
+  shootKind,
   zipLength,
   zipStream,
 } from "../lib/shoots.ts";
-import { db, found, log, Problem, profile, secretToken } from "./core.server.ts";
+import { APP_URL, db, found, log, Problem, profile, secretToken } from "./core.server.ts";
 import { type Actor, reader, record } from "./members.server.ts";
 import { signedBy } from "./sites.server.ts";
 
 interface Bindings {
   FILES: R2Bucket;
   PHOTOS: ImagesBinding;
+  SECRET_KEY: string;
 }
 const bindings = () => env as unknown as Bindings;
 const text = (body: string, status: number) => new Response(body, { status });
@@ -45,6 +48,117 @@ const keyOf = (shootId: string, photoId: string, size: PhotoSize) =>
   `shoots/${shootId}/${photoId}/${size === "original" ? "original" : `${size}.webp`}`;
 
 type Photo = typeof t.shootPhotos.$inferSelect;
+
+// ── Making the smaller copies ────────────────────────────────────────────────────────────────────────────────────
+
+interface Size {
+  width: number;
+  height: number;
+}
+/** Reads a stored original's size and makes smaller WebP copies of it. */
+interface Resizer {
+  size(): Promise<Size>;
+  copy(width: number): Promise<ArrayBuffer>;
+}
+
+/** Thrown when Cloudflare hands a large photo back untouched, which is what it does while resizing is off. */
+class ResizingOff extends Error {}
+
+const SOURCE_FOR = 10 * 60_000;
+const encoder = new TextEncoder();
+async function sourceMark(key: string, until: number): Promise<string> {
+  const secret = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(String(bindings().SECRET_KEY)),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const bytes = new Uint8Array(
+    await crypto.subtle.sign("HMAC", secret, encoder.encode(`photo source ${key} ${until}`)),
+  );
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The resizer for one stored original.
+ *
+ * Up to 20 MB the file is handed to the resizer directly. Past that the resizer refuses a file handed to it, but
+ * still takes one it fetches itself from an address, up to 100 MB. So a large original gets an address that works
+ * for ten minutes and is signed with this app's own key, and Cloudflare reads the file from there. The address is
+ * answered by `photoSource` below and is the only way an original leaves the bucket without a sign-in.
+ */
+function resizer(key: string, bytes: number): Resizer {
+  const { FILES: files, PHOTOS: photos } = bindings();
+  const open = async () => (await files.get(key))!.body;
+  if (bytes <= DIRECT_BYTES)
+    return {
+      async size() {
+        const info = await photos.info(await open());
+        if (!("width" in info)) throw new Error("no size");
+        return info;
+      },
+      async copy(width) {
+        const made = await photos
+          .input(await open())
+          .transform({ width, fit: "scale-down" })
+          .output({ format: "image/webp", quality: 80 });
+        return made.response().arrayBuffer();
+      },
+    };
+
+  const ask = async (image: RequestInitCfPropertiesImage): Promise<Response> => {
+    const until = Date.now() + SOURCE_FOR;
+    const address = `${APP_URL()}/api/media/source/${key.split("/").slice(1, 3).join("/")}?until=${until}&mark=${await sourceMark(key, until)}`;
+    const response = await fetch(address, { cf: { image } });
+    if (!response.ok) throw new Error(`resizing ${key}: ${response.status} ${(await response.text()).slice(0, 300)}`);
+    return response;
+  };
+  return {
+    async size() {
+      const response = await ask({ format: "json" });
+      if (!response.headers.get("content-type")?.includes("json")) throw new ResizingOff();
+      const info = (await response.json()) as { original?: Partial<Size> } & Partial<Size>;
+      const width = info.original?.width ?? info.width;
+      const height = info.original?.height ?? info.height;
+      if (!width || !height) throw new Error("no size");
+      return { width, height };
+    },
+    async copy(width) {
+      const response = await ask({ width, fit: "scale-down", format: "webp", quality: 80 });
+      if (!response.headers.get("content-type")?.includes("webp")) throw new ResizingOff();
+      return response.arrayBuffer();
+    },
+  };
+}
+
+const RESIZING_OFF =
+  "is larger than 20 MB, and photos that large need image transformations switched on for this address in Cloudflare (Images, then Transformations). Switch it on and send the photo again.";
+
+/**
+ * A large original, for Cloudflare's resizer and nothing else: the address is signed, names one file and stops
+ * working after ten minutes.
+ */
+export async function photoSource(shootId: string, photoId: string, url: URL): Promise<Response> {
+  const key = keyOf(shootId, photoId, "original");
+  const until = Number(url.searchParams.get("until"));
+  const mark = url.searchParams.get("mark") ?? "";
+  if (!Number.isInteger(until) || until < Date.now() || until > Date.now() + SOURCE_FOR) return text("Not found", 404);
+  const right = await sourceMark(key, until);
+  let differ = mark.length ^ right.length;
+  for (let i = 0; i < right.length; i++) differ |= right.charCodeAt(i) ^ (mark.charCodeAt(i) || 0);
+  if (differ) return text("Not found", 404);
+  const object = await bindings().FILES.get(key);
+  if (!object) return text("Not found", 404);
+  return new Response(object.body, {
+    headers: {
+      "content-type": object.httpMetadata?.contentType ?? "application/octet-stream",
+      "content-length": String(object.size),
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
 
 // ── Taking a delivery ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -106,13 +220,13 @@ export async function takePhoto(shootId: string, request: Request, url: URL): Pr
     return json({ id: same.id, again: true });
   }
 
-  const open = async () => (await files.get(original))!.body;
-  let stored: { width: number; height: number };
+  const resize = resizer(original, length);
+  let stored: Size;
   try {
-    const info = await photos.info(await open());
-    if (!("width" in info)) throw new Error("no size");
-    stored = info;
-  } catch {
+    stored = await resize.size();
+  } catch (error) {
+    if (error instanceof ResizingOff) throw await dropped(new Problem(`${name} ${RESIZING_OFF}`));
+    console.error("shoot photo size", error);
     throw await dropped(new Problem(`${name} could not be read as a photo. It may be damaged.`));
   }
   const widest = Math.max(stored.width, stored.height);
@@ -123,11 +237,7 @@ export async function takePhoto(shootId: string, request: Request, url: URL): Pr
   let seen = stored;
   try {
     for (const width of sizes) {
-      const made = await photos
-        .input(await open())
-        .transform({ width, fit: "scale-down" })
-        .output({ format: "image/webp", quality: 80 });
-      const out = await made.response().arrayBuffer();
+      const out = await resize.copy(width);
       await files.put(keyOf(shootId, id, width as PhotoSize), out, { httpMetadata: { contentType: "image/webp" } });
       if (width === sizes[0]) {
         const info = await photos.info(new Blob([out]).stream());
@@ -136,6 +246,7 @@ export async function takePhoto(shootId: string, request: Request, url: URL): Pr
       }
     }
   } catch (error) {
+    if (error instanceof ResizingOff) throw await dropped(new Problem(`${name} ${RESIZING_OFF}`));
     console.error("shoot preview", error);
     throw await dropped(new Problem(`${name} could not be made into a preview. Try sending it again.`));
   }
@@ -573,6 +684,7 @@ export async function chargeShoot(id: string, agreed: boolean): Promise<void> {
       title: shoot!.title,
       scope: [
         "A professional photo shoot of your business by a photographer we contract.",
+        shootKind(shoot!.kind).covers,
         shoot!.day ? `Planned for ${shoot!.day}${shoot!.place ? ` at ${shoot!.place}` : ""}.` : "",
         "The finished photos are yours to use anywhere, and we put the best of them on your site.",
       ]

@@ -12,7 +12,15 @@ import { type ReactNode, type SubmitEvent, useId, useRef, useState } from "react
 import type { PayMethod, ShootKind } from "~/db/schema.ts";
 import { dateInput, money } from "~/lib/format.ts";
 import { load } from "~/lib/queries.ts";
-import { EXPENSE_KINDS, MAX_PHOTO_BYTES, PAY_METHODS, photoName, SHOOT_KINDS, SHOOT_STATUS } from "~/lib/shoots.ts";
+import {
+  EXPENSE_KINDS,
+  MAX_PHOTO_BYTES,
+  PAY_METHODS,
+  photoName,
+  SHOOT_KINDS,
+  SHOOT_STATUS,
+  shootKind,
+} from "~/lib/shoots.ts";
 import { addExpense, createShoot, type listShoots } from "~/server/shoots.ts";
 
 import { CompanyPicker } from "./create.tsx";
@@ -79,8 +87,16 @@ export function NewShoot({
   const [photographer, setPhotographer] = useState<string | null>(null);
   const [kind, setKind] = useState<ShootKind>("site");
   const [day, setDay] = useState<string | null>(null);
-  const [fee, setFee] = useState("");
-  const [price, setPrice] = useState("");
+  // A new shoot starts at its kind's standard figures. One you have typed over is left alone when the kind changes.
+  const [fee, setFee] = useState(() => standard("site").fee);
+  const [price, setPrice] = useState(() => standard("site").price);
+  const pickKind = (next: ShootKind) => {
+    const before = standard(kind);
+    const after = standard(next);
+    if (fee === before.fee) setFee(after.fee);
+    if (price === before.price) setPrice(after.price);
+    setKind(next);
+  };
   const make = useAct(
     () =>
       createShoot({
@@ -128,7 +144,13 @@ export function NewShoot({
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Kind" error={make.problem("kind")}>
-            <Pick plain label="Kind" value={kind} options={SHOOT_KINDS} onPick={(next) => setKind(next as ShootKind)} />
+            <Pick
+              plain
+              label="Kind"
+              value={kind}
+              options={SHOOT_KINDS}
+              onPick={(next) => pickKind(next as ShootKind)}
+            />
           </Field>
           <Field label="Day" error={make.problem("day")}>
             <DayPick label="Day" value={day} onPick={setDay} />
@@ -150,23 +172,32 @@ export function NewShoot({
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
             label="You pay the photographer"
-            hint="The fee you agreed for this job."
+            hint="The usual fee for this kind. Change it to what you agreed."
             error={make.problem("feeCents")}
           >
             <Amount placeholder="$350" value={fee} onChange={setFee} />
           </Field>
           <Field
             label="The client pays you"
-            hint="Leave empty when the shoot is included."
+            hint="The standard price. Leave empty when the shoot is included."
             error={make.problem("priceCents")}
           >
             <Amount placeholder="$495" value={price} onChange={setPrice} />
           </Field>
         </div>
+        {shootKind(kind).covers && (
+          <p className="text-sm text-muted">The client gets: {shootKind(kind).covers.toLowerCase()}</p>
+        )}
       </form>
     </Modal>
   );
 }
+
+/** A kind's standard figures as the money boxes hold them: whole dollars, or empty where there is none. */
+const standard = (kind: ShootKind) => {
+  const { feeCents, priceCents } = shootKind(kind);
+  return { fee: feeCents ? dollarsOf(feeCents) : "", price: priceCents ? dollarsOf(priceCents) : "" };
+};
 
 // ── Recording a payment ──────────────────────────────────────────────────────────────────────────────────────────
 

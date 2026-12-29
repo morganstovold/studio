@@ -6,13 +6,53 @@
  */
 import type { ExpenseKind, PayMethod, ShootKind, ShootStatus } from "../db/schema.ts";
 
-export const SHOOT_KINDS: { value: ShootKind; label: string }[] = [
-  { value: "site", label: "Site shoot" },
-  { value: "full", label: "Full shoot" },
-  { value: "portraits", label: "Portraits" },
-  { value: "event", label: "Event" },
-  { value: "other", label: "Other" },
+/**
+ * The kinds of shoot and the standard package for each: what the client gets, what they pay, and what the
+ * photographer is usually paid. A new shoot starts from these and either figure can be changed for one job. The
+ * prices live here and nowhere else.
+ */
+export const SHOOT_KINDS: {
+  value: ShootKind;
+  label: string;
+  /** What the client gets, as the quote says it. Empty for a shoot with no standard package. */
+  covers: string;
+  /** What the client pays, in cents, or 0 where the price is worked out for each job. */
+  priceCents: number;
+  /** What the photographer is usually paid, in cents. */
+  feeCents: number;
+}[] = [
+  {
+    value: "site",
+    label: "Site shoot",
+    covers: "About 90 minutes at your business, and 25 finished photos.",
+    priceCents: 495_00,
+    feeCents: 350_00,
+  },
+  {
+    value: "full",
+    label: "Full shoot",
+    covers: "A half day at up to two places or a job in progress, portraits of your team, and 50 finished photos.",
+    priceCents: 895_00,
+    feeCents: 600_00,
+  },
+  {
+    value: "portraits",
+    label: "Portraits",
+    covers: "About 45 minutes, up to three people, and two finished portraits of each.",
+    priceCents: 350_00,
+    feeCents: 225_00,
+  },
+  {
+    value: "event",
+    label: "Event",
+    covers: "Up to two hours at one event, and 40 finished photos.",
+    priceCents: 595_00,
+    feeCents: 400_00,
+  },
+  { value: "other", label: "Other", covers: "", priceCents: 0, feeCents: 0 },
 ];
+
+export const shootKind = (kind: ShootKind) => SHOOT_KINDS.find((one) => one.value === kind)!;
 
 export const SHOOT_STATUS: { value: ShootStatus; label: string; tone: "gray" | "amber" | "blue" | "green" | "red" }[] =
   [
@@ -76,6 +116,11 @@ export type PhotoSize = (typeof PREVIEWS)[number] | "original";
 
 /** A camera's JPEG at full size runs to 30 MB or so; this leaves room and still fits one request to a Worker. */
 export const MAX_PHOTO_BYTES = 90 * 1024 * 1024;
+/**
+ * The most the photo resizer takes when it is handed a file directly. A larger photo is resized the other way
+ * Cloudflare offers, by address, which takes up to 100 MB. See `resizer` in src/server/shoots.server.ts.
+ */
+export const DIRECT_BYTES = 20 * 1024 * 1024;
 export const MOST_PHOTOS = 2000;
 
 const TYPES: Record<string, string> = {
