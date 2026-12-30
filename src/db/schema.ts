@@ -246,6 +246,25 @@ export const messages = sqliteTable(
   (t) => [index("messages_thread").on(t.threadId)],
 );
 
+/**
+ * A reply written for a conversation and not sent. Your assistant leaves one here for you to read, change and send
+ * yourself from the conversation. Nothing in Studio sends a draft by itself.
+ */
+export const mailDrafts = sqliteTable(
+  "mail_drafts",
+  {
+    id: id(),
+    threadId: text()
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    body: text().notNull(),
+    /** Who wrote it, as a name: "Jarvis". */
+    by: text().notNull(),
+    createdAt: created(),
+  },
+  (t) => [index("mail_drafts_thread").on(t.threadId, t.createdAt)],
+);
+
 export const agreements = sqliteTable("agreements", {
   id: id(),
   workspaceId: workspace(),

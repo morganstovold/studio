@@ -47,6 +47,12 @@ Open Settings → Connections and press Connect. Each one lists its steps. Keys 
 
 **Stripe:** connecting from the live site sets up the webhook. To do it by hand, send these events to `/api/stripe/webhook`: `customer.subscription.created`, `.updated`, `.deleted`, and `invoice.finalized`, `.paid`, `.payment_failed`, `.voided`.
 
+## An assistant of your own
+
+Studio makes no AI calls. If you run an assistant of your own, it can read Studio and make a few small changes at `/mcp` on the studio address, which speaks the Model Context Protocol over HTTP. Set `JARVIS_KEY` in `.env` to a long random secret and give the assistant the same one, sent as `Authorization: Bearer <key>`. With no key set, `/mcp` answers "not found".
+
+It can read tasks, companies, leads, deals, email, sites, change requests, shoots, enquiries and money. It can add and change tasks, add a note to a company, move a deal, update a change request, and leave a draft reply in a conversation for you to read and send. It cannot send email, move money, delete anything, or see the keys under Settings or the address of a client's page. The tools are in `src/server/mcp-tools.server.ts`.
+
 ## Agreements
 
 Settings → Agreement holds the standard wording. Fields such as `{{client}}` and `{{monthly price}}` fill themselves in. To change it for one client, open their Billing tab. Sent agreements never change.
@@ -95,6 +101,7 @@ While developing, `localhost:1440` serves both. `studio.localhost:1440` and `sit
 - `src/routes` screens, `src/components` shared pieces
 - `src/server/fns.ts` everything the CRM can do, `portal.ts` everything a client can do
 - `src/server/*.server.ts` Gmail, Stripe, lead finder, intake
+- `src/server/records.server.ts` what the screens read and change, shared with `mcp.server.ts`, your assistant's address
 - `src/lib` rules with no outside parts: scoring, website checks, agreement wording, plans
 - `src/db/schema.ts` the database. After a change: `bun run db:generate`
 - `docs` design notes and plans

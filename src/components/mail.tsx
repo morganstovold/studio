@@ -15,9 +15,10 @@ import {
 import { ArrowUpRight, Building2, Check, Copy, Download, MailOpen, Paperclip, Send, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { ago } from "~/lib/format.ts";
 import { footer, type MailTemplate } from "~/lib/outreach.ts";
 import { load } from "~/lib/queries.ts";
-import { draftOutreach, getThread, sendEmail, sendOutreach, updateThread } from "~/server/fns.ts";
+import { discardDraft, draftOutreach, getThread, sendEmail, sendOutreach, updateThread } from "~/server/fns.ts";
 
 import { CompanyPicker, CreateRecord } from "./create.tsx";
 import type { Winning } from "./outreach.tsx";
@@ -530,6 +531,8 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
   // Null until it is touched: then everyone else on the last email is copied in, as "reply all" would.
   const [copied, setCopied] = useState<string[] | null>(null);
   const [files, setFiles] = useState<Picked[]>([]);
+  // The drafted reply now in the box. It is thrown away once the reply is sent.
+  const [used, setUsed] = useState<string | null>(null);
   const send = useAct(
     (input: { to: string; cc: string[]; subject: string }) =>
       sendEmail({
@@ -537,6 +540,7 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
           ...input,
           body,
           threadId: id,
+          ...(used ? { draftId: used } : {}),
           attachments: files.map(({ name, type, data }) => ({ name, type, data })),
         },
       }),
@@ -545,9 +549,11 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
       after: () => {
         setBody("");
         setFiles([]);
+        setUsed(null);
       },
     },
   );
+  const discard = useAct((draft: string) => discardDraft({ data: { id: draft } }), { done: "Draft discarded" });
 
   const unread = thread.data?.unread;
   const { mutate } = mark;
@@ -555,6 +561,7 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
     setBody("");
     setCopied(null);
     setFiles([]);
+    setUsed(null);
   }, [id]);
   useEffect(() => {
     if (unread) mutate({ unread: false });
@@ -684,6 +691,40 @@ export function ThreadView({ id, hideCompany }: { id: string; hideCompany?: bool
         })}
       </div>
       <div className="shrink-0 border-t border-line p-3">
+        {/* Replies your assistant wrote and left here. Nothing sends them: you use one, change it and send it. */}
+        {t.drafts
+          .filter((draft) => draft.id !== used)
+          .map((draft) => (
+            <div key={draft.id} className="mb-2 rounded-xl border border-line-2 bg-sunken px-3 py-2.5 text-sm">
+              <p className="flex items-baseline gap-2">
+                <span className="font-medium">Reply drafted by {draft.by}</span>
+                <span className="text-xs text-muted">{ago(draft.createdAt)}</span>
+              </p>
+              <p className="mt-1.5 max-h-40 max-w-prose overflow-y-auto break-words whitespace-pre-wrap text-ink-2">
+                {draft.body}
+              </p>
+              <div className="mt-2 flex items-center gap-2">
+                <Button
+                  small
+                  onClick={() => {
+                    if (body.trim()) return keep();
+                    setBody(draft.body);
+                    setUsed(draft.id);
+                  }}
+                >
+                  Use this reply
+                </Button>
+                <Button
+                  small
+                  look="ghost"
+                  busy={discard.isPending && discard.variables === draft.id}
+                  onClick={() => discard.mutate(draft.id)}
+                >
+                  Discard
+                </Button>
+              </div>
+            </div>
+          ))}
         <div className="rounded-xl border border-line-2 shadow-btn focus-within:border-accent">
           <Textarea
             bare

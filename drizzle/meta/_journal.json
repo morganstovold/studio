@@ -183,6 +183,13 @@
       "when": 1798533391420,
       "tag": "0025_ambiguous_molly_hayes",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1798673339602,
+      "tag": "0026_perfect_nomad",
+      "breakpoints": true
     }
   ]
 }

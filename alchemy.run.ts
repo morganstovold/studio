@@ -38,6 +38,8 @@ const OPEN_PATHS = [
   "/api/stripe/*",
   // The site builder's deploy job. Each address checks SITES_KEY itself.
   "/api/sites/*",
+  // Morgan's assistant, which is another Worker and cannot sign in. The address checks JARVIS_KEY itself.
+  "/mcp",
   "/_serverFn/*",
   "/assets/*",
   "/favicon.svg",
@@ -195,6 +197,8 @@ export const App = Cloudflare.Website.Vite(
         STRIPE_WEBHOOK_SECRET: secret("STRIPE_WEBHOOK_SECRET"),
         // Shared with the site builder's repository and nowhere else. Empty means its addresses answer "not found".
         SITES_KEY: secret("SITES_KEY"),
+        // Shared with Jarvis, Morgan's assistant, and nowhere else. Empty means /mcp answers "not found".
+        JARVIS_KEY: secret("JARVIS_KEY"),
         // Starts deploys in the sites repository. Empty while developing: the buttons then say so.
         SITES_GITHUB_TOKEN: github ? github.value : Redacted.make(""),
         SITES_REPO: text("SITES_REPO", "morganstovold/studio-sites"),

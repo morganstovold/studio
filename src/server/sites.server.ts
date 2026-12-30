@@ -28,7 +28,7 @@ const key = () => (env as { SITES_KEY?: string }).SITES_KEY ?? "";
 const encoder = new TextEncoder();
 
 /** Compares two strings in the same time whatever they hold, so the answer leaks nothing about the secret. */
-async function same(a: string, b: string): Promise<boolean> {
+export async function same(a: string, b: string): Promise<boolean> {
   const [x, y] = await Promise.all([a, b].map((one) => crypto.subtle.digest("SHA-256", encoder.encode(one))));
   const left = new Uint8Array(x!);
   const right = new Uint8Array(y!);

@@ -434,6 +434,9 @@ export default {
       }
       const form = /^\/api\/submissions\/([\w-]{1,64})$/.exec(pathname);
       if (form) return await submission(form[1]!, request, ctx);
+      // Morgan's assistant, reading Studio and making small changes. Locked by JARVIS_KEY.
+      if (pathname === "/mcp")
+        return site === "public" ? gone() : await (await import("./server/mcp.server.ts")).mcp(request);
       if (pathname === "/api/stripe/webhook" && request.method === "POST") return await webhook(request);
       // The site builder's deploy job: a note that a site was deployed. Locked by SITES_KEY.
       const siteNote = /^\/api\/sites\/([a-z0-9-]{1,40})\/deploys$/.exec(pathname);
