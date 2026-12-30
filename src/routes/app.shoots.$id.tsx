@@ -506,7 +506,7 @@ function ShootPage() {
         open={removing}
         onClose={() => setRemoving(false)}
         title="Remove this shoot?"
-        text={`Its ${s.photos.length} photos are deleted for good, here and from the client's album. Photos already on the site stay on the site, and what you paid stays under Money. This cannot be undone.`}
+        text={`${s.photos.length === 0 ? "It has no photos yet." : `${s.photos.length === 1 ? "Its 1 photo is" : `Its ${s.photos.length} photos are`} deleted for good, here and from the client's album.`} Photos already on the site stay on the site, and what you paid stays under Money. This cannot be undone.`}
         action="Remove"
         onConfirm={() => gone.mutate(undefined)}
       />
