@@ -56,6 +56,10 @@ export const companies = sqliteTable(
     plan: text(),
     subscriptionId: text(),
     subscriptionStatus: text(),
+    /** When their free introductory months end, while they are in them and have not yet chosen to continue. */
+    introEndsAt: integer(),
+    /** Set when they add a card during free months: the day that card is first charged. */
+    firstChargeAt: integer(),
     createdAt: created(),
     updatedAt: created(),
   },
@@ -281,6 +285,8 @@ export const terms = sqliteTable("terms", {
   yearly: integer({ mode: "boolean" }).notNull().default(false),
   setup: integer().notNull(),
   freeMonths: integer().notNull().default(0),
+  /** An introductory offer: the free months need no card and can be left at any time. */
+  intro: integer({ mode: "boolean" }).notNull().default(false),
   note: text(),
   createdAt: created(),
   updatedAt: created(),
@@ -310,6 +316,8 @@ export const invoices = sqliteTable("invoices", {
   number: text(),
   status: text().notNull(),
   cents: integer().notNull(),
+  /** What it came to before any discount. Empty on invoices kept before this was recorded. */
+  fullCents: integer(),
   url: text(),
   createdAt: integer().notNull(),
 });

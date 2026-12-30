@@ -102,6 +102,20 @@ function LeadsPage() {
     queryFn: () => listProspects({ data: filters }),
     placeholderData: (previous) => previous,
   });
+  // The last list that loaded stays up when a later one fails, so one refused request never takes the search box
+  // and the filters away with it.
+  const [shown, setShown] = useState(list.data);
+  if (list.data && list.data !== shown) setShown(list.data);
+  // What is in the search box. The list is asked for once typing pauses: every request reads the whole table, and
+  // one for each letter is more than the database takes at once.
+  const [typed, setTyped] = useState("");
+  useEffect(() => {
+    const wait = setTimeout(() => {
+      setSelected(new Set());
+      setF((now) => (now.text === typed ? now : { ...now, page: 0, text: typed }));
+    }, 350);
+    return () => clearTimeout(wait);
+  }, [typed]);
   const [open, setOpen] = useState<string>();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [modal, setModal] = useState<"find" | "add">();
@@ -114,7 +128,7 @@ function LeadsPage() {
     done: "Added to outreach",
     after: () => setSelected(new Set()),
   });
-  const d = list.data;
+  const d = list.data ?? shown;
   const grading = useGrading(!!open || selected.size > 0);
   // Loaded on its own: a check can change the score and move the lead to another page while its panel is open.
   const opened = useQuery({
@@ -168,7 +182,7 @@ function LeadsPage() {
           <span className="max-sm:sr-only">Find leads</span>
         </Button>
       </Top>
-      {list.isError ? (
+      {list.isError && !d ? (
         <Failed error={list.error} />
       ) : !d ? (
         <Loading />
@@ -189,7 +203,7 @@ function LeadsPage() {
         <div className="flex min-h-0 flex-1">
           <div className="relative flex min-w-0 flex-1 flex-col">
             <Toolbar>
-              <SearchBox label="Search names" value={f.text} onChange={(text) => change({ text })} />
+              <SearchBox label="Search names" value={typed} onChange={setTyped} />
               <FilterMenu
                 label="City"
                 values={f.cities}
@@ -267,11 +281,26 @@ function LeadsPage() {
                 onPick={(status) => change({ status })}
               />
               {filtered && (
-                <Button look="ghost" className="h-7 px-2!" onClick={() => change(NONE)}>
+                <Button
+                  look="ghost"
+                  className="h-7 px-2!"
+                  onClick={() => {
+                    setTyped("");
+                    change(NONE);
+                  }}
+                >
                   Clear
                 </Button>
               )}
             </Toolbar>
+            {list.isError && (
+              <p className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2 text-sm text-ink-2">
+                The list could not be refreshed, so this is the last one that loaded. {problemText(list.error)}
+                <TextButton tone="ink" line onClick={() => void list.refetch()}>
+                  Try again
+                </TextButton>
+              </p>
+            )}
             <GradeBar {...grading} />
             {d.rows.length === 0 ? (
               <NoMatch

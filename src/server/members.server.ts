@@ -14,7 +14,7 @@ import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import * as t from "../db/schema.ts";
 import { authenticate, authModeFrom } from "../lib/auth.ts";
 import { DAY } from "../lib/format.ts";
-import { APP_URL, db, log, Problem, profile, secretToken, sha256 } from "./core.server.ts";
+import { APP_URL, DASH_URL, db, log, Problem, profile, secretToken, sha256 } from "./core.server.ts";
 
 export type Role = "owner" | "editor";
 /** studio: you, looking at their page from Studio. link: someone with the private link, not signed in. */
@@ -209,6 +209,46 @@ export async function requestCode(token: string, email: string) {
   });
 }
 
+async function openSession(personId: string, companyId: string) {
+  const value = secretToken();
+  await db()
+    .insert(t.portalSessions)
+    .values({
+      id: await sha256(value),
+      personId,
+      companyId,
+      agent: (getRequest().headers.get("user-agent") ?? "").slice(0, 200) || null,
+      expiresAt: Date.now() + SESSION_DAYS * DAY,
+    });
+  setCookie(SESSION, value, cookie(SESSION_DAYS * 86_400));
+}
+
+/**
+ * Keeps the person who signed the agreement on their page at the moment it starts asking for sign-in. Starting free
+ * months takes no trip to Stripe, so without this the page they are reading would turn into a sign-in form under them.
+ */
+export async function staySignedIn(companyId: string) {
+  const [signed] = await db()
+    .select({ email: t.agreements.signerEmail })
+    .from(t.agreements)
+    .where(and(eq(t.agreements.companyId, companyId), eq(t.agreements.status, "signed")))
+    .orderBy(desc(t.agreements.signedAt))
+    .limit(1);
+  if (!signed?.email) return;
+  const [person] = await db()
+    .select({ id: t.people.id })
+    .from(t.people)
+    .where(
+      and(
+        eq(t.people.companyId, companyId),
+        isNotNull(t.people.portalRole),
+        sql`lower(${t.people.email}) = ${signed.email.toLowerCase()}`,
+      ),
+    )
+    .limit(1);
+  if (person) await openSession(person.id, companyId);
+}
+
 /** Signs them in when the code is right. Five wrong guesses use the code up. */
 export async function verifyCode(token: string, email: string, code: string) {
   const wrong = new Problem("That code is not right, or it has run out. Check it, or ask for a new one.");
@@ -232,17 +272,7 @@ export async function verifyCode(token: string, email: string, code: string) {
     throw wrong;
   }
   await db().update(t.portalCodes).set({ usedAt: Date.now() }).where(eq(t.portalCodes.id, latest.id));
-  const value = secretToken();
-  await db()
-    .insert(t.portalSessions)
-    .values({
-      id: await sha256(value),
-      personId: person.id,
-      companyId: company.id,
-      agent: (getRequest().headers.get("user-agent") ?? "").slice(0, 200) || null,
-      expiresAt: Date.now() + SESSION_DAYS * DAY,
-    });
-  setCookie(SESSION, value, cookie(SESSION_DAYS * 86_400));
+  await openSession(person.id, company.id);
   await record(
     { company, personId: person.id, name: person.name, email: person.email, role: person.portalRole! },
     "signin",
@@ -250,7 +280,20 @@ export async function verifyCode(token: string, email: string, code: string) {
   );
 }
 
-export async function signOut() {
+/**
+ * Ends the visit. Returns where to go next when it was you, from Studio: back to that company's page in Studio,
+ * never to the client's page, which would count as them opening it.
+ */
+export async function signOut(): Promise<{ studio: string | null }> {
+  const companyId = readCookie(AS_STUDIO);
+  let studio: string | null = null;
+  if (companyId && (await authenticate(getRequest(), authModeFrom(env.AUTH as string)).catch(() => null))) {
+    const [company] = await db()
+      .select({ slug: t.companies.slug })
+      .from(t.companies)
+      .where(eq(t.companies.id, companyId));
+    studio = DASH_URL(company?.slug ? `/companies/${company.slug}` : "/companies");
+  }
   const value = readCookie(SESSION);
   if (value)
     await db()
@@ -258,6 +301,7 @@ export async function signOut() {
       .where(eq(t.portalSessions.id, await sha256(value)));
   deleteCookie(SESSION, { path: "/" });
   deleteCookie(AS_STUDIO, { path: "/" });
+  return { studio };
 }
 
 /** You opening a client's page from Studio: marks this browser so the page knows it is you, for a day. */

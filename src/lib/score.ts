@@ -185,6 +185,8 @@ function roomPart(p: Scorable): ScorePart {
     return { ...base, points: 3, why: "Their address leads to an empty or parked page.", known: true };
   if (!p.audit.loads)
     return { ...base, points: 5, why: "Their website does not load. Check that they are still open.", known: true };
+  if (p.audit.doubt)
+    return { ...base, points: 9, why: `${p.audit.doubt} A middle guess until that is settled.`, known: false };
   const dated = datedFrom(p.audit);
   const failed = p.audit.checks.filter((c) => !c.ok).map((c) => c.label.toLowerCase());
   const { platform, madeBy } = p.audit.signals ?? {};
@@ -328,7 +330,7 @@ export function score(
   };
 }
 
-export type Fit = "good" | "unsure" | "weak" | "none" | "small" | "large" | "modern" | "gone" | "quiet";
+export type Fit = "good" | "unsure" | "weak" | "none" | "small" | "large" | "modern" | "gone" | "quiet" | "doubt";
 export const FIT: readonly { value: Exclude<Fit, "good"> | "best" | "any"; label: string }[] = [
   { value: "best", label: "Strong leads" },
   { value: "weak", label: "Not strong enough" },
@@ -339,6 +341,7 @@ export const FIT: readonly { value: Exclude<Fit, "good"> | "best" | "any"; label
   { value: "large", label: "A chain or a national company" },
   { value: "quiet", label: "No recent sign of life" },
   { value: "gone", label: "Website is down" },
+  { value: "doubt", label: "Website may not be theirs" },
   { value: "any", label: "Everyone" },
 ];
 
@@ -370,6 +373,8 @@ export function fitOf(p: Scorable, total: number, now = new Date()): Fit {
     return (p.confidence ?? 1) < SURE || (p.placeId && !p.phone && !p.email) ? "weak" : "unsure";
   }
   if (!p.audit.loads) return "gone";
+  // Graded on someone else's page, the score means nothing. Correct the address and grade again.
+  if (p.audit.doubt) return "doubt";
   if (isQuiet(p, now)) return "quiet";
   if (total >= (tradeFor(p).points < OFF_LIST.below ? OFF_LIST.bar : BAR)) return "good";
   // Said apart from the other near misses, because here the website itself is the reason.
@@ -387,6 +392,7 @@ export function websiteLook(p: Pick<Scorable, "websiteStatus" | "audit">): { lab
   if (!p.audit) return { label: "Not graded", tone: "gray" };
   if (p.audit.parked) return { label: "Empty page", tone: "gray" };
   if (!p.audit.loads) return { label: "Down", tone: "gray" };
+  if (p.audit.doubt) return { label: "May not be theirs", tone: "amber" };
   const dated = datedFrom(p.audit);
   // Bright means good for us: the worse the website, the better the lead.
   if (dated >= 7) return { label: "Very dated", tone: "green" };

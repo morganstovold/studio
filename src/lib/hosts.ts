@@ -64,6 +64,17 @@ export function outward(pathname: string): string {
   return pathname.startsWith(`${DASH}/`) ? pathname.slice(DASH.length) : pathname;
 }
 
+/**
+ * The domain a cookie needs so that both the studio address and the main address see it, or nothing when they share
+ * none a browser would accept (while developing, `localhost` and `site.localhost`).
+ */
+export function sharedDomain(appUrl: string, siteUrl: string): string | undefined {
+  const app = new URL(appUrl).hostname;
+  const site = new URL(siteUrl).hostname;
+  const shared = app === site || app.endsWith(`.${site}`) ? site : site.endsWith(`.${app}`) ? app : undefined;
+  return shared?.includes(".") ? shared : undefined;
+}
+
 /** A dashboard screen's full address, for emails and redirects. `appUrl` is the studio's own address. */
 export function dashUrl(appUrl: string, path: string): string {
   const base = appUrl.replace(/\/$/, "");

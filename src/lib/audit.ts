@@ -23,6 +23,8 @@ export interface AuditResult {
   readonly gap: number;
   /** 0 (recent) to 10 (from another era), with what gave it away. */
   readonly dated?: { readonly points: number; readonly signs: readonly string[] };
+  /** Why this page may belong to someone else. The lists these leads come from sometimes pair a name with the wrong address. */
+  readonly doubt?: string;
   readonly size?: { readonly is: Size; readonly signs: readonly string[] };
   readonly signals?: Signals;
   /** How many large photos the front page has, as far as could be told. */
@@ -85,6 +87,16 @@ export function readingText(html: string): string {
 
 const count = (html: string, pattern: RegExp) => html.match(pattern)?.length ?? 0;
 
+/**
+ * Many footers have the year written by a line of script, so it never falls behind. Read without the script, such a
+ * footer says nothing, or says only the year the firm began: “© 2000 - ” followed by a script.
+ */
+const yearWritten = (html: string, now: Date) =>
+  html.replace(
+    /<script\b[^>]*>(?:(?!<\/script>)[\s\S]){0,300}?getFullYear\(\)[\s\S]{0,300}?<\/script>/gi,
+    ` ${now.getFullYear()} `,
+  );
+
 function copyrightYear(text: string): number | undefined {
   const years = [
     ...text.matchAll(/(?:©|&copy;|copyright|\(c\))\D{0,20}(?:(?:19|20)\d\d\s*[-–]\s*)?(20\d\d|19\d\d)/gi),
@@ -97,6 +109,9 @@ export function datedness(html: string, now = new Date()): { points: number; sig
   const signs: [number, string][] = [];
   const add = (points: number, sign: string) => signs.push([points, sign]);
   const generator = /<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)/i.exec(html)?.[1] ?? "";
+  // A page with a phone layout was built or rebuilt in the last decade. Old tags on one are leftovers, from a form
+  // or a site builder, and say little about how the page looks.
+  const phones = /<meta[^>]+name=["']?viewport/i.test(html);
 
   if (
     /FrontPage|Dreamweaver|GoLive|Homestead|iWeb|Microsoft Word|NetObjects|Publisher|CoffeeCup|WYSIWYG Web Builder/i.test(
@@ -114,20 +129,22 @@ export function datedness(html: string, now = new Date()): { points: number; sig
   if (/<frameset\b/i.test(html)) add(5, "Built with frames");
   if (/<(marquee|blink)\b/i.test(html)) add(4, "Has scrolling or blinking text");
   if (count(html, /<font\b/gi) >= 3 || count(html, /<center\b/gi) >= 3)
-    add(3, "Styled with tags dropped from the web long ago");
+    add(phones ? 1 : 3, "Styled with tags dropped from the web long ago");
   const nested = count(html, /<table\b/gi);
-  if (nested >= 4 && /<t[dr][^>]+(?:bgcolor|width|background|valign)=/i.test(html)) add(4, "Laid out with tables");
+  if (nested >= 4 && /<t[dr][^>]+(?:bgcolor|width|background|valign)=/i.test(html))
+    add(phones ? 1 : 4, phones ? "Still uses tables for parts of its layout" : "Laid out with tables");
   if (/spacer\.gif|pixel\.gif|clear\.gif/i.test(html)) add(2, "Uses invisible spacer images");
-  if (!/<meta[^>]+name=["']?viewport/i.test(html)) add(4, "No phone layout, so it likely predates smartphones");
+  if (!phones) add(4, "No phone layout, so it likely predates smartphones");
   if (/<!DOCTYPE[^>]+(HTML 4|XHTML 1)/i.test(html)) add(2, "Written to a standard from around 2000");
   if (/jquery[.-]?(?:min[.-])?1\.\d+|\/jquery\/1\.\d/i.test(html)) add(1, "Uses code from around 2012");
   if (/bootstrap[^"']*[/@-](2|3)\.\d/i.test(html)) add(1, "Uses an old version of its design kit");
   if (/google-analytics\.com\/(ga|urchin)\.js|["']UA-\d{4,}-\d+["']/.test(html) && !/G-[A-Z0-9]{8,}/.test(html))
-    add(2, "Its visitor counter stopped working in 2023");
+    // True of many sites that are otherwise looked after, so by itself it does not make a site look its age.
+    add(1, "Its visitor counter stopped working in 2023");
   if (/plus\.google\.com/i.test(html)) add(2, "Links to Google+, which closed in 2019");
   if (/best viewed (?:in|with)|you are visitor (?:number|#)|hit counter/i.test(html))
     add(4, "Has a visitor counter or a “best viewed in” note");
-  const year = copyrightYear(strip(html));
+  const year = copyrightYear(strip(yearWritten(html, now)));
   const behind = year === undefined ? 0 : now.getFullYear() - year;
   if (behind >= 2) add(behind >= 8 ? 4 : behind >= 5 ? 3 : 1, `The footer still says ${year}`);
 
@@ -142,6 +159,9 @@ export function datedness(html: string, now = new Date()): { points: number; sig
 }
 
 export interface Known {
+  readonly name?: string;
+  readonly city?: string | null;
+  readonly state?: string | null;
   /** Work that is most often one person. */
   readonly solo?: boolean;
   readonly places?: number;
@@ -205,6 +225,50 @@ export function sizeOf(html: string, known: Known = {}, now = new Date()): { is:
   return { is, signs };
 }
 
+/** Words that say what kind of organization it is, not which one. */
+const COMMON = new Set(
+  "the and for inc llc llp corp company group service services associates office offices law firm attorney attorneys legal construction contractor contractors painting plumbing electric electrical roofing builders building concrete landscape landscaping real estate realty properties property management foundation center centre club association society church school academy studio shop store dental care home homes auto repair california bay area north south east west family general professional".split(
+    " ",
+  ),
+);
+const flat = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "");
+
+/**
+ * Whether a page looks like someone else's. Two things give it away: the page never uses any word of their name, or
+ * it gives addresses in other states and never mentions their town or state. Anything less is left alone, since a
+ * business often trades under a shorter name than the one on a list.
+ */
+export function doubtOf(page: Page, known: Known): string | undefined {
+  if (!known.name) return undefined;
+  const town = flat(known.city ?? "");
+  const words = known.name
+    .toLowerCase()
+    .replace(/['’]s\b/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !COMMON.has(w) && flat(w) !== town);
+  let host = "";
+  try {
+    host = new URL(page.url).hostname;
+  } catch {
+    // An address that cannot be read has no name in it.
+  }
+  // Everything the page carries, seen or not: titles, picture captions and the details written for search engines.
+  const all = flat(`${host} ${page.html.replace(/<(script|style)\b(?![^>]*ld\+json)[\s\S]*?<\/\1>/gi, " ")}`);
+  if (words.length > 0 && !words.some((w) => all.includes(w)))
+    return `The page never mentions ${known.name}, so it may be someone else’s website.`;
+  if (!known.state || !town) return undefined;
+  const text = strip(page.html);
+  const elsewhere = [...text.matchAll(/,\s*([A-Z]{2})\.?\s+\d{5}\b/g)].map((m) => m[1]!);
+  const here = new RegExp(`\\b${known.state}\\b`).test(text) || /california/i.test(text) || all.includes(town);
+  if (elsewhere.length > 0 && !elsewhere.includes(known.state.toUpperCase()) && !here)
+    return `The page gives an address in ${elsewhere[0]} and never mentions ${known.city}, so it may be another business with the same name.`;
+  return undefined;
+}
+
 const PARKED =
   /domain (?:name )?(?:is |may be )?(?:for sale|parked)|buy this domain|this domain has expired|website coming soon|site (?:is )?under construction|account (?:has been )?suspended|parkingcrew|sedoparking|hugedomains|future home of|default web page|welcome to nginx|apache2 (?:ubuntu|debian) default/i;
 
@@ -237,6 +301,7 @@ export function judge(page: Page, kind: string, now = new Date(), known: Known =
     };
   }
 
+  const doubt = doubtOf(page, known);
   const links = [...html.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)].map(
     (m) => `${m[0].slice(0, 300)} ${strip(m[1] ?? "")}`,
   );
@@ -246,7 +311,7 @@ export function judge(page: Page, kind: string, now = new Date(), known: Known =
   const description =
     /<meta[^>]+name=["']description["'][^>]*content=(?:"[^"]{20,}|'[^']{20,})/i.test(html) ||
     /<meta[^>]+content=(?:"[^"]{20,}"|'[^']{20,}')[^>]*name=["']description["']/i.test(html);
-  const year = copyrightYear(text);
+  const year = copyrightYear(strip(yearWritten(html, now)));
   const secure = page.url.startsWith("https://");
   const phones = /<meta[^>]+name=["']?viewport/i.test(html);
   const reachable = offers(/contact|mailto:|tel:/i) || /\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}/.test(text);
@@ -323,6 +388,7 @@ export function judge(page: Page, kind: string, now = new Date(), known: Known =
     checks,
     gap: Math.min(gap, MAX_GAP - 4),
     dated: datedness(html, now),
+    ...(doubt ? { doubt } : {}),
     photos: picturesOf(photoCandidates(html, page.url)),
     // Pages drawn by a script say too little here to judge a size from.
     ...(text.length >= 200 ? { size: sizeOf(html, known, now) } : {}),

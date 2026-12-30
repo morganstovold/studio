@@ -6,6 +6,8 @@ import { fillAgreement, valuesFor } from "~/lib/agreement.ts";
 import { day, mid, money } from "~/lib/format.ts";
 import {
   dueToday,
+  INTRO_MONTHS,
+  isIntro,
   isPlan,
   MOST_FREE_MONTHS,
   PLANS,
@@ -56,6 +58,7 @@ import {
   Segmented,
   Tag,
   Textarea,
+  Toggle,
   TextButton,
   useAct,
 } from "./ui.tsx";
@@ -93,6 +96,7 @@ export function BillingTab({ record: r }: { record: Company }) {
   const [signing, setSigning] = useState<{ id: string; title: string }>();
   const [quote, setQuote] = useState(false);
   const [pricing, setPricing] = useState(false);
+  const waiting = c.firstChargeAt && c.firstChargeAt > Date.now() ? c.firstChargeAt : null;
   const price = useQuery({ queryKey: ["price", c.id], queryFn: () => getPrice({ data: { companyId: c.id } }) });
   const offer = price.data?.offer;
   const signed = price.data?.signed;
@@ -148,9 +152,20 @@ export function BillingTab({ record: r }: { record: Company }) {
           <div className="space-y-1 text-sm">
             <p className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{termsOf(signed ?? offer)}</span>
-              <BillTag status={c.subscriptionStatus} />
+              {c.introEndsAt ? (
+                <Tag tone="blue">Free until {day(c.introEndsAt)}</Tag>
+              ) : (
+                <BillTag status={c.subscriptionStatus} />
+              )}
+              {waiting && <Tag tone="green">First charge {day(waiting)}</Tag>}
             </p>
-            <p className="text-muted">This is what they pay. To change it, change their subscription in Stripe.</p>
+            <p className="text-muted">
+              {c.introEndsAt
+                ? `They are in their free introductory months and have not added a card. Each month Stripe sends an invoice at the full price with the same amount taken off. The plan ends on ${day(c.introEndsAt)} unless they choose to continue on their client page.`
+                : waiting
+                  ? `They added a card during their free months, so the plan carries on. Their card is first charged on ${day(waiting)}.`
+                  : "This is what they pay. To change it, change their subscription in Stripe."}
+            </p>
           </div>
         ) : (
           <div className="space-y-1 text-sm">
@@ -292,7 +307,12 @@ export function BillingTab({ record: r }: { record: Company }) {
                   )}
                   <span className="block text-xs text-muted">{day(i.createdAt)}</span>
                 </span>
-                <span className="tabular-nums">{money(i.cents)}</span>
+                <span className="tabular-nums">
+                  {i.fullCents !== null && i.fullCents > i.cents && (
+                    <s className="mr-2 text-muted">{money(i.fullCents)}</s>
+                  )}
+                  {money(i.cents)}
+                </span>
                 <BillTag status={i.status} />
               </li>
             ))}
@@ -475,9 +495,26 @@ function PriceModal({ companyId, offer, onClose }: { companyId: string; offer: T
   const [price, setPrice] = useState(asDollars(offer.price));
   const [setup, setSetup] = useState(asDollars(offer.setup));
   const [freeMonths, setFreeMonths] = useState(offer.freeMonths);
+  const [intro, setIntro] = useState(offer.intro);
   const [note, setNote] = useState(offer.note ?? "");
   const usual = standard(plan, yearly);
-  const now: Terms = { plan, yearly, price: dollars(price), setup: dollars(setup), freeMonths, note };
+  const now: Terms = {
+    plan,
+    yearly,
+    price: dollars(price),
+    // The introductory offer waives the setup fee, whatever was typed before it was switched on.
+    setup: intro ? 0 : dollars(setup),
+    freeMonths,
+    intro,
+    note,
+  };
+  /** The offer made to a founding client: free months with no card, no setup fee, billed each month. */
+  const offerIntro = (on: boolean) => {
+    setIntro(on);
+    if (!on) return setSetup(asDollars(usual.setup));
+    if (yearly) move(plan, false);
+    if (freeMonths === 0) setFreeMonths(INTRO_MONTHS);
+  };
   const valid = now.price >= 100 && now.setup >= 0 && Number.isFinite(now.price) && Number.isFinite(now.setup);
   const save = useAct(() => savePrice({ data: { companyId, ...now, note: note.trim() || null } }), {
     done: "Price saved",
@@ -507,6 +544,7 @@ function PriceModal({ companyId, offer, onClose }: { companyId: string; offer: T
               setPrice(asDollars(usual.price));
               setSetup(asDollars(usual.setup));
               setFreeMonths(0);
+              setIntro(false);
             }}
           >
             Back to standard
@@ -544,7 +582,10 @@ function PriceModal({ companyId, offer, onClose }: { companyId: string; offer: T
                 { value: "month", label: "Each month" },
                 { value: "year", label: "Each year" },
               ]}
-              onPick={(value) => move(plan, value === "year")}
+              onPick={(value) => {
+                if (value === "year") setIntro(false);
+                move(plan, value === "year");
+              }}
             />
           </Field>
           <Field
@@ -556,14 +597,22 @@ function PriceModal({ companyId, offer, onClose }: { companyId: string; offer: T
           </Field>
           <Field
             label="Setup, paid once"
-            hint={`Standard is ${money(usual.setup)}. Enter 0 to waive it.`}
+            hint={
+              intro
+                ? `Waived by the introductory offer. Their first bill shows ${money(PLANS[plan].setup)} taken off.`
+                : `Standard is ${money(usual.setup)}. Enter 0 to waive it.`
+            }
             error={save.problem("setup")}
           >
-            <Amount whole value={setup} onChange={setSetup} />
+            <Amount whole disabled={intro} value={intro ? "0" : setup} onChange={setSetup} />
           </Field>
           <Field
             label="Free months at the start"
-            hint="They give their card when they sign up and are charged after."
+            hint={
+              intro
+                ? "No card is asked for. The plan ends with the free months unless they choose to continue."
+                : "They give their card when they sign up and are charged after."
+            }
             error={save.problem("freeMonths")}
           >
             <Pick
@@ -574,9 +623,23 @@ function PriceModal({ companyId, offer, onClose }: { companyId: string; offer: T
                 value: String(n),
                 label: n === 0 ? "None" : `${n} ${n === 1 ? "month" : "months"}`,
               }))}
-              onPick={(value) => setFreeMonths(Number(value))}
+              onPick={(value) => {
+                setFreeMonths(Number(value));
+                if (Number(value) === 0) setIntro(false);
+              }}
             />
           </Field>
+          <div className="flex items-start gap-3 text-sm sm:col-span-2">
+            <Toggle label="Introductory offer" on={intro} onChange={offerIntro} />
+            <span>
+              Introductory offer
+              <span className="block text-xs leading-relaxed text-muted">
+                For a founding client. The free months need no card, the setup fee is waived, and they can leave at any
+                time during them. Each free month is billed at the full price with the same amount taken off, and the
+                agreement gains a paragraph that says all this.
+              </span>
+            </span>
+          </div>
           <Field label="Why this price" hint="Only you see this." error={save.problem("note")}>
             <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="First client in Benicia" />
           </Field>
@@ -585,7 +648,8 @@ function PriceModal({ companyId, offer, onClose }: { companyId: string; offer: T
           <p className="rounded-lg bg-sunken px-3 py-2.5 text-sm">
             They pay <span className="font-medium">{money(dueToday(now))}</span> the day they sign up, then{" "}
             <span className="font-medium">{priceOf({ ...now, freeMonths: 0 })}</span>
-            {freeMonths > 0 && ` after ${freeMonths} free ${freeMonths === 1 ? "month" : "months"}`}.
+            {freeMonths > 0 && ` after ${freeMonths} free ${freeMonths === 1 ? "month" : "months"}`}
+            {isIntro(now) && ", if they choose to continue"}.
           </p>
         )}
       </div>

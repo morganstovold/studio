@@ -63,7 +63,9 @@ export function LeadFacts({
     </div>
   );
   const site = websiteLook(lead);
-  const signs = lead.audit?.loads ? (lead.audit.dated?.signs ?? []) : [];
+  const signs = lead.audit?.loads
+    ? [...(lead.audit.doubt ? [lead.audit.doubt] : []), ...(lead.audit.dated?.signs ?? [])]
+    : [];
   const size = sizeFrom(lead);
   const unfit = lead.fit !== "good" && lead.fit !== "unsure" ? FIT.find((f) => f.value === lead.fit) : undefined;
   const google = `https://www.google.com/search?q=${encodeURIComponent(`${lead.name} ${lead.city ?? ""} ${lead.state ?? ""}`)}`;

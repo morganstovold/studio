@@ -137,6 +137,7 @@ function CompanyPage() {
   const deal = useSave("deals");
   const remove = useDelete("companies", "Company deleted", () => void navigate({ to: "/app/companies" }));
   const forget = useAct((ids: string[]) => deleteEvents({ data: { ids } }), { done: "Removed from activity" });
+  const reset = useAct((ids: string[]) => deleteEvents({ data: { ids } }), { done: "Back to not opened" });
   const past = useAct(() => importPastMail({ data: { id } }), {
     done: (r) => `${r.added} past ${r.added === 1 ? "email" : "emails"} added`,
   });
@@ -277,6 +278,10 @@ function CompanyPage() {
                 opens={{
                   preview: r.events.filter((e) => e.kind === OPENED.preview).map((e) => e.createdAt),
                   page: r.events.filter((e) => e.kind === OPENED.page).map((e) => e.createdAt),
+                }}
+                onReset={(what) => {
+                  const ids = r.events.filter((e) => e.kind === OPENED[what]).map((e) => e.id);
+                  if (ids.length > 0) reset.mutate(ids);
                 }}
                 companyId={c.id}
                 go={(to) => void navigate({ search: { tab: to } })}
@@ -777,7 +782,20 @@ function NotesTab({ record: r }: { record: CompanyRecord }) {
 }
 
 /** A link to send a company, with a button to copy it and whether they have opened it. */
-function SentLink({ label, link, times, what }: { label: string; link: string; times: number[]; what: string }) {
+function SentLink({
+  label,
+  link,
+  times,
+  what,
+  onReset,
+}: {
+  label: string;
+  link: string;
+  times: number[];
+  what: string;
+  /** Forgets every look so far: for looks that were yours, or a test. */
+  onReset: () => void;
+}) {
   return (
     <div className="flex items-center justify-between gap-3">
       <div className="min-w-0">
@@ -786,9 +804,16 @@ function SentLink({ label, link, times, what }: { label: string; link: string; t
           {opensLine(times, ago) ?? "Not opened yet"}
         </dd>
       </div>
-      <Button look="ghost" icon={<Copy />} onClick={() => copy(link, what)}>
-        Copy
-      </Button>
+      <div className="flex shrink-0 items-center">
+        {times.length > 0 && (
+          <Button look="ghost" title="Forget these looks, if they were yours" onClick={onReset}>
+            Reset
+          </Button>
+        )}
+        <Button look="ghost" icon={<Copy />} onClick={() => copy(link, what)}>
+          Copy
+        </Button>
+      </div>
     </div>
   );
 }
@@ -800,6 +825,7 @@ function Journey({
   portalUrl,
   previewLink,
   opens,
+  onReset,
   companyId,
   go,
 }: {
@@ -807,6 +833,8 @@ function Journey({
   previewLink: string | null;
   /** When they opened each link, as the timeline has it. */
   opens: { preview: number[]; page: number[] };
+  /** Forgets every look at one of the two links. */
+  onReset: (what: keyof typeof OPENED) => void;
   stage: Stage;
   site: { id: string; domain: string | null; status: string; downSince: number | null } | undefined;
   portalUrl: string | null;
@@ -850,10 +878,22 @@ function Journey({
       {(previewLink || portalUrl) && (
         <dl className="mt-3 space-y-2 border-t border-line pt-3">
           {previewLink && (
-            <SentLink label="Preview link" link={previewLink} times={opens.preview} what="Preview link copied" />
+            <SentLink
+              label="Preview link"
+              link={previewLink}
+              times={opens.preview}
+              what="Preview link copied"
+              onReset={() => onReset("preview")}
+            />
           )}
           {portalUrl && (
-            <SentLink label="Their page" link={portalUrl} times={opens.page} what="Their page link copied" />
+            <SentLink
+              label="Their page"
+              link={portalUrl}
+              times={opens.page}
+              what="Their page link copied"
+              onReset={() => onReset("page")}
+            />
           )}
         </dl>
       )}

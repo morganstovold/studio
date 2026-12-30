@@ -22,6 +22,7 @@ import {
   Button,
   ButtonLink,
   Checkbox,
+  Confirm,
   cx,
   Empty,
   Field,
@@ -40,7 +41,7 @@ import {
 } from "~/components/ui.tsx";
 import { agreementLines } from "~/lib/agreement.ts";
 import { day, money } from "~/lib/format.ts";
-import { dueToday, isPlan, PLANS, standard, type Terms } from "~/lib/plans.ts";
+import { dueToday, freeTime, isIntro, isPlan, PLANS, standard, type Terms } from "~/lib/plans.ts";
 import {
   canDecline,
   HEADLINE,
@@ -58,8 +59,11 @@ import {
   acceptQuote,
   approveDesign,
   checkDomain,
+  confirmContinue,
   confirmPayment,
+  continuePlan,
   declineDeal,
+  endFreeMonths,
   getPortal,
   payPlan,
   manageBilling,
@@ -75,6 +79,8 @@ export const Route = createFileRoute("/portal/$token")({
     paid: z.number().optional(),
     /** Back from Stripe's page for the advertising payment. */
     adpaid: z.number().optional().catch(undefined),
+    /** Back from Stripe's page for adding a card to continue after the free months. */
+    continued: z.string().optional().catch(undefined),
     tab: z.enum(["overview", "visitors", "changes", "billing", "ads", "domain"]).optional().catch(undefined),
   }),
   component: PortalPage,
@@ -144,13 +150,15 @@ const SITE_STATUS: Record<string, string> = {
 
 function PortalPage() {
   const { token } = Route.useParams();
-  const { paid, adpaid } = Route.useSearch();
+  const { paid, adpaid, continued } = Route.useSearch();
   const q = useQuery({
     queryKey: ["portal", token],
     queryFn: () => getPortal({ data: { token } }),
     refetchInterval: (query) => {
       const data = query.state.data;
-      return paid && data && !data.locked && !data.paying ? 3000 : false;
+      if (!data || data.locked) return false;
+      // Back from Stripe, keep looking until the page shows what was done there.
+      return (paid && !data.paying) || (continued && data.introEndsAt) ? 3000 : false;
     },
   });
   const paying = q.data && !q.data.locked ? q.data.paying : undefined;
@@ -163,6 +171,14 @@ function PortalPage() {
       () => undefined,
     );
   }, [paid, paying, token, refetch]);
+  // Back from adding a card: carry the plan on now, so the page does not wait for Stripe's own message.
+  useEffect(() => {
+    if (!continued) return;
+    void confirmContinue({ data: { token, session: continued } }).then(
+      () => refetch(),
+      () => undefined,
+    );
+  }, [continued, token, refetch]);
   if (q.isError) return <Empty title="This page is not available">{problemText(q.error)}</Empty>;
   if (!q.data) return <PortalLoading />;
   if (q.data.locked) return <SignIn token={token} name={q.data.name} studio={q.data.studio} />;
@@ -213,6 +229,7 @@ function PortalPage() {
           {waiting && <Plan terms={agreed(waiting)} sender={p.sender} wants={null} />}
           {waiting && <Sign key={waiting.id} token={token} agreement={waiting} name={p.name} />}
           <BillingNotice token={token} p={p} />
+          <FreeMonths token={token} p={p} />
           {signed && !p.paying && !paid && !p.billing && (
             <Pay token={token} agreed={agreed(signed)} canPay={p.canPay} />
           )}
@@ -284,7 +301,7 @@ function PortalPage() {
                         )}
                         <span className="block text-xs text-muted">{day(i.createdAt)}</span>
                       </span>
-                      <span className="tabular-nums">{money(i.cents)}</span>
+                      <Owed invoice={i} />
                       <Tag tone={i.status === "paid" ? "green" : "amber"}>{i.status === "paid" ? "Paid" : "Open"}</Tag>
                     </li>
                   ))}
@@ -382,6 +399,81 @@ function Writing({ token, p }: { token: string; p: Portal }) {
 }
 
 /** A payment that failed or a plan that ended, said plainly, with the one place it is fixed. */
+/** While their free months run: when they end, and the two things they can do about it. */
+function FreeMonths({ token, p }: { token: string; p: Portal }) {
+  const [ending, setEnding] = useState(false);
+  const go = useAct(() => continuePlan({ data: { token } }), { after: ({ url }) => location.assign(url) });
+  const end = useAct(() => endFreeMonths({ data: { token } }), {
+    done: "Your free months have ended",
+  });
+  const signed = p.agreements.find((a) => a.status === "signed");
+  const t = signed ? agreed(signed) : null;
+  if (p.firstChargeAt)
+    return (
+      <Card title="Your plan continues">
+        <p className="leading-relaxed text-ink-2">
+          Your card is saved and nothing has been charged. Your free months run until{" "}
+          <span className="font-medium text-ink">{day(p.firstChargeAt)}</span>
+          {t
+            ? `, and the first payment of ${money(t.price)} is taken that day`
+            : ", and the first payment is taken that day"}
+          .
+        </p>
+      </Card>
+    );
+  if (!p.introEndsAt) return null;
+  return (
+    <Card title="Your free months">
+      <p className="leading-relaxed text-ink-2">
+        Your plan is free until <span className="font-medium text-ink">{day(p.introEndsAt)}</span>. To keep your website
+        after that, add a card. Nothing is charged before that day
+        {t ? `, and then it is ${money(t.price)} a month` : ""}. If you do nothing, your plan simply ends then and you
+        owe nothing.
+      </p>
+      {p.canPay ? (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Button look="primary" className="h-10! px-4!" busy={go.isPending} onClick={() => go.mutate(undefined)}>
+            Continue with my plan
+            <ArrowRight />
+          </Button>
+          <Button look="ghost" busy={end.isPending} onClick={() => setEnding(true)}>
+            End my free months now
+          </Button>
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-muted">The owner of this account can continue the plan or end it.</p>
+      )}
+      <Confirm
+        open={ending}
+        onClose={() => setEnding(false)}
+        title="End your free months now?"
+        text={`Your plan ends today and nothing is owed. ${p.sender} will take your website down. Your name, domain, words and photos stay yours.`}
+        action="End my free months"
+        onConfirm={() => {
+          setEnding(false);
+          end.mutate(undefined);
+        }}
+      />
+    </Card>
+  );
+}
+
+/** What an invoice came to, with the full price struck through when a discount took some or all of it off. */
+function Owed({ invoice: i }: { invoice: { cents: number; fullCents: number | null } }) {
+  return (
+    <span className="tabular-nums">
+      {i.fullCents !== null && i.fullCents > i.cents && (
+        <>
+          <span className="sr-only">Full price </span>
+          <s className="mr-2 text-muted">{money(i.fullCents)}</s>
+          <span className="sr-only">, after the discount </span>
+        </>
+      )}
+      {money(i.cents)}
+    </span>
+  );
+}
+
 function BillingNotice({ token, p }: { token: string; p: Portal }) {
   const open = useAct(() => manageBilling({ data: { token } }), {
     after: ({ url }) => {
@@ -568,44 +660,54 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
             ),
           }))}
         >
-        <div className="space-y-4 pt-6">
-          {now && (
-            <section
-              className={cx(
-                "rounded-2xl px-5 py-4 text-sm leading-relaxed",
-                now.severity === "down" ? "bg-red-bg text-red-fg" : "bg-amber-bg text-amber-fg",
-              )}
-            >
-              <p className="font-semibold">
-                {now.severity === "down" ? "Your site is not answering right now" : "Something needs a look"}
+          <div className="space-y-4 pt-6">
+            {now && (
+              <section
+                className={cx(
+                  "rounded-2xl px-5 py-4 text-sm leading-relaxed",
+                  now.severity === "down" ? "bg-red-bg text-red-fg" : "bg-amber-bg text-amber-fg",
+                )}
+              >
+                <p className="font-semibold">
+                  {now.severity === "down" ? "Your site is not answering right now" : "Something needs a look"}
+                </p>
+                <p className="mt-1">{CAUSES[now.cause].client}</p>
+                <p className="mt-1 text-xs opacity-80">
+                  We noticed {day(now.startedAt).replace(/^Today$/, "today")}. This page updates by itself when it is
+                  over.
+                </p>
+              </section>
+            )}
+            <BillingNotice token={token} p={p} />
+            <FreeMonths token={token} p={p} />
+            {paid && (
+              <p className="flex items-center gap-2 rounded-xl bg-green-bg px-4 py-3 text-sm text-green-fg">
+                <Check className="size-4" />
+                {p.paying
+                  ? "Thank you. Your plan is active."
+                  : "Thank you. We are confirming your payment with Stripe."}
               </p>
-              <p className="mt-1">{CAUSES[now.cause].client}</p>
-              <p className="mt-1 text-xs opacity-80">
-                We noticed {day(now.startedAt).replace(/^Today$/, "today")}. This page updates by itself when it is
-                over.
-              </p>
-            </section>
-          )}
-          <BillingNotice token={token} p={p} />
-          {paid && (
-            <p className="flex items-center gap-2 rounded-xl bg-green-bg px-4 py-3 text-sm text-green-fg">
-              <Check className="size-4" />
-              {p.paying ? "Thank you. Your plan is active." : "Thank you. We are confirming your payment with Stripe."}
-            </p>
-          )}
-          {waiting && <Plan terms={agreed(waiting)} sender={p.sender} wants={null} />}
-          {waiting && <Sign key={waiting.id} token={token} agreement={waiting} name={p.name} />}
-          {signed && !p.paying && !paid && !p.billing && (
-            <Pay token={token} agreed={agreed(signed)} canPay={p.canPay} />
-          )}
+            )}
+            {waiting && <Plan terms={agreed(waiting)} sender={p.sender} wants={null} />}
+            {waiting && <Sign key={waiting.id} token={token} agreement={waiting} name={p.name} />}
+            {signed && !p.paying && !paid && !p.billing && (
+              <Pay token={token} agreed={agreed(signed)} canPay={p.canPay} />
+            )}
 
-          {p.ads && tab !== "ads" && <AdsNotice ads={p.ads} sender={p.sender} onOpen={() => go("ads")} />}
-          {p.ads && (
-            <TabPanel value="ads">
-              <AdsSteps token={token} ads={p.ads} name={p.name} sender={p.sender} canPay={p.canPay} returned={adpaid} />
-            </TabPanel>
-          )}
-          <TabPanel value="overview" className="space-y-4">
+            {p.ads && tab !== "ads" && <AdsNotice ads={p.ads} sender={p.sender} onOpen={() => go("ads")} />}
+            {p.ads && (
+              <TabPanel value="ads">
+                <AdsSteps
+                  token={token}
+                  ads={p.ads}
+                  name={p.name}
+                  sender={p.sender}
+                  canPay={p.canPay}
+                  returned={adpaid}
+                />
+              </TabPanel>
+            )}
+            <TabPanel value="overview" className="space-y-4">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Tile label={`Visits, ${days} days`}>{count(seen.data && total("visits"))}</Tile>
                 <Tile label={`Page views, ${days} days`}>{count(seen.data && total("views"))}</Tile>
@@ -680,46 +782,46 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
                   </ul>
                 )}
               </Card>
-          </TabPanel>
+            </TabPanel>
 
-          <TabPanel value="visitors">
-            <Card
-              title="Who visited your site"
-              aside={
-                <Segmented
-                  label="Period"
-                  value={days}
-                  onPick={setDays}
-                  options={[
-                    { value: "7", label: "7 days" },
-                    { value: "30", label: "30 days" },
-                    { value: "90", label: "90 days" },
-                  ]}
-                />
-              }
-            >
-              {seen.isError ? (
-                <p className="text-sm leading-relaxed text-muted">
-                  Visitor numbers are not available right now. Nothing is wrong with your site.
-                </p>
-              ) : !seen.data ? (
-                <VisitorsLoading />
-              ) : (
-                <VisitorChart data={seen.data} />
-              )}
-            </Card>
-          </TabPanel>
+            <TabPanel value="visitors">
+              <Card
+                title="Who visited your site"
+                aside={
+                  <Segmented
+                    label="Period"
+                    value={days}
+                    onPick={setDays}
+                    options={[
+                      { value: "7", label: "7 days" },
+                      { value: "30", label: "30 days" },
+                      { value: "90", label: "90 days" },
+                    ]}
+                  />
+                }
+              >
+                {seen.isError ? (
+                  <p className="text-sm leading-relaxed text-muted">
+                    Visitor numbers are not available right now. Nothing is wrong with your site.
+                  </p>
+                ) : !seen.data ? (
+                  <VisitorsLoading />
+                ) : (
+                  <VisitorChart data={seen.data} />
+                )}
+              </Card>
+            </TabPanel>
 
-          <TabPanel value="changes" className="space-y-4">
+            <TabPanel value="changes" className="space-y-4">
               <Ask token={token} client sender={p.sender} />
               {p.changes.length > 0 && (
                 <Card title="Your requests">
                   <Requests list={p.changes} />
                 </Card>
               )}
-          </TabPanel>
+            </TabPanel>
 
-          <TabPanel value="billing" className="space-y-4">
+            <TabPanel value="billing" className="space-y-4">
               <Card title="Your plan">
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div>
@@ -771,7 +873,7 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
                           )}
                           <span className="block text-xs text-muted">{day(i.createdAt)}</span>
                         </span>
-                        <span className="tabular-nums">{money(i.cents)}</span>
+                        <Owed invoice={i} />
                         <Tag tone={i.status === "paid" ? "green" : "amber"}>
                           {i.status === "paid" ? "Paid" : "Open"}
                         </Tag>
@@ -799,18 +901,18 @@ function Dashboard({ token, p, paid, adpaid }: { token: string; p: Portal; paid:
                   </Fold>
                 </section>
               )}
-          </TabPanel>
+            </TabPanel>
 
-          <TabPanel value="domain">
-            {site && domain ? (
-              <DomainHealth token={token} siteId={site.id} domain={domain} sender={p.sender} kept={site.health} />
-            ) : (
-              <Card title="Your domain">
-                <p className="text-sm text-muted">Your site does not have its own domain yet.</p>
-              </Card>
-            )}
-          </TabPanel>
-        </div>
+            <TabPanel value="domain">
+              {site && domain ? (
+                <DomainHealth token={token} siteId={site.id} domain={domain} sender={p.sender} kept={site.health} />
+              ) : (
+                <Card title="Your domain">
+                  <p className="text-sm text-muted">Your site does not have its own domain yet.</p>
+                </Card>
+              )}
+            </TabPanel>
+          </div>
         </Tabs>
         <Contact name={p.sender} contact={p.contact} />
       </main>
@@ -1029,6 +1131,7 @@ function Plan({ terms: t, sender, wants }: { terms: Terms | null; sender: string
                   First {t.freeMonths === 1 ? "month" : `${t.freeMonths} months`} free
                 </p>
               )}
+              {isIntro(t) && <p className="text-sm text-ink-2">No card needed to start</p>}
             </div>
           </div>
           <p className="mt-5 border-t border-line pt-4 text-sm leading-relaxed text-muted">
@@ -1432,9 +1535,53 @@ function Sign({
 const agreed = (a: { plan: string; terms: Terms | null }) => a.terms ?? (isPlan(a.plan) ? standard(a.plan) : null);
 
 function Pay({ token, agreed: t, canPay }: { token: string; agreed: Terms | null; canPay: boolean }) {
-  const pay = useAct(() => payPlan({ data: { token } }), { after: ({ url }) => location.assign(url) });
+  const pay = useAct(() => payPlan({ data: { token } }), {
+    // An introductory offer starts here and now, with no payment page to visit.
+    done: ({ url }) => (url ? "Opening Stripe" : "Your free months have started"),
+    after: ({ url }) => url && location.assign(url),
+  });
   if (!t) return null;
   const first = t.freeMonths > 0 ? 0 : t.price;
+  if (isIntro(t)) {
+    const usual = PLANS[t.plan].setup;
+    return (
+      <Card title="Start your free months">
+        <dl className="mb-4 space-y-1.5 text-ink-2">
+          <div className="flex justify-between gap-4">
+            <dt>{PLANS[t.plan].label} plan, first month</dt>
+            <dd className="tabular-nums">{money(t.price)}</dd>
+          </div>
+          {usual > 0 && (
+            <div className="flex justify-between gap-4">
+              <dt>Setup, once</dt>
+              <dd className="tabular-nums">{money(usual)}</dd>
+            </div>
+          )}
+          <div className="flex justify-between gap-4">
+            <dt>Introductory offer</dt>
+            <dd className="tabular-nums">−{money(t.price + usual)}</dd>
+          </div>
+          <div className="flex justify-between gap-4 border-t border-line pt-1.5 font-semibold text-ink">
+            <dt>Due today</dt>
+            <dd className="tabular-nums">{money(0)}</dd>
+          </div>
+          <p className="text-sm leading-relaxed">
+            No card is needed. Your first {freeTime(t)} are free, and each month you get an invoice that shows the price
+            and the same amount taken off. You can leave at any time. After that the plan is {money(t.price)} a month,
+            and only if you choose to continue.
+          </p>
+        </dl>
+        {canPay ? (
+          <Button look="primary" className="h-10! px-4!" busy={pay.isPending} onClick={() => pay.mutate(undefined)}>
+            Start my free months
+            <ArrowRight />
+          </Button>
+        ) : (
+          <p className="text-sm text-muted">We will email you when your plan is ready to start.</p>
+        )}
+      </Card>
+    );
+  }
   return (
     <Card title="Start your plan">
       <dl className="mb-4 space-y-1.5 text-ink-2">

@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/d1";
 
 import * as schema from "../db/schema.ts";
 import { dashUrl } from "../lib/hosts.ts";
-import { byAPerson, deviceOf, ONE_LOOK, OPENED } from "../lib/opens.ts";
+import { byAPerson, deviceOf, fromStudioBrowser, ONE_LOOK, OPENED } from "../lib/opens.ts";
 import { HARD_DAILY_LIMIT } from "../lib/outreach.ts";
 
 export const db = () => drizzle(env.DB, { schema });
@@ -104,7 +104,8 @@ export async function log(
 
 /**
  * A company opened a link sent to them: the preview of their site, or their own page. One line on their timeline
- * for each look, however many times the page is loaded during it. Never throws: counting must not stand between
+ * for each look, however many times the page is loaded during it. A look from a browser that has been signed in to
+ * Studio is yours, and is not counted. Never throws: counting must not stand between
  * a person and the page they asked for.
  */
 export async function opened(
@@ -113,7 +114,7 @@ export async function opened(
   request: Request,
 ): Promise<void> {
   try {
-    if (!byAPerson(request.method, request.headers)) return;
+    if (!byAPerson(request.method, request.headers) || fromStudioBrowser(request.headers)) return;
     const [recent] = await db()
       .select({ id: schema.events.id })
       .from(schema.events)

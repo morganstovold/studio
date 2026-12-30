@@ -41,13 +41,13 @@ export function Whose({
   me: { name: string; role: string };
   children: ReactNode;
 }) {
-  const out = useAct(() => leave(), { after: () => window.location.assign(`/portal/${token}`) });
+  const out = useAct(() => leave(), { after: (to) => window.location.assign(to.studio ?? `/portal/${token}`) });
   if (me.role === "link") return <p className="truncate text-muted">{children}</p>;
   return (
     <p className="flex min-w-0 items-center gap-2 text-muted">
       <span className="truncate">{me.role === "studio" ? "You, from Studio" : me.name}</span>
       <TextButton line disabled={out.isPending} onClick={() => out.mutate(undefined)} className="shrink-0">
-        Sign out
+        {me.role === "studio" ? "Back to Studio" : "Sign out"}
       </TextButton>
     </p>
   );
@@ -166,7 +166,7 @@ export function Frame({
   wide?: boolean;
   children: ReactNode;
 }) {
-  const out = useAct(() => leave(), { after: () => window.location.assign(`/portal/${token}`) });
+  const out = useAct(() => leave(), { after: (to) => window.location.assign(to.studio ?? `/portal/${token}`) });
   return (
     <div className="portal min-h-dvh bg-sunken">
       <header className="sticky top-0 z-20 border-b border-line bg-raised/95 backdrop-blur">
@@ -196,7 +196,8 @@ export function Frame({
               <span className="hidden sm:inline">{me.role === "studio" ? "You, from Studio" : me.name}</span>
               <Button
                 look="ghost"
-                aria-label="Sign out"
+                aria-label={me.role === "studio" ? "Back to Studio" : "Sign out"}
+                title={me.role === "studio" ? "Back to Studio" : "Sign out"}
                 busy={out.isPending}
                 icon={<LogOut />}
                 onClick={() => out.mutate(undefined)}

@@ -20,13 +20,14 @@ import {
 import { z } from "zod";
 
 import * as t from "../db/schema.ts";
-import { fillAgreement, STARTER, type Template, valuesFor } from "../lib/agreement.ts";
+import { fillAgreement, introTyped, STARTER, type Template, valuesFor } from "../lib/agreement.ts";
 import { DAY, titleCase } from "../lib/format.ts";
 import { dashUrl } from "../lib/hosts.ts";
 import { nextStep, slugOf } from "../lib/outreach.ts";
 import { hostName } from "../lib/places.ts";
 import {
   eachMonth,
+  isIntro,
   isPlan,
   MOST_FREE_MONTHS,
   OPEN_STAGES,
@@ -1015,7 +1016,9 @@ const filters = z.object({
   maxRevenue: z.number().nullable().default(null),
   website: z.enum(["any", "dated", "none", "unknown"]).default("any"),
   /** best = worth a look: graded well, or not graded yet. */
-  fit: z.enum(["best", "weak", "unsure", "modern", "none", "small", "large", "gone", "quiet", "any"]).default("best"),
+  fit: z
+    .enum(["best", "weak", "unsure", "modern", "none", "small", "large", "gone", "quiet", "doubt", "any"])
+    .default("best"),
   /** Lines of work, by their keys in lib/trades.ts. */
   trades: z.array(z.string().max(40)).default([]),
   kind: z.enum(["any", "charity", "business"]).default("any"),
@@ -1046,7 +1049,14 @@ function leadsWhere(f: LeadFilters) {
     f.maxRevenue !== null ? lte(p.revenue, f.maxRevenue) : undefined,
     f.website === "none" ? eq(p.websiteStatus, "none") : undefined,
     f.website === "unknown" ? and(isNull(p.audit), sql`${p.websiteStatus} <> 'none'`) : undefined,
-    f.website === "dated" ? eq(p.fit, "good") : undefined,
+    // The grade the list shows as Dated or Very dated: a site that loads and scores four or more for its age.
+    f.website === "dated"
+      ? and(
+          sql`${p.audit}->>'$.loads' = 1`,
+          sql`coalesce(${p.audit}->>'$.parked', 0) = 0`,
+          sql`cast(${p.audit}->>'$.dated.points' as integer) >= 4`,
+        )
+      : undefined,
     f.size === "any" ? undefined : f.size === "small" ? inArray(size, ["tiny", "small"]) : eq(size, f.size),
     // Once someone is a company or set aside, hiding them by size would only make them hard to find.
     f.status !== "new" || f.fit === "any"
@@ -1505,6 +1515,10 @@ export const sendAgreement = createServerFn({ method: "POST" })
     if (changed && !data.changesAccepted)
       throw new Problem("This text differs from your standard wording. Confirm that you checked the changes.");
     const version = changed ? `${standard.version}, changed for this client` : standard.version;
+    if (isIntro(offer) && introTyped(data.body))
+      throw new Problem(
+        "This client has an introductory offer, and the text has no {{introductory offer}} field to say so. Add it to section 2.",
+      );
     const { text, missing, unknown } = fillAgreement(data.body, valuesFor({ ...party, version }, offer));
     if (unknown.length) throw new Problem(`There is no field called {{${unknown[0]}}}.`);
     if (missing.length || /\[[^\]]+\]/.test(text))
@@ -1570,13 +1584,17 @@ export const savePrice = createServerFn({ method: "POST" })
       yearly: z.boolean(),
       setup: cents,
       freeMonths: z.number().int().min(0).max(MOST_FREE_MONTHS),
+      intro: z.boolean().default(false),
       note: optional,
     }),
   )
   .handler(async ({ data }) => {
     const { companyId, plan, ...rest } = data;
     if (!isPlan(plan)) throw new Problem("Choose a plan.");
-    const offer = { plan, ...rest };
+    if (rest.intro && rest.freeMonths === 0) throw new Problem("An introductory offer needs at least one free month.");
+    if (rest.intro && rest.yearly) throw new Problem("An introductory offer is billed each month, not each year.");
+    // The offer waives the setup fee, and the agreement says so.
+    const offer = { plan, ...rest, setup: rest.intro ? 0 : rest.setup };
     await saveOffer(companyId, offer);
     await log(companyId, "billing", "Price set", termsOf(offer));
   });
@@ -1728,6 +1746,8 @@ export const getMoney = createServerFn({ method: "GET" })
           name: t.companies.name,
           plan: t.companies.plan,
           status: t.companies.subscriptionStatus,
+          introEndsAt: t.companies.introEndsAt,
+          firstChargeAt: t.companies.firstChargeAt,
         })
         .from(t.companies)
         .where(isNotNull(t.companies.subscriptionId))
@@ -1753,6 +1773,7 @@ export const getMoney = createServerFn({ method: "GET" })
           number: t.invoices.number,
           status: t.invoices.status,
           cents: t.invoices.cents,
+          fullCents: t.invoices.fullCents,
           url: t.invoices.url,
           createdAt: t.invoices.createdAt,
           companyId: t.invoices.companyId,

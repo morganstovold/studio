@@ -35,6 +35,11 @@ export interface Terms {
   readonly setup: number;
   /** Months at the start that cost nothing. */
   readonly freeMonths: number;
+  /**
+   * An introductory offer: the free months start without a card, each is billed at the full price with a discount
+   * of the same amount, and the client may leave during them at any time. The plan goes on only if they choose to.
+   */
+  readonly intro: boolean;
   /** Why this client has this price. Only you see it. */
   readonly note?: string | null;
 }
@@ -45,7 +50,13 @@ export const standard = (plan: PlanKey, yearly = false): Terms => ({
   price: PLANS[plan].monthly * (yearly ? YEAR_COSTS : 1),
   setup: PLANS[plan].setup,
   freeMonths: 0,
+  intro: false,
 });
+
+/** The offer made to a founding client: three months free with no card, and no setup fee. */
+export const INTRO_MONTHS = 3;
+/** True when these terms start with free months that need no card. */
+export const isIntro = (t: Terms) => t.intro && t.freeMonths > 0;
 
 /** What it comes to each month, to add clients up whether they pay monthly or yearly. */
 export const eachMonth = (t: Terms) => (t.yearly ? Math.round(t.price / 12) : t.price);
@@ -56,9 +67,12 @@ const months = (n: number) => `${n} ${n === 1 ? "month" : "months"}`;
 export const priceOf = (t: Terms) =>
   `${money(t.price)} a ${t.yearly ? "year" : "month"}${t.freeMonths > 0 ? `, with the first ${months(t.freeMonths)} free` : ""}`;
 
+/** "3 months", for the free months at the start. */
+export const freeTime = (t: Terms) => months(t.freeMonths);
+
 /** "Essential, $59 a month, no setup fee" */
 export const termsOf = (t: Terms) =>
-  `${PLANS[t.plan].label}, ${priceOf(t)}, ${t.setup > 0 ? `${money(t.setup)} setup` : "no setup fee"}`;
+  `${PLANS[t.plan].label}, ${priceOf(t)}, ${t.setup > 0 ? `${money(t.setup)} setup` : "no setup fee"}${isIntro(t) ? ", introductory offer with no card" : ""}`;
 
 /** How far below the standard price this is, each month. Zero when it is not lower. */
 export const savedEachMonth = (t: Terms) => Math.max(0, PLANS[t.plan].monthly - eachMonth(t));

@@ -7,7 +7,7 @@ import { BillTag, quoteTotal } from "~/components/billing.tsx";
 import { Expenses } from "~/components/expenses.tsx";
 import { Top } from "~/components/shell.tsx";
 import { Tax } from "~/components/tax.tsx";
-import { Avatar, Failed, Loading } from "~/components/ui.tsx";
+import { Avatar, Failed, Loading, Tag } from "~/components/ui.tsx";
 import { DAY, day, money } from "~/lib/format.ts";
 import { eachMonth, termsOf } from "~/lib/plans.ts";
 import { load } from "~/lib/queries.ts";
@@ -36,7 +36,10 @@ function MoneyPage() {
   const q = useQuery(load.money);
   const m = q.data;
   const active = (m?.subscriptions ?? []).filter((s) => s.status === "active" || s.status === "trialing");
-  const monthly = active.reduce((sum, s) => sum + (s.pays ? eachMonth(s.pays) : 0), 0);
+  // A client in free introductory months pays nothing yet, and may never.
+  const free = (s: { introEndsAt: number | null; firstChargeAt: number | null }) =>
+    !!s.introEndsAt || (!!s.firstChargeAt && s.firstChargeAt > Date.now());
+  const monthly = active.reduce((sum, s) => sum + (s.pays && !free(s) ? eachMonth(s.pays) : 0), 0);
   const paid = (m?.invoices ?? [])
     .filter((i) => i.status === "paid" && i.createdAt > Date.now() - 30 * DAY)
     .reduce((sum, i) => sum + i.cents, 0);
@@ -80,7 +83,13 @@ function MoneyPage() {
                 <li key={s.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
                   {who(s.id, s.name)}
                   <span className="tabular-nums max-sm:hidden">{s.pays ? termsOf(s.pays) : "Plan unknown"}</span>
-                  <BillTag status={s.status ?? "incomplete"} />
+                  {s.firstChargeAt && s.firstChargeAt > Date.now() ? (
+                    <Tag tone="green">First charge {day(s.firstChargeAt)}</Tag>
+                  ) : s.introEndsAt ? (
+                    <Tag tone="blue">Free until {day(s.introEndsAt)}</Tag>
+                  ) : (
+                    <BillTag status={s.status ?? "incomplete"} />
+                  )}
                 </li>
               ))}
             </List>
@@ -108,7 +117,12 @@ function MoneyPage() {
                     )}
                   </span>
                   <span className="text-muted max-sm:hidden">{day(i.createdAt)}</span>
-                  <span className="tabular-nums">{money(i.cents)}</span>
+                  <span className="tabular-nums">
+                    {i.fullCents !== null && i.fullCents > i.cents && (
+                      <s className="mr-2 text-muted">{money(i.fullCents)}</s>
+                    )}
+                    {money(i.cents)}
+                  </span>
                   <BillTag status={i.status} />
                 </li>
               ))}

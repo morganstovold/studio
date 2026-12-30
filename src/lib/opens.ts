@@ -17,6 +17,14 @@ export function byAPerson(method: string, headers: Headers): boolean {
   return !/prefetch|prerender|preview/i.test(purpose);
 }
 
+/**
+ * The mark left in a browser that has been signed in to Studio. The links sent to companies are on addresses with
+ * no sign-in, so this is how a look from your own browser is told from theirs and left uncounted.
+ */
+export const STUDIO_BROWSER = "studio_browser";
+export const fromStudioBrowser = (headers: Headers) =>
+  new RegExp(`(?:^|;\\s*)${STUDIO_BROWSER}=1(?:;|$)`).test(headers.get("cookie") ?? "");
+
 /** What they opened it on, in a word or two, for the timeline. */
 export function deviceOf(agent: string): string {
   if (/iPhone/.test(agent)) return "On an iPhone";

@@ -293,7 +293,8 @@ async function send(photo: Photo, size: PhotoSize, download: boolean): Promise<R
       "content-type": width === "original" ? photo.type : "image/webp",
       "content-length": String(object.size),
       // Private: these are a client's unpublished photos. A browser may keep its own copy; nothing in between may.
-      "cache-control": "private, max-age=86400",
+      // A photo's files never change once stored, so that copy is good for a year.
+      "cache-control": "private, max-age=31536000, immutable",
       "x-content-type-options": "nosniff",
       ...(download ? { "content-disposition": `attachment; filename="${quoted(photo.name)}"` } : {}),
     },

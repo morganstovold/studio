@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
 
 import { agreements, companies, deals, terms } from "../db/schema.ts";
 import { eachMonth, isPlan, OPEN_STAGES, standard, type Terms } from "../lib/plans.ts";
@@ -12,6 +12,7 @@ const read = (row: typeof terms.$inferSelect | undefined): Terms | undefined =>
         yearly: row.yearly,
         setup: row.setup,
         freeMonths: row.freeMonths,
+        intro: row.intro,
         note: row.note,
       }
     : undefined;
@@ -83,7 +84,10 @@ export async function termsByAgreement(companyId: string): Promise<Record<string
   return all;
 }
 
-/** What every company with a subscription pays, by company. Give states to count only those, such as the active ones. */
+/**
+ * What every company with a subscription pays, by company. Give states to count only those, such as the active
+ * ones; a client still in free introductory months is then left out, because they pay nothing yet and may never.
+ */
 export async function payingNow(states?: string[]): Promise<Record<string, Terms>> {
   const d = db();
   const rows = await d
@@ -91,7 +95,16 @@ export async function payingNow(states?: string[]): Promise<Record<string, Terms
     .from(companies)
     .leftJoin(agreements, and(eq(agreements.companyId, companies.id), eq(agreements.status, "signed")))
     .leftJoin(terms, eq(terms.agreementId, agreements.id))
-    .where(states ? inArray(companies.subscriptionStatus, states) : isNotNull(companies.subscriptionId))
+    .where(
+      states
+        ? and(
+            inArray(companies.subscriptionStatus, states),
+            // Free months bring nothing in yet, with a card saved or without.
+            isNull(companies.introEndsAt),
+            or(isNull(companies.firstChargeAt), lte(companies.firstChargeAt, Date.now())),
+          )
+        : isNotNull(companies.subscriptionId),
+    )
     .orderBy(desc(agreements.signedAt));
   const all: Record<string, Terms> = {};
   for (const row of rows) {

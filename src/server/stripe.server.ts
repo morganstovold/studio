@@ -3,7 +3,8 @@ import { Stripe } from "stripe";
 
 import { adAccounts, adLedger, companies, deals, invoices, quotes, tasks } from "../db/schema.ts";
 import { feeOf } from "../lib/ads.ts";
-import { PLANS, type Terms } from "../lib/plans.ts";
+import { day } from "../lib/format.ts";
+import { freeTime, isIntro, PLANS, type Terms } from "../lib/plans.ts";
 import { adYear, type BalanceEntry, costLines, stripeYear, worksheet } from "../lib/tax.ts";
 import * as ads from "./ads.server.ts";
 import { credential, has, isLive } from "./connections.server.ts";
@@ -75,6 +76,8 @@ export async function checkout(company: Company, agreed: Terms): Promise<string>
   const stripe = await client();
   const p = PLANS[plan];
   const back = `${APP_URL()}/portal/${company.portalToken}`;
+  // Free months that needed no card were used when the plan first started. Coming back, the plan is simply paid for.
+  const free = isIntro(agreed) ? 0 : agreed.freeMonths;
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     customer: await customer(stripe, company),
@@ -100,7 +103,7 @@ export async function checkout(company: Company, agreed: Terms): Promise<string>
     subscription_data: {
       metadata: { companyId: company.id, plan },
       // Stripe counts a free start in days.
-      ...(agreed.freeMonths > 0 ? { trial_period_days: agreed.freeMonths * 30 } : {}),
+      ...(free > 0 ? { trial_period_days: free * 30 } : {}),
     },
     metadata: { companyId: company.id, plan },
     success_url: `${back}?paid=1`,
@@ -108,6 +111,179 @@ export async function checkout(company: Company, agreed: Terms): Promise<string>
   });
   if (!session.url) throw new Problem("Stripe did not return a payment page. Try again.");
   return session.url;
+}
+
+/** Something Stripe keeps under a name of our choosing, made the first time it is asked for. */
+async function kept<T>(find: () => Promise<T>, make: () => Promise<T>): Promise<T> {
+  try {
+    return await find();
+  } catch (error) {
+    if (!missing(error)) throw error;
+    return await make();
+  }
+}
+
+/** Three weeks before the free months end is when to ask how it is going. */
+const CHECK_IN = 21 * 86_400_000;
+
+/**
+ * Starts a plan on an introductory offer. No card is asked for. Stripe bills each free month at the full price
+ * with a discount of the same amount, and the setup fee the same way on the first bill, so every invoice shows
+ * what the plan is worth and comes to nothing. The plan is set to end with the free months: it goes on only when
+ * the client chooses to continue, which is when a card is first asked for.
+ */
+export async function startIntro(company: Company, agreed: Terms): Promise<void> {
+  if (!isIntro(agreed)) throw new Problem("This price has no introductory offer.");
+  if (company.subscriptionId) throw new Problem("This plan has already started.");
+  const stripe = await client();
+  const who = await customer(stripe, company);
+  const p = PLANS[agreed.plan];
+  const months = agreed.freeMonths;
+  const plan = await kept(
+    () => stripe.products.retrieve(`studio-plan-${agreed.plan}`),
+    () => stripe.products.create({ id: `studio-plan-${agreed.plan}`, name: `${p.label} website plan` }),
+  );
+  const setup = await kept(
+    () => stripe.products.retrieve("studio-setup"),
+    () => stripe.products.create({ id: "studio-setup", name: "Website setup" }),
+  );
+  const coupon = await kept(
+    () => stripe.coupons.retrieve(`studio-intro-${months}`),
+    () =>
+      stripe.coupons.create({
+        id: `studio-intro-${months}`,
+        name: `Introductory offer, first ${freeTime(agreed)} free`,
+        percent_off: 100,
+        duration: "repeating",
+        duration_in_months: months,
+      }),
+  );
+  const metadata = { companyId: company.id, plan: agreed.plan, intro: "1" };
+  // A schedule, so that Stripe itself ends the plan on the exact day the last free month does.
+  const schedule = await stripe.subscriptionSchedules.create(
+    {
+      customer: who,
+      start_date: "now",
+      end_behavior: "cancel",
+      metadata,
+      phases: [
+        {
+          items: [
+            {
+              quantity: 1,
+              price_data: {
+                currency: "usd",
+                unit_amount: agreed.price,
+                recurring: { interval: "month" },
+                product: plan.id,
+              },
+            },
+          ],
+          ...(p.setup > 0
+            ? { add_invoice_items: [{ price_data: { currency: "usd", unit_amount: p.setup, product: setup.id } }] }
+            : {}),
+          discounts: [{ coupon: coupon.id }],
+          duration: { interval: "month", interval_count: months },
+          collection_method: "send_invoice",
+          invoice_settings: { days_until_due: 14 },
+          metadata,
+        },
+      ],
+    },
+    // Asking twice at once must not start two plans.
+    { idempotencyKey: `intro-${company.id}` },
+  );
+  const subscriptionId = idOf(schedule.subscription);
+  const endsAt = (schedule.phases[0]?.end_date ?? 0) * 1000;
+  if (!subscriptionId || !endsAt) throw new Problem("Stripe did not start the plan. Try again.");
+  await subscribed({ id: subscriptionId, metadata });
+  await db().update(companies).set({ introEndsAt: endsAt }).where(eq(companies.id, company.id));
+  await db()
+    .insert(tasks)
+    .values({
+      companyId: company.id,
+      title: `Check in with ${company.name}: their free months end on ${day(endsAt)}`,
+      dueAt: Math.max(Date.now(), endsAt - CHECK_IN),
+    });
+  // The first bill would otherwise wait an hour as a draft. It is the one that shows what they were given.
+  const first = idOf((await stripe.subscriptions.retrieve(subscriptionId)).latest_invoice);
+  if (first) {
+    const invoice = await stripe.invoices.retrieve(first);
+    await keep(invoice.status === "draft" ? await stripe.invoices.finalizeInvoice(first) : invoice, company);
+  }
+}
+
+/** Stripe's own page where a client on free months adds a card, which is how they choose to continue. */
+export async function continuePage(company: Company): Promise<string> {
+  if (!company.introEndsAt || !company.subscriptionId || !company.stripeCustomerId)
+    throw new Problem("There are no free months to continue from.");
+  const back = `${APP_URL()}/portal/${company.portalToken}?tab=billing`;
+  const session = await (
+    await client()
+  ).checkout.sessions.create({
+    mode: "setup",
+    currency: "usd",
+    customer: company.stripeCustomerId,
+    metadata: { companyId: company.id, continues: company.subscriptionId },
+    success_url: `${back}&continued={CHECKOUT_SESSION_ID}`,
+    cancel_url: back,
+  });
+  if (!session.url) throw new Problem("Stripe did not return a page. Try again.");
+  return session.url;
+}
+
+/**
+ * The client added a card to continue: the plan no longer ends with the free months, and is charged to that card
+ * from the first month that is not free. Safe to call twice, by the client's return and by Stripe's own message.
+ */
+export async function continued(company: Company, sessionId: string): Promise<void> {
+  if (!company.introEndsAt || !company.subscriptionId) return;
+  const stripe = await client();
+  const session = await stripe.checkout.sessions.retrieve(sessionId, { expand: ["setup_intent"] });
+  const intent = typeof session.setup_intent === "string" ? null : session.setup_intent;
+  const card = idOf(intent?.payment_method);
+  if (
+    session.mode !== "setup" ||
+    session.status !== "complete" ||
+    idOf(session.customer) !== company.stripeCustomerId ||
+    session.metadata?.continues !== company.subscriptionId ||
+    !card
+  )
+    return;
+  const plan = await stripe.subscriptions.retrieve(company.subscriptionId);
+  const schedule = idOf(plan.schedule);
+  // Released, the plan carries on as it is. The discount ends by itself with the last free month.
+  if (schedule) await stripe.subscriptionSchedules.release(schedule);
+  await stripe.subscriptions.update(plan.id, {
+    default_payment_method: card,
+    collection_method: "charge_automatically",
+    metadata: { intro: "0" },
+  });
+  await stripe.customers.update(company.stripeCustomerId!, { invoice_settings: { default_payment_method: card } });
+  const moved = await db()
+    .update(companies)
+    .set({ introEndsAt: null, firstChargeAt: company.introEndsAt, updatedAt: Date.now() })
+    .where(and(eq(companies.id, company.id), eq(companies.introEndsAt, company.introEndsAt)))
+    .returning({ id: companies.id });
+  if (moved.length === 0) return;
+  await log(
+    company.id,
+    "paid",
+    "Chose to continue after the free months",
+    `First charge on ${day(company.introEndsAt)}`,
+  );
+  await settleTasks(company.id, `Check in with ${company.name}: their free months end`);
+}
+
+/** Ends the free months now, at the client's word or yours. Nothing is owed, and Stripe sends nothing more. */
+export async function endIntro(company: Company): Promise<void> {
+  if (!company.introEndsAt || !company.subscriptionId) throw new Problem("There are no free months to end.");
+  const stripe = await client();
+  const plan = await stripe.subscriptions.retrieve(company.subscriptionId);
+  const schedule = idOf(plan.schedule);
+  if (schedule) await stripe.subscriptionSchedules.cancel(schedule, { invoice_now: false, prorate: false });
+  else if (plan.status !== "canceled") await stripe.subscriptions.cancel(plan.id, { prorate: false });
+  await subscribed({ id: plan.id, metadata: plan.metadata });
 }
 
 /** What marks a subscription, and every invoice it makes, as a client's advertising and not their website plan. */
@@ -330,6 +506,13 @@ export async function handle(event: Stripe.Event): Promise<void> {
     await subscribed(event.data.object);
     return;
   }
+  if (event.type === "checkout.session.completed") {
+    const { companyId, continues } = event.data.object.metadata ?? {};
+    if (!companyId || !continues) return;
+    const [company] = await db().select().from(companies).where(eq(companies.id, companyId));
+    if (company) await continued(company, event.data.object.id);
+    return;
+  }
   if (event.type === "charge.refunded" || event.type === "charge.dispute.created") {
     await takenBack(event);
     return;
@@ -371,6 +554,7 @@ async function subscribed(sent: Pick<Stripe.Subscription, "id" | "metadata">): P
     const [before] = await d.select().from(companies).where(eq(companies.id, companyId));
     if (!before || (before.subscriptionId && before.subscriptionId !== now.id && now.status !== "active")) return;
     const active = now.status === "active" || now.status === "trialing";
+    const intro = marks.intro === "1";
     // Two messages about the same change can arrive together, so only the one that changes something goes on.
     const moved = await d
       .update(companies)
@@ -379,6 +563,8 @@ async function subscribed(sent: Pick<Stripe.Subscription, "id" | "metadata">): P
         subscriptionStatus: now.status,
         ...(plan ? { plan } : {}),
         ...(active ? { status: "client" } : now.status === "canceled" ? { status: "past" } : {}),
+        // The free months are over the moment the plan is: ended, or carried on with a card.
+        ...(active && intro ? {} : { introEndsAt: null }),
         updatedAt: Date.now(),
       })
       .where(
@@ -405,11 +591,13 @@ async function subscribed(sent: Pick<Stripe.Subscription, "id" | "metadata">): P
         .update(companies)
         .set({ outreach: "replied", nextTouchAt: null })
         .where(and(eq(companies.id, companyId), inArray(companies.outreach, ["queued", "contacted"])));
-      await log(companyId, "paid", "Subscription started", plan, "Stripe");
+      await log(companyId, "paid", intro ? "Free introductory months started" : "Subscription started", plan, "Stripe");
       await settleTasks(companyId, "Talk plan and price with ", `${before.name} signed.`);
       await d.insert(tasks).values({
         companyId,
-        title: `${before.name} is paying. Finish their site and put it on their domain`,
+        title: intro
+          ? `${before.name} has started their free months. Finish their site and put it on their domain`
+          : `${before.name} is paying. Finish their site and put it on their domain`,
         dueAt: Date.now(),
       });
     } else if (before.subscriptionStatus !== now.status) {
@@ -422,6 +610,26 @@ async function subscribed(sent: Pick<Stripe.Subscription, "id" | "metadata">): P
         });
     }
   }
+}
+
+/** Keeps an invoice as Stripe has it now, and gives back how it was kept before. */
+async function keep(now: Stripe.Invoice, company: Company) {
+  const d = db();
+  const values = {
+    companyId: company.id,
+    number: now.number,
+    status: now.status ?? "draft",
+    cents: now.total,
+    fullCents: now.subtotal,
+    url: now.hosted_invoice_url ?? null,
+    createdAt: now.created * 1000,
+  };
+  const [before] = await d.select().from(invoices).where(eq(invoices.id, now.id!));
+  await d
+    .insert(invoices)
+    .values({ id: now.id!, ...values })
+    .onConflictDoUpdate({ target: invoices.id, set: values });
+  return before;
 }
 
 async function invoiced(event: Stripe.Event): Promise<void> {
@@ -440,19 +648,7 @@ async function invoiced(event: Stripe.Event): Promise<void> {
       ? await d.select().from(companies).where(eq(companies.stripeCustomerId, customerId))
       : [];
     if (!company) return;
-    const values = {
-      companyId: company.id,
-      number: now.number,
-      status: now.status ?? "draft",
-      cents: now.total,
-      url: now.hosted_invoice_url ?? null,
-      createdAt: now.created * 1000,
-    };
-    const [before] = await d.select().from(invoices).where(eq(invoices.id, sent.id));
-    await d
-      .insert(invoices)
-      .values({ id: sent.id, ...values })
-      .onConflictDoUpdate({ target: invoices.id, set: values });
+    const before = await keep(now, company);
     if (event.type === "invoice.payment_failed" || now.status === "paid")
       await adsInvoice(now, event.type === "invoice.payment_failed");
     if (event.type === "invoice.payment_failed") {
@@ -463,7 +659,8 @@ async function invoiced(event: Stripe.Event): Promise<void> {
         dueAt: Date.now(),
       });
     } else if (now.status === "paid" && before?.status !== "paid") {
-      await log(company.id, "paid", "Invoice paid", now.number, "Stripe");
+      // A bill for a free month is settled the moment it is made. Nobody paid anything.
+      if (now.total > 0) await log(company.id, "paid", "Invoice paid", now.number, "Stripe");
       await d.update(quotes).set({ status: "paid" }).where(eq(quotes.stripeInvoiceId, sent.id));
     }
   }

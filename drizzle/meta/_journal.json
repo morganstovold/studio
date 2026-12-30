@@ -169,6 +169,20 @@
       "when": 1798355335854,
       "tag": "0023_nosy_solo",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1798532984858,
+      "tag": "0024_concerned_cardiac",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1798533391420,
+      "tag": "0025_ambiguous_molly_hayes",
+      "breakpoints": true
     }
   ]
 }

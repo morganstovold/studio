@@ -1,15 +1,16 @@
 import { describe, expect, test } from "bun:test";
 
-import { agreementLines, fillAgreement, pricesTyped, STARTER, valuesFor } from "./agreement.ts";
-import { contactsIn, datedness, judge, pagesWorthReading, readingText, sizeOf } from "./audit.ts";
+import { agreementLines, fillAgreement, introTyped, pricesTyped, STARTER, valuesFor } from "./agreement.ts";
+import { contactsIn, datedness, doubtOf, judge, pagesWorthReading, readingText, sizeOf } from "./audit.ts";
 import { titleCase } from "./format.ts";
-import { dashUrl, inward, outward, siteOf } from "./hosts.ts";
+import { dashUrl, inward, outward, sharedDomain, siteOf } from "./hosts.ts";
 import { intakeNote, pictureType, readIntake, webAddress } from "./intake.ts";
 import { csvLine, irsReader } from "./irs.ts";
+import { fromStudioBrowser } from "./opens.ts";
 import { asksToStop, footer, mailTemplates, nextStep, plainDraft, slugOf } from "./outreach.ts";
 import { photoCandidates, picturesOf, widthOf } from "./photos.ts";
 import { BUSINESS, categoryFor, type Place, plainName, sift } from "./places.ts";
-import { dueToday, eachMonth, savedEachMonth, slugFrom, slugProblem, standard, termsOf } from "./plans.ts";
+import { dueToday, eachMonth, isIntro, savedEachMonth, slugFrom, slugProblem, standard, termsOf } from "./plans.ts";
 import { canDecline, ROAD, stageOf, stepsDone } from "./portal.ts";
 import { assess, isQuiet, type Scorable, score } from "./score.ts";
 import { hostingNow, registeredIn, registryUrl, signalsOf } from "./signals.ts";
@@ -91,6 +92,48 @@ describe("age and size of a website", () => {
     expect(signs.join(" ")).toContain("2009");
   });
   test("a recent site does not", () => expect(datedness(good, now)).toEqual({ points: 0, signs: [] }));
+  test("a page that belongs to someone else is doubted, and a shorter trading name is not", () => {
+    const at = (url: string, html: string) => ({ url, status: 200, ms: 100, html });
+    const title = at(
+      "https://ortconline.com/",
+      "<title>Old Republic Title</title><p>Escrow and title, Concord, CA 94520</p>",
+    );
+    expect(doubtOf(title, { name: "Tancinco Law", city: "Vallejo", state: "CA" })).toContain(
+      "never mentions Tancinco Law",
+    );
+    // The name in the address, a caption or a possessive is enough.
+    expect(
+      doubtOf(at("https://www.tancincolaw.com/", "<p>Immigration lawyers</p>"), { name: "Tancinco Law" }),
+    ).toBeUndefined();
+    const floors = at("https://x.com/", '<img alt="Fleurys showroom"><p>Flooring in Concord</p>');
+    expect(doubtOf(floors, { name: "Fleury's Floor Covering", city: "Concord", state: "CA" })).toBeUndefined();
+    // A name made only of everyday words cannot be checked this way.
+    expect(doubtOf(title, { name: "Bay Area Law Group", city: "Vallejo", state: "CA" })).toBeUndefined();
+    // The same name in another state.
+    const far = at("https://wall2wall.example/", "<p>Wall 2 Wall Painting, 12 Main St, Madison, WI 53703</p>");
+    const painter = { name: "Wall 2 Wall Painting", city: "Vacaville", state: "CA" };
+    expect(doubtOf(far, painter)).toContain("address in WI");
+    expect(doubtOf(at(far.url, `${far.html}<p>Also serving Vacaville</p>`), painter)).toBeUndefined();
+    expect(judge(far, "business", now, painter).doubt).toContain("address in WI");
+    expect(judge(far, "business", now).doubt).toBeUndefined();
+  });
+  test("a looked-after site is not called dated for what it has left over", () => {
+    const head = '<meta name="viewport" content="width=device-width">';
+    const year = now.getFullYear();
+    // A footer whose year is written by script reads as this year, not as the year the firm began.
+    const written = `${head}<p>Copyright &copy; 2000 - <script type="text/x">document.write(new Date().getFullYear())</script> Smith LLP</p>`;
+    expect(datedness(written, now)).toEqual({ points: 0, signs: [] });
+    expect(datedness(`${head}<p>Copyright &copy; 2000 Smith LLP</p>`, now).signs).toEqual([
+      "The footer still says 2000",
+    ]);
+    // An analytics tag nobody removed, a form built from tables, a site builder's font tags.
+    const tables = '<table width="100%"><tr><td width="50%">Name</td></tr></table>'.repeat(4);
+    const fonts = '<font class="small">Hours</font>'.repeat(5);
+    const left = `<script>ga('create', 'UA-54566474-1');</script>${tables}${fonts}<p>© ${year} Floors Inc</p>`;
+    expect(datedness(head + left, now).points).toBe(3);
+    // The same markup with no phone layout is the real thing.
+    expect(datedness(left, now).points).toBe(10);
+  });
   test("staff, a team and a long history mean established", () => expect(sizeOf(OLD, {}, now).is).toBe("established"));
   test("nothing to go on means tiny, and chains are large", () => {
     expect(sizeOf("<p>Cuts by Ann</p>", { solo: true }, now).is).toBe("tiny");
@@ -474,6 +517,33 @@ test("a price agreed with one client fills the agreement and adds up", () => {
   expect(text).toContain("The first term is three months. After that the agreement continues month to month.");
 });
 
+test("an introductory offer adds its own paragraph, and no other agreement carries a trace of it", () => {
+  const offer = { ...standard("managed"), setup: 0, freeMonths: 3, intro: true };
+  expect(isIntro(offer)).toBe(true);
+  expect(isIntro({ ...offer, freeMonths: 0 })).toBe(false);
+  expect(termsOf(offer)).toBe(
+    "Managed, $149 a month, with the first 3 months free, no setup fee, introductory offer with no card",
+  );
+  expect(dueToday(offer)).toBe(0);
+  const { text, missing, unknown } = fillAgreement(STARTER.body, valuesFor(PARTY, offer));
+  expect([missing, unknown]).toEqual([[], []]);
+  expect(text).toContain("Setup is $0, the usual $250 being waived, paid once.");
+  expect(text).toContain(
+    "If any apply, the Client pays them.\nIntroductory offer. The first 3 months of the plan are free, and the usual setup fee of $250 is waived. The Client gives no payment details for this time",
+  );
+  expect(text).toContain("may end this agreement at any time, without notice and without owing anything");
+  expect(text).toContain("only if the Client chooses to continue by adding a payment method");
+  expect(text).toContain("applies from then.\nThe first term is three months.");
+
+  const plain = fillAgreement(STARTER.body, valuesFor(PARTY, standard("managed")));
+  expect(plain.missing).toEqual([]);
+  expect(plain.text).not.toContain("Introductory");
+  // The empty field takes its line with it.
+  expect(plain.text).toContain("If any apply, the Client pays them.\nThe first term is three months.");
+  expect(introTyped(STARTER.body)).toBe(false);
+  expect(introTyped("Setup is {{setup price}}. The plan is {{plan price}}.")).toBe(true);
+});
+
 test("a year paid at once costs ten months", () => {
   const year = standard("essential", true);
   expect(termsOf(year)).toBe("Essential, $790 a year, $250 setup");
@@ -705,4 +775,13 @@ describe("one app on two addresses", () => {
     expect(app.intake.wants).toBe("Looking for: An app or tool\n\nA booking tool.");
     expect(web.intake.wants).toBe("A booking tool.");
   });
+});
+
+test("a browser that has been in Studio is marked on both addresses, and its looks are told apart", () => {
+  expect(sharedDomain("https://studio.morgannstovold.com", "https://morgannstovold.com")).toBe("morgannstovold.com");
+  expect(sharedDomain("http://localhost:1440", "http://site.localhost:1440")).toBeUndefined();
+  expect(sharedDomain("https://studio.example.com", "https://other.org")).toBeUndefined();
+  expect(fromStudioBrowser(new Headers({ cookie: "a=b; studio_browser=1; c=d" }))).toBe(true);
+  expect(fromStudioBrowser(new Headers({ cookie: "not_studio_browser=1" }))).toBe(false);
+  expect(fromStudioBrowser(new Headers())).toBe(false);
 });

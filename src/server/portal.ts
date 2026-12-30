@@ -6,7 +6,7 @@ import { z } from "zod";
 import * as t from "../db/schema.ts";
 import { adTermsText, stepProblem } from "../lib/ads.ts";
 import { DAY } from "../lib/format.ts";
-import type { Terms } from "../lib/plans.ts";
+import { isIntro, type Terms } from "../lib/plans.ts";
 import { isWant, stageOf, WANTS } from "../lib/portal.ts";
 import * as ads from "./ads.server.ts";
 import { contentSite } from "./content.server.ts";
@@ -14,10 +14,22 @@ import { db, firstDeal, log, opened, Problem, profile, readSetting, settleTasks,
 import * as deals from "./deals.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { visitor } from "./guard.ts";
-import { actor, companyByToken, firstOwner, locked, SIGN_IN } from "./members.server.ts";
+import { actor, companyByToken, firstOwner, locked, SIGN_IN, staySignedIn } from "./members.server.ts";
 import { clientAlbums } from "./shoots.server.ts";
 import { domainState, incidentHistory, visitors } from "./sites.server.ts";
-import { adsCheckout, billingPage, checkout, confirm, confirmAds, invoiceQuote, stripeReady } from "./stripe.server.ts";
+import {
+  adsCheckout,
+  billingPage,
+  checkout,
+  confirm,
+  confirmAds,
+  continued,
+  continuePage,
+  endIntro,
+  invoiceQuote,
+  startIntro,
+  stripeReady,
+} from "./stripe.server.ts";
 import { madeOffer, signedTerms, termsByAgreement } from "./terms.server.ts";
 
 /**
@@ -79,6 +91,7 @@ export const getPortal = createServerFn({ method: "GET" })
           number: t.invoices.number,
           status: t.invoices.status,
           cents: t.invoices.cents,
+          fullCents: t.invoices.fullCents,
           url: t.invoices.url,
           createdAt: t.invoices.createdAt,
         })
@@ -207,6 +220,9 @@ export const getPortal = createServerFn({ method: "GET" })
       ).map(({ id, cause, severity, startedAt, endedAt }) => ({ id, cause, severity, startedAt, endedAt })),
       /** Stripe holds a customer for them, so its own billing page can be opened. */
       canManageBilling: !!c.stripeCustomerId,
+      /** When their free months end, while they have not yet chosen to continue. */
+      introEndsAt: paying ? c.introEndsAt : null,
+      firstChargeAt: paying && c.firstChargeAt && c.firstChargeAt > Date.now() ? c.firstChargeAt : null,
       /** Their advertising, once you have started setting it up. Owners only: it is an agreement and a payment. */
       ads: editor ? null : await adsForClient(c, me.studio),
       /** A payment that did not go through, or a plan that has ended. Nothing when all is well. */
@@ -226,6 +242,7 @@ const forClient = (terms: Terms): Terms => ({
   yearly: terms.yearly,
   setup: terms.setup,
   freeMonths: terms.freeMonths,
+  intro: terms.intro,
 });
 
 /** The last time this company said its design looks good. */
@@ -336,7 +353,36 @@ export const payPlan = createServerFn({ method: "POST" })
     const c = await accountOf(data.token);
     const agreed = await signedTerms(c.id);
     if (!agreed) throw new Problem("Please sign the agreement first.");
+    // An introductory offer starts without a card, so there is no payment page to visit. It is given once.
+    if (isIntro(agreed) && !c.subscriptionId) {
+      await startIntro(c, agreed);
+      await staySignedIn(c.id);
+      return { url: null };
+    }
     return { url: await checkout(c, agreed) };
+  });
+
+/** Stripe's page for adding a card, which is how a client on free months chooses to continue. */
+export const continuePlan = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token }))
+  .handler(async ({ data }) => ({ url: await continuePage(await accountOf(data.token)) }));
+
+/** They are back from adding a card: carry the plan on now instead of waiting for Stripe to say so. */
+export const confirmContinue = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token, session: z.string().max(200) }))
+  .handler(async ({ data }) => {
+    await continued(await companyOf(data.token), data.session);
+  });
+
+export const endFreeMonths = createServerFn({ method: "POST" })
+  .middleware([visitor])
+  .validator(z.object({ token }))
+  .handler(async ({ data }) => {
+    const c = await accountOf(data.token);
+    await endIntro(c);
+    await log(c.id, "billing", "Ended their free months from the client page");
   });
 
 export const acceptQuote = createServerFn({ method: "POST" })

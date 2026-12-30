@@ -1,5 +1,5 @@
 import { day, money } from "./format.ts";
-import { eachMonth, type PlanKey, PLANS, priceOf, standard, type Terms } from "./plans.ts";
+import { eachMonth, freeTime, isIntro, type PlanKey, PLANS, priceOf, standard, type Terms } from "./plans.ts";
 
 /** Fields that fill themselves in. A template writes them as {{client}}. */
 export const FIELDS = {
@@ -17,11 +17,21 @@ export const FIELDS = {
   "plan price": "Plan price, and how often",
   "first term": "First term",
   renews: "How it renews",
+  "introductory offer": "Introductory offer, when there is one",
   date: "Today's date",
   version: "Version",
 } as const;
 export type FieldName = keyof typeof FIELDS;
 export type Values = Readonly<Record<FieldName, string>>;
+/** Fields that may be empty. An empty one leaves nothing behind, not even its line. */
+const OPTIONAL: ReadonlySet<FieldName> = new Set(["introductory offer"]);
+
+/**
+ * The paragraph an introductory offer adds to section 2. It is the only place that says the free months need no
+ * card and can be left at any time, so an agreement for such an offer must carry it.
+ */
+const introOffer = (t: Terms) =>
+  `Introductory offer. The first ${freeTime(t)} of the plan are free, and the usual setup fee of ${money(PLANS[t.plan].setup)} is waived. The Client gives no payment details for this time, and the Studio begins building once this agreement is signed. For each free month the Studio sends an invoice that shows the plan price and a discount of the same amount, so nothing is owed. During the free time the Client may end this agreement at any time, without notice and without owing anything, by telling the Studio in writing or by ending the free time on its private page. The plan continues afterwards only if the Client chooses to continue by adding a payment method on its private page. If the Client does not, this agreement ends when the free time ends, the Studio may take the website down, and nothing is owed. If the Client continues, the plan price is charged from the end of the free time, the first term starts on the day of that first payment, and the rest of this section applies from then.`;
 
 export interface Party {
   readonly studio: string;
@@ -47,11 +57,12 @@ export function valuesFor(p: Party, agreed: Terms | PlanKey, now = Date.now()): 
     plan: plan.label,
     "plan includes": plan.includes,
     pages: String(plan.pages),
-    "setup price": money(t.setup),
+    "setup price": isIntro(t) ? `${money(0)}, the usual ${money(plan.setup)} being waived` : money(t.setup),
     "monthly price": money(eachMonth(t)),
     "plan price": priceOf(t),
     "first term": t.yearly ? "one year" : "three months",
     renews: t.yearly ? "year to year" : "month to month",
+    "introductory offer": isIntro(t) ? introOffer(t) : "",
     date: day(now),
     version: p.version,
   };
@@ -68,12 +79,20 @@ export interface Piece {
 
 /** The agreement cut into plain text and fields, so a preview can show which parts filled themselves in. */
 export function agreementPieces(template: string, values: Values): Piece[] {
-  return template.split(/(\{\{[^{}]*\}\})/).flatMap((text): Piece[] => {
+  // Set when an optional field came out empty: the line break after it goes too.
+  let dropped = false;
+  return template.split(/(\{\{[^{}]*\}\})/).flatMap((part): Piece[] => {
+    const text = dropped ? part.replace(/^\n/, "") : part;
+    dropped = false;
     const raw = /^\{\{\s*([^{}]*?)\s*\}\}$/.exec(text)?.[1];
     if (raw === undefined) return text ? [{ text }] : [];
     const name = raw.toLowerCase().replace(/[\s_]+/g, " ");
     if (!isField(name)) return [{ text, field: "unknown", name: raw }];
     const value = values[name].trim();
+    if (!value && OPTIONAL.has(name)) {
+      dropped = true;
+      return [];
+    }
     return [value ? { text: value, field: "filled", name } : { text: `[${FIELDS[name]}]`, field: "missing", name }];
   });
 }
@@ -87,6 +106,9 @@ export function fillAgreement(template: string, values: Values) {
 /** True when the prices Stripe will charge are no longer written by the template. */
 export const pricesTyped = (template: string) =>
   !/\{\{\s*setup[\s_]+price\s*\}\}/i.test(template) || !/\{\{\s*(monthly|plan)[\s_]+price\s*\}\}/i.test(template);
+
+/** True when the template has a place for the introductory offer's own paragraph. */
+export const introTyped = (template: string) => !/\{\{\s*introductory[\s_]+offer\s*\}\}/i.test(template);
 
 /** The agreement by line, marking the sections a signer must not miss so the page can set them in bold. */
 export function agreementLines(body: string): { text: string; strong: boolean }[] {
@@ -108,7 +130,7 @@ export interface Template {
  * The wording every agreement starts from. Edits made in the app are saved on top of this and raise the version.
  */
 export const STARTER: Template = {
-  version: "2026-12 draft 9",
+  version: "2026-12 draft 10",
   savedAt: null,
   body: `WEBSITE SERVICE AGREEMENT
 
@@ -124,6 +146,7 @@ The Studio needs the Client’s content and answers to do this. If the Client do
 
 2. Price and payment
 Setup is {{setup price}}, paid once. The setup fee pays for design and build work, and it is not refunded once that work has begun. The plan is {{plan price}}, charged automatically in advance through Stripe. Prices do not include sales tax or similar taxes. If any apply, the Client pays them.
+{{introductory offer}}
 The first term is {{first term}}. After that the agreement continues {{renews}}. The first term starts on the day of the first plan payment. The setup price is discounted in exchange for the Client’s commitment to the first term. So if the Client ends the agreement or stops paying during the first term, the remaining payments for that term are still owed. They are not owed if the Client ends the agreement under section 15 because the Studio broke it and did not fix the problem, or if the Studio ends it without cause. If the Client closes its business, the Studio will not charge the remaining payments.
 After the first term, the Studio may change the plan price by giving 30 days’ written notice. The new price starts with the first paid period that begins after those 30 days. If the Client gives notice to end the agreement before the new price starts, it never pays the new price.
 If a payment is more than 15 days late, the Studio may pause changes. If it is more than 30 days late, the Studio may pause the website after giving 7 days’ written notice. The Studio keeps a paused website and its content for 60 days. After that it may delete them, and it will warn the Client before deleting. The Client covers bank and card fees from a payment it reverses, and the Studio’s reasonable costs of collecting what is owed.
