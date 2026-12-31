@@ -190,6 +190,20 @@
       "when": 1798673339602,
       "tag": "0026_perfect_nomad",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1798694739236,
+      "tag": "0027_majestic_power_pack",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1798695074363,
+      "tag": "0028_exotic_lenny_balinger",
+      "breakpoints": true
     }
   ]
 }

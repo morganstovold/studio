@@ -22,6 +22,7 @@ import {
 import { guideFor, SITES_TARGET } from "../lib/portal.ts";
 import { PAGE_PATH } from "../lib/slugs.ts";
 import { db, log, Problem, settleTasks } from "./core.server.ts";
+import { tellJarvis } from "./jarvis.server.ts";
 
 const text = (body: string, status: number) => new Response(body, { status });
 const key = () => (env as { SITES_KEY?: string }).SITES_KEY ?? "";
@@ -165,8 +166,15 @@ export async function siteDeployed(slug: string, request: Request): Promise<Resp
         ...(progress.state === "failed" ? { endedAt: Date.now() } : {}),
       })
       .where(eq(siteDeploys.id, row.id));
-    if (progress.state === "failed")
+    if (progress.state === "failed") {
       await log(site.companyId, "site", `Deploy failed: ${site.name}`, progress.run ?? null, "Site builder");
+      await tellJarvis({
+        title: `Deploy failed: ${site.name}`,
+        detail: `The ${progress.stage === "live" ? "deploy to their own domain" : "preview deploy"} did not finish. Site ${site.id}, deploy ${row.id}, in sites_deploy_log.`,
+        // A preview that fails leaves the old preview up. Their own domain failing is what cannot wait.
+        urgent: progress.stage === "live",
+      });
+    }
     return text("ok", 200);
   }
 
@@ -509,7 +517,7 @@ export async function startDeploy(
   siteId: string,
   stage: "preview" | "live",
   action: "deploy" | "remove" = "deploy",
-): Promise<{ runs: string }> {
+): Promise<{ runs: string; id?: string }> {
   const { SITES_GITHUB_TOKEN: token, SITES_REPO: repo } = env as { SITES_GITHUB_TOKEN?: string; SITES_REPO?: string };
   if (!token || !repo)
     throw new Problem("Studio has no GitHub token here. It is captured when Studio is deployed to production.");
@@ -557,9 +565,13 @@ export async function startDeploy(
             : `GitHub answered ${res.status}. Try again in a minute.`,
     );
   }
-  if (action === "deploy")
-    await db().insert(siteDeploys).values({ siteId: site.id, stage, status: "queued", by: "studio" });
-  return { runs: `https://github.com/${repo}/actions/workflows/deploy.yml` };
+  const runs = `https://github.com/${repo}/actions/workflows/deploy.yml`;
+  if (action !== "deploy") return { runs };
+  const [made] = await db()
+    .insert(siteDeploys)
+    .values({ siteId: site.id, stage, status: "queued", by: "studio" })
+    .returning({ id: siteDeploys.id });
+  return { runs, id: made?.id };
 }
 
 const github = async (path: string, accept = "application/vnd.github+json") => {

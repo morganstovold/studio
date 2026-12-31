@@ -157,39 +157,44 @@ export interface SiteDeploy {
   at: number;
 }
 
-export const sites = sqliteTable("sites", {
-  id: id(),
-  workspaceId: workspace(),
-  name: text().notNull(),
-  companyId: text().references(() => companies.id, { onDelete: "cascade" }),
-  status: text().notNull().default("planning"),
-  /** The name in <slug>.morgannstovold.com. */
-  slug: text().unique(),
-  domain: text(),
-  repo: text(),
-  /** While on, no automated job may touch the site. */
-  byHand: integer({ mode: "boolean" }).notNull().default(false),
-  brief: text(),
-  notifyEmail: text(),
-  submissionKey: text()
-    .notNull()
-    .unique()
-    .$defaultFn(() => crypto.randomUUID().replaceAll("-", "")),
-  /** The last deploy to each address, as the site builder reported it. Only its deploy job writes these. */
-  previewDeploy: text({ mode: "json" }).$type<SiteDeploy>(),
-  liveDeploy: text({ mode: "json" }).$type<SiteDeploy>(),
-  /** The last look at the site's own domain, kept so pages show it at once and a schedule can watch it. */
-  health: text({ mode: "json" }).$type<SiteHealth>(),
-  /** When a live site stopped answering, until it answers again. */
-  downSince: integer(),
-  /**
-   * The blog, gallery, events and sponsors this site has, and the page each lives at, as its last deploy reported
-   * them. Empty for a site that has none. The client page offers the editor only for what is here.
-   */
-  content: text({ mode: "json" }).$type<SiteContent>(),
-  createdAt: created(),
-  updatedAt: created(),
-});
+export const sites = sqliteTable(
+  "sites",
+  {
+    id: id(),
+    workspaceId: workspace(),
+    name: text().notNull(),
+    companyId: text().references(() => companies.id, { onDelete: "cascade" }),
+    status: text().notNull().default("planning"),
+    /** The name in <slug>.morgannstovold.com. */
+    slug: text().unique(),
+    domain: text(),
+    repo: text(),
+    /** While on, no automated job may touch the site. */
+    byHand: integer({ mode: "boolean" }).notNull().default(false),
+    brief: text(),
+    notifyEmail: text(),
+    submissionKey: text()
+      .notNull()
+      .unique()
+      .$defaultFn(() => crypto.randomUUID().replaceAll("-", "")),
+    /** The last deploy to each address, as the site builder reported it. Only its deploy job writes these. */
+    previewDeploy: text({ mode: "json" }).$type<SiteDeploy>(),
+    liveDeploy: text({ mode: "json" }).$type<SiteDeploy>(),
+    /** The last look at the site's own domain, kept so pages show it at once and a schedule can watch it. */
+    health: text({ mode: "json" }).$type<SiteHealth>(),
+    /** When a live site stopped answering, until it answers again. */
+    downSince: integer(),
+    /**
+     * The blog, gallery, events and sponsors this site has, and the page each lives at, as its last deploy reported
+     * them. Empty for a site that has none. The client page offers the editor only for what is here.
+     */
+    content: text({ mode: "json" }).$type<SiteContent>(),
+    createdAt: created(),
+    updatedAt: created(),
+  },
+  // A company's sites, oldest first: asked on its page and whenever a site is made for it.
+  (t) => [index("sites_company").on(t.companyId, t.createdAt)],
+);
 
 export const changeRequests = sqliteTable("change_requests", {
   id: id(),
@@ -558,6 +563,9 @@ export const prospects = sqliteTable(
     // The leads a company came from, looked up on its page and when companies are listed.
     index("prospects_company").on(t.companyId),
     index("prospects_city").on(t.city),
+    // A search of one city's leads, counted and listed best first, without reading every lead that is still new:
+    // the lead finder's own list and the assistant's searches both ask this, the assistant many at a time.
+    index("prospects_place").on(t.status, t.city, t.fit, t.score),
     index("prospects_revenue").on(t.revenue),
   ],
 );

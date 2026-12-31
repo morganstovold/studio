@@ -7,6 +7,7 @@ import { credential } from "./connections.server.ts";
 import { DASH_URL, db, found, Problem, profile } from "./core.server.ts";
 import * as gmail from "./gmail.server.ts";
 import { sameOrigin } from "./guard.ts";
+import { tellJarvis } from "./jarvis.server.ts";
 
 const say = (message: string, status: number) => Response.json({ message }, { status });
 
@@ -111,6 +112,13 @@ export async function takeIntake(request: Request, ctx: ExecutionContext): Promi
         body: `${intakeNote(intake, photos.length)}\n\n${DASH_URL("/intake")}`,
       });
     })().catch((error: unknown) => console.error("intake notice", error)),
+  );
+  ctx.waitUntil(
+    tellJarvis({
+      title: `New enquiry: ${intake.business}`,
+      detail: `${intake.contact} wrote through the front page${intake.city ? ` from ${intake.city}` : ""}${photos.length ? `, with ${photos.length} photo${photos.length === 1 ? "" : "s"}` : ""}. Enquiry ${id}, in intake_list.`,
+      urgent: true,
+    }),
   );
   return say("ok", 200);
 }

@@ -51,7 +51,15 @@ Open Settings → Connections and press Connect. Each one lists its steps. Keys 
 
 Studio makes no AI calls. If you run an assistant of your own, it can read Studio and make a few small changes at `/mcp` on the studio address, which speaks the Model Context Protocol over HTTP. Set `JARVIS_KEY` in `.env` to a long random secret and give the assistant the same one, sent as `Authorization: Bearer <key>`. With no key set, `/mcp` answers "not found".
 
-It can read tasks, companies, leads, deals, email, sites, change requests, shoots, enquiries and money. It can add and change tasks, add a note to a company or a change request, move a deal, and leave a draft reply in a conversation for you to read and send. One of its tools does something a client sees: setting a change request to received, in progress or done, which shows on their page at once. That tool is marked as one that cannot be undone, so an assistant that honours the mark asks you first. It cannot send email, move money, delete anything, or see the keys under Settings or the address of a client's page. The tools are in `src/server/mcp-tools.server.ts`.
+It can read tasks, companies, leads, deals, email, sites, deploys, change requests, shoots, enquiries, the outreach queue and money. Every list is read a page at a time (`limit` and `cursor`, answered with `total` and `next_cursor`) and gives a short line for each record; the tool ending in `_get` has the whole of one.
+
+It can also make changes that only you see: add and change tasks, add a note to a company or a change request, move a deal, leave a draft reply in a conversation, search a city for businesses, check a lead's website again, start or pause a grading run, set a lead aside, turn a lead or an enquiry into a company, queue a company for outreach or set it aside, write the outreach email for you to read, and make a site's record.
+
+Two tools do something people outside see, and are marked as ones that cannot be undone, so an assistant that honours the mark asks you first: setting a change request to received, in progress or done, which shows on the client's page at once, and starting a deploy, which replaces what a site's address serves. It cannot send email, move money, change a client's plan, delete anything, or see the keys under Settings or the address of a client's page. Queueing a company for outreach sends nothing: you press Send.
+
+A call that fails says why in one sentence and marks what kind of failure it was: wrong input, something Studio will not do, busy (try again), or a fault. A read the database was too busy for is asked again a few times before it gives up. The tools are in `src/server/mcp-tools.server.ts`.
+
+Studio can also tell the assistant when something happens, without being asked: a new enquiry, a reply from a company, a failed deploy, and leads that grade as strong ones. Set `JARVIS_URL` to the assistant's address and `EVENTS_KEY` to the secret it expects; Studio then sends a short note to `<JARVIS_URL>/events`. Only a new enquiry and a failed deploy to a client's own domain are marked urgent. The note names who and what, never what they wrote. Leave either setting empty and nothing is told.
 
 ## Agreements
 

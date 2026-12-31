@@ -13,6 +13,7 @@ import { registeredIn, registryUrl, signalsOf } from "../lib/signals.ts";
 import { townNamed } from "../lib/towns.ts";
 import { db, found, log, Problem, profile, readSetting, sitePreview, writeSetting } from "./core.server.ts";
 import { isSuppressed, send } from "./gmail.server.ts";
+import { tellJarvis } from "./jarvis.server.ts";
 import { townsOf } from "./places.server.ts";
 
 type Prospect = typeof prospects.$inferSelect;
@@ -272,8 +273,11 @@ async function photosOn(page: Page): Promise<Pictures> {
   return { large: known.large + widths.filter((width) => (width ?? 0) >= LARGE).length, seen: known.seen };
 }
 
-/** Opens a lead's website and grades it. */
-export async function audit(id: string): Promise<void> {
+/**
+ * Opens a lead's website and grades it. `thorough` also counts its large photos and looks up its address's age
+ * whatever the score, which otherwise is only done for a lead that could end up worth writing to.
+ */
+export async function audit(id: string, thorough = false): Promise<void> {
   const p = await getProspect(id);
   if (!p.website) throw new Problem("Add a website address first, or mark that there is none.");
   const keep = (values: Partial<Prospect>) =>
@@ -301,7 +305,7 @@ export async function audit(id: string): Promise<void> {
     const signals = signalsOf(page);
     graded = { ...graded, signals };
     // The two lookups cost a request each, so only for a lead that could end up worth writing to.
-    if (assess({ ...p, audit: graded }).score >= BAR - NEAR) {
+    if (thorough || assess({ ...p, audit: graded }).score >= BAR - NEAR) {
       const [since, photos] = await Promise.all([addressSince(p.host), photosOn(page)]);
       graded = { ...graded, photos, signals: { ...signals, ...(since ? { since } : {}) } };
     }
@@ -325,16 +329,19 @@ export async function audit(id: string): Promise<void> {
   await rescore(id);
 }
 
+/**
+ * Websites still waiting for a grade. Written so the database can go straight to them by status, fit and the
+ * missing check (the prospects_waiting index): naming the four fits outright, and only then telling them apart.
+ * Asked every two minutes and after every batch, so it must not read every lead.
+ */
 const waiting = () =>
   and(
-    isNotNull(prospects.website),
-    isNull(prospects.checkedAt),
     eq(prospects.status, "new"),
+    inArray(prospects.fit, ["good", "unsure", "weak", "modern"]),
+    isNull(prospects.checkedAt),
+    isNotNull(prospects.website),
     // Near misses that were graded before are worth a second look when the rules learn something new.
-    or(
-      inArray(prospects.fit, ["good", "unsure"]),
-      and(inArray(prospects.fit, ["weak", "modern"]), isNotNull(prospects.audit)),
-    ),
+    or(inArray(prospects.fit, ["good", "unsure"]), isNotNull(prospects.audit)),
   );
 export async function waitingForCheck(): Promise<number> {
   const [row] = await db()
@@ -344,21 +351,45 @@ export async function waitingForCheck(): Promise<number> {
   return row!.n;
 }
 
-/** Grades one website that is still waiting. It never fails: a site that cannot be read is marked instead. */
-async function gradeOne(id: string): Promise<void> {
+/** Says, in one note, which of the websites just graded came out as strong leads. */
+async function tellOfBest(names: readonly (string | undefined)[]): Promise<void> {
+  const best = names.filter((name) => name !== undefined);
+  if (!best.length) return;
+  await tellJarvis({
+    title: best.length === 1 ? "A lead graded best" : `${best.length} leads graded best`,
+    detail: `${best.slice(0, 10).join("; ")}${best.length > 10 ? `; and ${best.length - 10} more` : ""}. They are in the lead finder under Strong leads.`,
+    urgent: false,
+  });
+}
+
+/**
+ * Grades one website that is still waiting. It never fails: a site that cannot be read is marked instead.
+ * Gives the lead's name and town when its website was read and it came out as a strong lead.
+ */
+async function gradeOne(id: string): Promise<string | undefined> {
   const [still] = await db()
     .select({ id: prospects.id })
     .from(prospects)
     .where(and(eq(prospects.id, id), waiting()));
-  if (!still) return;
-  await audit(id).catch(async (error: unknown) => {
-    if (error instanceof Problem) return;
-    console.error("website check", error);
-    await db()
-      .update(prospects)
-      .set({ checkedAt: Date.now(), checkNote: "This website could not be read automatically." })
-      .where(eq(prospects.id, id));
-  });
+  if (!still) return undefined;
+  const read = await audit(id).then(
+    () => true,
+    async (error: unknown) => {
+      if (error instanceof Problem) return false;
+      console.error("website check", error);
+      await db()
+        .update(prospects)
+        .set({ checkedAt: Date.now(), checkNote: "This website could not be read automatically." })
+        .where(eq(prospects.id, id));
+      return false;
+    },
+  );
+  if (!read) return undefined;
+  const [now] = await db()
+    .select({ name: prospects.name, city: prospects.city, fit: prospects.fit })
+    .from(prospects)
+    .where(eq(prospects.id, id));
+  return now?.fit === "good" ? `${now.name}${now.city ? ` (${now.city})` : ""}` : undefined;
 }
 
 /**
@@ -377,14 +408,16 @@ export async function checkSome(
     .orderBy(desc(prospects.score))
     .limit(most);
   let next = 0;
+  const best: (string | undefined)[] = [];
   const one = async () => {
     while (next < rows.length && (await carryOn())) {
       const row = rows[next++];
       if (!row) return;
-      await gradeOne(row.id);
+      best.push(await gradeOne(row.id));
     }
   };
   await Promise.all(Array.from({ length: Math.min(atOnce, rows.length) }, one));
+  await tellOfBest(best);
   return { left: await waitingForCheck() };
 }
 
@@ -423,6 +456,16 @@ export async function setGrading(on: boolean): Promise<void> {
   if (on && line()) await writeSetting(BEAT, Date.now());
 }
 
+/**
+ * Starts or pauses a grading run from somewhere that cannot keep working after it has answered. With the queue,
+ * the websites are handed to it now. Without one, the schedule picks the run up within two minutes.
+ */
+export async function switchGrading(on: boolean): Promise<void> {
+  await setGrading(on);
+  const g = await readSetting<Grading>(GRADING);
+  if (on && g?.on && line()) await fill(g.run ?? 0);
+}
+
 /** Hands every waiting website to the queue, most promising first. */
 async function fill(run: number): Promise<void> {
   const rows = await db().select({ id: prospects.id }).from(prospects).where(waiting()).orderBy(desc(prospects.score));
@@ -443,8 +486,9 @@ export async function gradeBatch(batch: MessageBatch<GradeMessage>): Promise<voi
   const g = await readSetting<Grading>(GRADING);
   const wanted = batch.messages.filter((m) => g?.on && m.body.run === g.run);
   if (wanted.length) await writeSetting(BEAT, Date.now());
-  await Promise.all(wanted.map((m) => gradeOne(m.body.id)));
+  const best = await Promise.all(wanted.map((m) => gradeOne(m.body.id)));
   batch.ackAll();
+  await tellOfBest(best);
   if (g?.on && (await waitingForCheck()) === 0) await writeSetting(GRADING, { on: false, start: 0, run: g.run });
 }
 
@@ -510,7 +554,7 @@ export async function freeHost(website: string, self?: string): Promise<void> {
  * Moves a lead into the CRM: a company, and a person when we know a name. From here on the company keeps
  * everything about winning it, and the lead is only what the lead finder found. Safe to repeat.
  */
-export async function promote(id: string): Promise<string> {
+export async function promote(id: string, actor = "You"): Promise<string> {
   const p = await getProspect(id);
   if (p.companyId) return p.companyId;
   const d = db();
@@ -538,6 +582,7 @@ export async function promote(id: string): Promise<string> {
       kind: "created",
       title: "Added from the lead finder",
       detail: `Score ${p.score} out of 100`,
+      actor,
     }),
     d.update(prospects).set({ companyId, status: "company" }).where(eq(prospects.id, id)),
   ]);
@@ -564,7 +609,7 @@ async function getCompany(id: string): Promise<Company> {
 }
 
 /** Sets a company aside, or puts it back to be written to. Either way it goes on the timeline, so the page says why. */
-export async function setOutreach(companyId: string, state: "queued" | "not_now"): Promise<void> {
+export async function setOutreach(companyId: string, state: "queued" | "not_now", actor = "You"): Promise<void> {
   const c = await getCompany(companyId);
   if (state === "queued" && c.email && (await isSuppressed(c.email)))
     throw new Problem("This address asked not to be contacted, or it bounced.");
@@ -572,8 +617,9 @@ export async function setOutreach(companyId: string, state: "queued" | "not_now"
     .update(companies)
     .set(state === "not_now" ? { outreach: state, nextTouchAt: null } : { outreach: state })
     .where(eq(companies.id, companyId));
-  if (state === "not_now") await log(companyId, "blocked", "Set aside", "No outreach is due until you put it back.");
-  else await log(companyId, "reopened", "Put back in outreach");
+  if (state === "not_now")
+    await log(companyId, "blocked", "Set aside", "No outreach is due until you put it back.", actor);
+  else await log(companyId, "reopened", "Put back in outreach", null, actor);
 }
 
 /** Writes the outreach email for a company, fresh from the current settings each time. */

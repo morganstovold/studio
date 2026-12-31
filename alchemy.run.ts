@@ -199,6 +199,10 @@ export const App = Cloudflare.Website.Vite(
         SITES_KEY: secret("SITES_KEY"),
         // Shared with Jarvis, Morgan's assistant, and nowhere else. Empty means /mcp answers "not found".
         JARVIS_KEY: secret("JARVIS_KEY"),
+        // Where Studio tells Jarvis that something happened (an enquiry, a reply, a failed deploy, a strong lead),
+        // and the key Jarvis expects with it. Either one empty and nothing is told.
+        JARVIS_URL: text("JARVIS_URL"),
+        EVENTS_KEY: secret("EVENTS_KEY"),
         // Starts deploys in the sites repository. Empty while developing: the buttons then say so.
         SITES_GITHUB_TOKEN: github ? github.value : Redacted.make(""),
         SITES_REPO: text("SITES_REPO", "morganstovold/studio-sites"),

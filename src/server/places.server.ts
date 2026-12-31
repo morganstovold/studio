@@ -4,10 +4,11 @@ import { decompress } from "fzstd";
 import { asyncBufferFromUrl, parquetMetadataAsync, parquetReadObjects } from "hyparquet";
 
 import { prospects } from "../db/schema.ts";
+import { titleCase } from "../lib/format.ts";
 import { type Place, plainName, sift } from "../lib/places.ts";
 import { assess } from "../lib/score.ts";
 import { gazetteerUrl, STATE_NUMBER, surveyUrl, type Town, townNamed, townsFrom, townsNear } from "../lib/towns.ts";
-import { db, Problem, readSetting, writeSetting } from "./core.server.ts";
+import { db, Problem, profile, readSetting, writeSetting } from "./core.server.ts";
 
 /** West, south, east, north. */
 type Box = readonly [number, number, number, number];
@@ -282,4 +283,25 @@ export async function addPlaces(
     added += result.meta.changes;
   }
   return { added, matched };
+}
+
+/** Remembers where you look for clients, for the filters and the next search. */
+export async function remember(state: string, cities: readonly string[]): Promise<void> {
+  const me = await profile();
+  const st = state.toUpperCase();
+  const kept = me.state === st ? me.cities : [];
+  const has = new Set(kept.map((c) => c.toUpperCase()));
+  await writeSetting("profile", {
+    ...me,
+    state: st,
+    cities: [...kept, ...cities.filter((c) => !has.has(c.toUpperCase()))],
+  });
+}
+
+/** Finds one city's businesses, adds the new ones as leads, and remembers the city for the filters. */
+export async function findIn(cityTyped: string, state: string, withoutWebsite: boolean) {
+  const city = titleCase(cityTyped);
+  const out = await findBusinesses(city, state, withoutWebsite);
+  await remember(state, [city]);
+  return out;
 }

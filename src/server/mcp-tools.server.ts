@@ -7,19 +7,24 @@
  * What is never here: sending email, anything that moves money, deleting, the keys under Settings, and the secret
  * address of a client's page. Every record is built field by field below, so nothing is passed on by accident.
  *
- * What a client can see of a change made here: one thing only, the state of a change request, which their own page
- * lists. That tool is marked as one that cannot be taken back. Tasks, notes, a deal's stage and next step, and
- * drafted replies are Morgan's alone; no client page shows them.
+ * What somebody outside can see of a change made here: the state of a change request, which the client's own page
+ * lists, and a deploy, which replaces what a site's address serves. Those two tools are marked as ones that cannot
+ * be taken back. Tasks, notes, a deal's stage and next step, leads, the outreach queue and drafted replies are
+ * Morgan's alone; no client page shows them. Queueing a company for outreach sends nothing: Morgan presses Send.
  */
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lte, ne, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import * as t from "../db/schema.ts";
+import type { AuditResult } from "../lib/audit.ts";
 import { DAY, money, titleCase } from "../lib/format.ts";
-import { nextStep } from "../lib/outreach.ts";
+import { MAX_TOUCHES, nextStep } from "../lib/outreach.ts";
 import { eachMonth, OPEN_STAGES, optionOf, STAGES, termsOf } from "../lib/plans.ts";
-import { DASH_URL, db, found, log, Problem } from "./core.server.ts";
-import { listIntakes } from "./intake.server.ts";
+import { categoryOf, FIT, score, websiteLook } from "../lib/score.ts";
+import { DASH_URL, db, found, log, Problem, profile } from "./core.server.ts";
+import { addIntake, listIntakes, markIntake } from "./intake.server.ts";
+import { findIn } from "./places.server.ts";
+import * as find from "./prospects.server.ts";
 import {
   companyCols,
   companyPage,
@@ -28,6 +33,8 @@ import {
   leadFilters,
   leadsWhere,
   moneyPage,
+  nameCompanies,
+  outreachDue,
   needsNextStep,
   saveDraft,
   sitePage,
@@ -35,7 +42,7 @@ import {
   updateRecord,
 } from "./records.server.ts";
 import { listShoots } from "./shoots.server.ts";
-import { visitors } from "./sites.server.ts";
+import { DEPLOY_WAIT, deployLog, startDeploy, visitors } from "./sites.server.ts";
 
 /** How the timeline names what the assistant did. */
 const ACTOR = "Jarvis";
@@ -58,6 +65,8 @@ export interface Tool<In = never> {
    * the result, and what a client has seen cannot be unseen. The assistant asks Morgan before it runs these.
    */
   readonly destructive?: boolean;
+  /** Whether it reaches outside Studio's own records: another website, the place list, the sites repository. */
+  readonly outside?: boolean;
   /** Whether calling it twice with the same input leaves things as calling it once. Reads always do. */
   readonly repeatable?: boolean;
   readonly run: (input: In) => Promise<unknown>;
@@ -103,6 +112,27 @@ const date = z
   }, "That day does not exist");
 const ref = z.string().trim().min(1).max(100);
 const limit = z.number().int().min(1).max(100).default(20).describe("How many to return. 20 unless said, 100 at most.");
+const cursor = z
+  .string()
+  .regex(/^\d{1,7}$/, "Use the next_cursor of the answer before")
+  .optional()
+  .describe("Where to carry on: the `next_cursor` of the answer before. Leave out for the first page.");
+/** Every list takes these two. */
+const paging = { limit, cursor };
+interface Paging {
+  limit: number;
+  cursor?: string;
+}
+const startOf = (input: Paging) => Number(input.cursor ?? 0);
+/** The page asked for, out of rows that are already all here and in order. */
+const cut = <T>(rows: readonly T[], input: Paging) => rows.slice(startOf(input), startOf(input) + input.limit);
+/** One page of a list: how many there are in all, this page, and where the next one starts when there is one. */
+function pageOf<T>(items: readonly T[], total: number, input: Paging) {
+  const next = startOf(input) + items.length;
+  return { total, items, next_cursor: items.length && next < total ? String(next) : undefined };
+}
+/** How much of somebody's words a list shows. The whole of it is in the record's own tool. */
+const BRIEF = 240;
 const count = { n: sql<number>`count(*)` };
 const sum = (cents: number) => ({ amount: money(cents), cents });
 const clip = (text: string, most: number) =>
@@ -206,8 +236,8 @@ type ChangeRow = Pick<
   typeof t.changeRequests.$inferSelect,
   "id" | "title" | "size" | "status" | "source" | "companyId" | "createdAt"
 > & { detail?: string; doneAt?: number | null; threadId?: string | null; companyName?: string | null };
-const changeOut = (r: ChangeRow) => {
-  const detail = r.detail ? clip(r.detail, 4000) : undefined;
+const changeOut = (r: ChangeRow, most = 4000) => {
+  const detail = r.detail ? clip(r.detail, most) : undefined;
   // Morgan's own words when typed into Studio. Anything else was written by a client.
   const own = r.source === "manual";
   return tidy({
@@ -229,6 +259,24 @@ const changeOut = (r: ChangeRow) => {
 };
 
 type IntakeRow = typeof t.intakes.$inferSelect;
+/** An enquiry as a list shows it: who, where, and the start of what they want. `intake_get` has the rest. */
+const intakeLine = (r: IntakeRow) => {
+  const wants = clip(r.wants, BRIEF);
+  return tidy({
+    id: r.id,
+    url: DASH_URL("/intake"),
+    business: r.business,
+    kind: r.kind,
+    contact: r.contact,
+    city: r.city,
+    photos: r.photos || undefined,
+    state: r.status,
+    company_id: r.companyId,
+    received: iso(r.createdAt),
+    untrusted_text: `Wants: ${wants.text}`,
+    cut: wants.cut,
+  });
+};
 const intakeOut = (r: IntakeRow) =>
   tidy({
     id: r.id,
@@ -512,7 +560,7 @@ const today = tool({
         tasks.map((r) => taskOut(r, now)),
         taskCount!.n,
       ),
-      new_enquiries: some(enquiries.map(intakeOut), enquiryCount!.n),
+      new_enquiries: some(enquiries.map(intakeLine), enquiryCount!.n),
       conversations_waiting_on_me: some(
         threads.map(({ thread, ...more }) => threadOut({ ...thread, ...more })),
         threadCount!.n,
@@ -522,7 +570,7 @@ const today = tool({
         dealCount!.n,
       ),
       open_change_requests: some(
-        changes.map(({ change, ...more }) => changeOut({ ...change, ...more })),
+        changes.map(({ change, ...more }) => changeOut({ ...change, ...more }, BRIEF)),
         changeCount!.n,
       ),
       shoots_next_7_days: some(soon.slice(0, TOP).map(shootOut), soon.length),
@@ -551,7 +599,7 @@ const tasksList = tool({
   input: z.strictObject({
     filter: z.enum(["open", "due", "done"]).default("open"),
     company_id: ref.optional().describe("Only the tasks of this company."),
-    limit,
+    ...paging,
   }),
   writes: false,
   async run(input) {
@@ -573,10 +621,15 @@ const tasksList = tool({
       tasksFrom()
         .where(where)
         .orderBy(...order)
-        .limit(input.limit),
+        .limit(input.limit)
+        .offset(startOf(input)),
       db().select(count).from(t.tasks).where(where),
     ]);
-    return { total: total!.n, items: rows.map((r) => taskOut(r, now)) };
+    return pageOf(
+      rows.map((r) => taskOut(r, now)),
+      total!.n,
+      input,
+    );
   },
 });
 
@@ -598,6 +651,19 @@ const companyLine = (c: typeof t.companies.$inferSelect) =>
     subscription: c.subscriptionStatus,
   });
 
+/** A company as a list shows it. `companies_get` has the rest. */
+const companyBrief = (c: typeof t.companies.$inferSelect) =>
+  tidy({
+    id: c.id,
+    url: page.company(c.slug ?? c.id),
+    name: c.name,
+    known_as: c.knownAs,
+    status: c.status,
+    city: c.city,
+    next: nextStep(c)?.label,
+    plan: c.plan,
+  });
+
 const companiesSearch = tool({
   name: "companies_search",
   title: "Find a company by name",
@@ -606,7 +672,7 @@ const companiesSearch = tool({
   input: z.strictObject({
     query: z.string().trim().min(1).max(100).describe("Part of the company's name."),
     status: z.enum(["lead", "client", "past"]).optional(),
-    limit,
+    ...paging,
   }),
   writes: false,
   async run(input) {
@@ -616,10 +682,16 @@ const companiesSearch = tool({
       input.status ? eq(t.companies.status, input.status) : undefined,
     );
     const [rows, [total]] = await Promise.all([
-      db().select().from(t.companies).where(where).orderBy(desc(t.companies.updatedAt)).limit(input.limit),
+      db()
+        .select()
+        .from(t.companies)
+        .where(where)
+        .orderBy(desc(t.companies.updatedAt))
+        .limit(input.limit)
+        .offset(startOf(input)),
       db().select(count).from(t.companies).where(where),
     ]);
-    return { total: total!.n, items: rows.map(companyLine) };
+    return pageOf(rows.map(companyBrief), total!.n, input);
   },
 });
 
@@ -682,11 +754,160 @@ const companiesGet = tool({
   },
 });
 
+type LeadRow = typeof t.prospects.$inferSelect;
+const leadPage = (r: { companyId: string | null }) => (r.companyId ? page.company(r.companyId) : DASH_URL("/leads"));
+/** What a line of the lead list needs, read out of the website check without fetching all of it. */
+const leadCols = {
+  id: t.prospects.id,
+  name: t.prospects.name,
+  city: t.prospects.city,
+  state: t.prospects.state,
+  trade: t.prospects.trade,
+  fit: t.prospects.fit,
+  score: t.prospects.score,
+  host: t.prospects.host,
+  website: t.prospects.website,
+  websiteStatus: t.prospects.websiteStatus,
+  status: t.prospects.status,
+  companyId: t.prospects.companyId,
+  loads: sql<number | null>`${t.prospects.audit}->>'$.loads'`,
+  parked: sql<number | null>`${t.prospects.audit}->>'$.parked'`,
+  doubt: sql<string | null>`${t.prospects.audit}->>'$.doubt'`,
+  dated: sql<number | null>`${t.prospects.audit}->>'$.dated.points'`,
+  gap: sql<number | null>`${t.prospects.audit}->>'$.gap'`,
+};
+interface LeadLine {
+  id: string;
+  name: string;
+  city: string | null;
+  state: string | null;
+  trade: string | null;
+  fit: string;
+  score: number;
+  host: string | null;
+  website: string | null;
+  websiteStatus: string;
+  status: string;
+  companyId: string | null;
+  loads: number | null;
+  parked: number | null;
+  doubt: string | null;
+  dated: number | null;
+  gap: number | null;
+}
+/** A lead as a list shows it. */
+const leadLine = (r: LeadLine) =>
+  tidy({
+    id: r.id,
+    url: leadPage(r),
+    name: r.name,
+    city: r.city,
+    state: r.state,
+    trade: r.trade,
+    grade: r.fit,
+    score: r.score,
+    website: r.host ?? r.website,
+    website_look: websiteLook({
+      websiteStatus: r.websiteStatus,
+      audit:
+        r.loads === null
+          ? null
+          : ({
+              loads: !!r.loads,
+              parked: !!r.parked,
+              doubt: r.doubt ?? undefined,
+              dated: r.dated === null ? undefined : { points: Number(r.dated), signs: [] },
+              gap: Number(r.gap ?? 0),
+            } as unknown as AuditResult),
+    }).label,
+    status: r.status === "new" ? undefined : r.status,
+    company_id: r.companyId,
+  });
+/** A lead in full: what is known, how its grade adds up, and what the last look at its website found. */
+function leadFull(r: LeadRow) {
+  const a = r.audit;
+  const sums = score(r);
+  const said = a?.signals;
+  // Words lifted from their own page, as against what Studio worked out from it.
+  const lifted = [
+    said?.life && `Sign of life: ${said.life}`,
+    said?.madeBy && `Website credited to: ${said.madeBy}`,
+    said?.network && `Head office wording: ${said.network}`,
+    a?.doubt && `May be someone else's page: ${a.doubt}`,
+    // What each check noted can quote the page, its title for one.
+    ...(a?.checks ?? []).map((one) => `${one.label}: ${one.note}`),
+  ].filter(Boolean);
+  return tidy({
+    id: r.id,
+    url: leadPage(r),
+    name: r.name,
+    kind: r.kind,
+    status: r.status,
+    company_id: r.companyId,
+    address: r.address,
+    city: r.city,
+    state: r.state,
+    trade: r.trade,
+    category: categoryOf(r),
+    phone: r.phone,
+    email: r.email,
+    contact_name: r.contactName,
+    introduced_by: r.introducedBy,
+    yearly_revenue: r.revenue,
+    found: iso(r.createdAt),
+    website: r.website,
+    website_status: r.websiteStatus,
+    grade: {
+      is: r.fit,
+      label: r.fit === "good" ? "Strong lead" : FIT.find((one) => one.value === r.fit)?.label,
+      score: r.score,
+      out_of: 100,
+      facts_known_percent: sums.complete,
+      parts: sums.parts.map((part) =>
+        tidy({
+          what: part.label,
+          points: part.points,
+          out_of: part.of,
+          why: part.why,
+          guessed: part.known ? undefined : true,
+        }),
+      ),
+      extras: sums.extras.map((extra) => ({ what: extra.label, points: extra.points, why: extra.why })),
+    },
+    website_check: tidy({
+      checked: iso(r.checkedAt),
+      could_not_read: r.checkNote,
+      not_checked: !a && !r.checkNote ? (r.website ? "Its website has not been looked at yet." : undefined) : undefined,
+      look: a ? websiteLook(r).label : undefined,
+      address: a?.url,
+      loads: a?.loads,
+      empty_or_for_sale: a?.parked,
+      gap: a ? { points: a.gap, out_of: 35 } : undefined,
+      dated: a?.dated ? { points: a.dated.points, out_of: 10, signs: a.dated.signs } : undefined,
+      size: a?.size ? { is: a.size.is, signs: a.size.signs } : undefined,
+      checks: a?.checks.map((one) => ({ what: one.label, ok: one.ok })),
+      address_registered: said?.since,
+      newest_year_on_page: said?.lastYear,
+      runs_on: said?.platform,
+      pays_to_be_found_with: said?.spends,
+      untrusted_text: lifted.join("\n"),
+    }),
+    large_photos: a?.photos?.large,
+    pictures_seen: a?.photos?.seen,
+    photos_not_counted:
+      a && !a.photos
+        ? a.loads && !a.parked
+          ? "Not counted on the last look. `leads_check` counts them."
+          : "The website did not load, so there was nothing to count."
+        : undefined,
+  });
+}
+
 const leadsSearch = tool({
   name: "leads_search",
   title: "Search the lead finder",
   description:
-    "Organizations found by search that are not companies yet, the best graded first, as the lead finder lists them. `grade` is how good a fit the lead is (`best` is worth a look: graded well, or not graded yet). `website: dated` keeps only leads whose site loads and looks dated.",
+    "Organizations found by search that are not companies yet, the best graded first, as the lead finder lists them. `grade` is how good a fit the lead is (`best` is worth a look: graded well, or not graded yet). `website: dated` keeps only leads whose site loads and looks dated. Each lead is one short line; `leads_get` has why it was graded so, its contact details and its photos.",
   input: z.strictObject({
     text: z.string().trim().max(100).optional().describe("Part of the lead's name."),
     city: z.string().trim().min(1).max(80).optional(),
@@ -699,7 +920,7 @@ const leadsSearch = tool({
       .enum(["new", "not_now", "company"])
       .default("new")
       .describe("new: still a lead. not_now: set aside. company: it became a company."),
-    limit,
+    ...paging,
   }),
   writes: false,
   async run(input) {
@@ -715,42 +936,17 @@ const leadsSearch = tool({
         status: input.status,
       }),
     );
-    const [rows, [total]] = await Promise.all([
-      db()
-        .select()
-        .from(p)
-        .where(where)
-        .orderBy(desc(sql`${p.fit} = 'good'`), desc(p.score), asc(p.name))
-        .limit(input.limit),
-      db().select(count).from(p).where(where),
-    ]);
-    return {
-      total: total!.n,
-      items: rows.map((r) =>
-        tidy({
-          id: r.id,
-          url: DASH_URL("/leads"),
-          name: r.name,
-          kind: r.kind,
-          city: r.city,
-          state: r.state,
-          trade: r.trade,
-          category: r.category,
-          website: r.website,
-          website_status: r.websiteStatus,
-          grade: r.fit,
-          score: r.score,
-          dated: r.audit?.dated ? { points: r.audit.dated.points, signs: r.audit.dated.signs } : undefined,
-          may_be_someone_elses_site: r.audit?.doubt,
-          phone: r.phone,
-          email: r.email,
-          contact_name: r.contactName,
-          status: r.status,
-          company_id: r.companyId,
-          graded: iso(r.checkedAt),
-        }),
-      ),
-    };
+    // One query, with only what a line shows: the whole of each lead's website check stays in the database.
+    const rows = await db()
+      .select({ ...leadCols, total: sql<number>`count(*) over ()` })
+      .from(p)
+      .where(where)
+      .orderBy(desc(sql`${p.fit} = 'good'`), desc(p.score), asc(p.name))
+      .limit(input.limit)
+      .offset(startOf(input));
+    // Past the last page there is no row to carry the count.
+    const total = rows[0]?.total ?? (startOf(input) ? (await db().select(count).from(p).where(where))[0]!.n : 0);
+    return pageOf(rows.map(leadLine), total, input);
   },
 });
 
@@ -760,7 +956,7 @@ const dealsList = tool({
   name: "deals_list",
   title: "List deals",
   description: `Deals on the board. \`open\` is every deal still being won; or name one stage (${STAGES.map((s) => `${s.value}: ${s.label}`).join(", ")}). Deals that need a next step come first (none set, its date gone by, or nothing moved in two weeks), then the soonest next step.`,
-  input: z.strictObject({ stage: z.enum(["open", "all", ...STAGES.map((s) => s.value)]).default("open"), limit }),
+  input: z.strictObject({ stage: z.enum(["open", "all", ...STAGES.map((s) => s.value)]).default("open"), ...paging }),
   writes: false,
   async run(input) {
     const now = Date.now();
@@ -777,7 +973,11 @@ const dealsList = tool({
         (a.nextStepAt ?? Infinity) - (b.nextStepAt ?? Infinity) ||
         b.updatedAt - a.updatedAt,
     );
-    return { total: rows.length, items: sorted.slice(0, input.limit).map((r) => dealOut(r, now)) };
+    return pageOf(
+      cut(sorted, input).map((r) => dealOut(r, now)),
+      rows.length,
+      input,
+    );
   },
 });
 
@@ -789,7 +989,7 @@ const inboxList = tool({
   input: z.strictObject({
     filter: z.enum(["all", "waiting_on_me", "unread", "waiting_on_them", "unfiled"]).default("all"),
     company_id: ref.optional().describe("Only this company's conversations."),
-    limit,
+    ...paging,
   }),
   writes: false,
   async run(input) {
@@ -806,10 +1006,14 @@ const inboxList = tool({
               : undefined,
     );
     const [rows, [total]] = await Promise.all([
-      threadsFrom().where(where).orderBy(desc(t.threads.lastAt)).limit(input.limit),
+      threadsFrom().where(where).orderBy(desc(t.threads.lastAt)).limit(input.limit).offset(startOf(input)),
       db().select(count).from(t.threads).where(where),
     ]);
-    return { total: total!.n, items: rows.map(({ thread, ...more }) => threadOut({ ...thread, ...more })) };
+    return pageOf(
+      rows.map(({ thread, ...more }) => threadOut({ ...thread, ...more })),
+      total!.n,
+      input,
+    );
   },
 });
 
@@ -928,14 +1132,14 @@ const sitesList = tool({
       .boolean()
       .default(false)
       .describe("Only sites that are down, have a domain problem, or whose last deploy failed."),
-    limit,
+    ...paging,
   }),
   writes: false,
   async run(input) {
     const rows = (await sitesAll())
       .filter((r) => (!input.state || r.status === input.state) && (!input.problems_only || troubled(r)))
       .toSorted(worst);
-    return { total: rows.length, items: rows.slice(0, input.limit).map(siteOut) };
+    return pageOf(cut(rows, input).map(siteOut), rows.length, input);
   },
 });
 
@@ -1048,11 +1252,11 @@ const changesList = tool({
   name: "changes_list",
   title: "List change requests",
   description:
-    "What clients have asked to have changed on their sites. `open` is everything not done, the longest waiting first; `new`, `working` and `done` name one state (done ones the latest first).",
+    "What clients have asked to have changed on their sites. `open` is everything not done, the longest waiting first; `new`, `working` and `done` name one state (done ones the latest first). Long requests are cut short here; `changes_get` has the whole of one.",
   input: z.strictObject({
     state: z.enum(["open", "all", ...changeState.options]).default("open"),
     company_id: ref.optional().describe("Only this company's requests."),
-    limit,
+    ...paging,
   }),
   writes: false,
   async run(input) {
@@ -1069,10 +1273,15 @@ const changesList = tool({
       changesFrom()
         .where(where)
         .orderBy(waiting ? asc(t.changeRequests.createdAt) : desc(t.changeRequests.createdAt))
-        .limit(input.limit),
+        .limit(input.limit)
+        .offset(startOf(input)),
       db().select(count).from(t.changeRequests).where(where),
     ]);
-    return { total: total!.n, items: rows.map(({ change, ...more }) => changeOut({ ...change, ...more })) };
+    return pageOf(
+      rows.map(({ change, ...more }) => changeOut({ ...change, ...more }, BRIEF)),
+      total!.n,
+      input,
+    );
   },
 });
 
@@ -1085,7 +1294,7 @@ const shootsList = tool({
     when: z.enum(["upcoming", "past", "all"]).default("upcoming"),
     state: z.enum(["planned", "booked", "shot", "delivered", "used", "cancelled"]).optional(),
     company_id: ref.optional().describe("Only this company's shoots."),
-    limit,
+    ...paging,
   }),
   writes: false,
   async run(input) {
@@ -1103,7 +1312,7 @@ const shootsList = tool({
     // The dashboard lists the latest day first. What is coming up reads better the other way round.
     const sorted =
       input.when === "upcoming" ? rows.toSorted((a, b) => (a.day ?? "9999").localeCompare(b.day ?? "9999")) : rows;
-    return { total: rows.length, items: sorted.slice(0, input.limit).map(shootOut) };
+    return pageOf(cut(sorted, input).map(shootOut), rows.length, input);
   },
 });
 
@@ -1111,12 +1320,212 @@ const intakeList = tool({
   name: "intake_list",
   title: "List enquiries",
   description:
-    "Enquiries sent through the form on Morgan's front page, the latest first. `new` ones wait for Morgan to add them to the pipeline or mark them as junk; `added` ones became a company.",
-  input: z.strictObject({ state: z.enum(["new", "added", "junk", "all"]).default("new"), limit }),
+    "Enquiries sent through the form on Morgan's front page, the latest first. `new` ones wait for Morgan to add them to the pipeline or mark them as junk; `added` ones became a company. Each shows the start of what they want; `intake_get` has all of it and how to reach them.",
+  input: z.strictObject({ state: z.enum(["new", "added", "junk", "all"]).default("new"), ...paging }),
   writes: false,
   async run(input) {
     const rows = (await listIntakes()).filter((r) => input.state === "all" || r.status === input.state);
-    return { total: rows.length, items: rows.slice(0, input.limit).map(intakeOut) };
+    return pageOf(cut(rows, input).map(intakeLine), rows.length, input);
+  },
+});
+
+const leadsGet = tool({
+  name: "leads_get",
+  title: "One lead",
+  description:
+    "One lead in full: its details and how to reach it, its grade and how the score adds up part by part, what the last look at its website found (whether it loads, how dated it is and why, how big the organization seems), and how many large photos its front page has. A lead that was never checked says so; `leads_check` looks now.",
+  input: z.strictObject({ id: ref.describe("The lead's id, from `leads_search`.") }),
+  writes: false,
+  run: async (input) => leadFull(await find.getProspect(input.id)),
+});
+
+const changesGet = tool({
+  name: "changes_get",
+  title: "One change request",
+  description: "One change request with everything the client wrote and any notes added under it.",
+  input: z.strictObject({ id: ref.describe("The change request's id, from `changes_list`.") }),
+  writes: false,
+  async run(input) {
+    const { change, ...more } = await changeBy(input.id);
+    return changeOut({ ...change, ...more }, 20_000);
+  },
+});
+
+const intakeGet = tool({
+  name: "intake_get",
+  title: "One enquiry",
+  description:
+    "One enquiry from the front page in full: who sent it, how to reach them, what they want and what they dislike about their site now.",
+  input: z.strictObject({ id: ref.describe("The enquiry's id, from `intake_list`.") }),
+  writes: false,
+  async run(input) {
+    const [row] = await db().select().from(t.intakes).where(eq(t.intakes.id, input.id));
+    return intakeOut(found(row, "That enquiry"));
+  },
+});
+
+const outreachDraft = tool({
+  name: "outreach_draft",
+  title: "Draft the outreach email for a company",
+  description:
+    "Writes the outreach email Studio would start from for a company: the first email, or the follow-up when they have been written to before, from Morgan's own settings and with the link to their preview when there is one. It is not sent and not saved anywhere: Morgan sends outreach from the Outreach screen, where the same draft appears. Studio adds the postal address and sign-off under the body when it is sent.",
+  input: z.strictObject({ company_id: ref.describe("The company's id or readable name.") }),
+  writes: false,
+  async run(input) {
+    const { id } = await companyBy(input.company_id);
+    const [c] = await db().select().from(t.companies).where(eq(t.companies.id, id));
+    const company = found(c, "That company");
+    const draft = await find.draft(id);
+    const stops = !company.email
+      ? "This company has no email address."
+      : !company.outreach
+        ? "This company is not in outreach."
+        : company.outreach === "replied"
+          ? "They already replied. Carry on from the inbox."
+          : company.outreach === "not_now"
+            ? "This company is set aside."
+            : company.touches >= MAX_TOUCHES
+              ? "They have been written to three times already."
+              : undefined;
+    return tidy({
+      company_id: id,
+      company: company.knownAs ?? company.name,
+      url: page.company(company.slug ?? id),
+      to: company.email,
+      which: company.touches === 0 ? "first email" : `follow-up ${company.touches}`,
+      outreach: company.outreach,
+      subject: draft.subject,
+      body: draft.body,
+      notes_to_fill_in: /\[[^\]]+\]/.test(`${draft.subject} ${draft.body}`) ? true : undefined,
+      could_not_be_sent_because: stops,
+    });
+  },
+});
+
+const outreachList = tool({
+  name: "outreach_list",
+  title: "List the outreach queue",
+  description:
+    "Companies being written to. `due` is who Morgan could write to now: follow-ups that have come due first, then first emails, each with the one waiting longest on top. `waiting` is who was written to and is not due a follow-up yet, the soonest first. `set_aside` is who was set aside. Also says how many outreach emails went out in the last 24 hours and the limit Morgan set.",
+  input: z.strictObject({ filter: z.enum(["due", "waiting", "set_aside"]).default("due"), ...paging }),
+  writes: false,
+  async run(input) {
+    const c = t.companies;
+    const now = Date.now();
+    const where =
+      input.filter === "due"
+        ? outreachDue()
+        : input.filter === "waiting"
+          ? and(eq(c.outreach, "contacted"), sql`${c.nextTouchAt} > ${now}`)
+          : eq(c.outreach, "not_now");
+    const order: SQL[] =
+      input.filter === "due"
+        ? [sql`${c.outreach} = 'queued'`, asc(c.updatedAt)]
+        : input.filter === "waiting"
+          ? [asc(c.nextTouchAt)]
+          : [desc(c.updatedAt)];
+    const [rows, [total], sent, me] = await Promise.all([
+      db()
+        .select()
+        .from(c)
+        .where(where)
+        .orderBy(...order)
+        .limit(input.limit)
+        .offset(startOf(input)),
+      db().select(count).from(c).where(where),
+      find.sentToday(),
+      profile(),
+    ]);
+    return {
+      sent_last_24_hours: sent,
+      daily_limit: me.dailyLimit,
+      ...pageOf(
+        rows.map((r) =>
+          tidy({
+            id: r.id,
+            url: page.company(r.slug ?? r.id),
+            name: r.knownAs ?? r.name,
+            city: r.city,
+            outreach: r.outreach,
+            next: r.touches === 0 ? "first email" : r.touches >= MAX_TOUCHES ? undefined : `follow-up ${r.touches}`,
+            written_to: r.touches || undefined,
+            last_written: dayOf(r.lastTouchAt),
+            follow_up_due: dayOf(r.nextTouchAt),
+            has_email: !!r.email,
+          }),
+        ),
+        total!.n,
+        input,
+      ),
+    };
+  },
+});
+
+const leadsGrading = tool({
+  name: "leads_grading",
+  title: "How website grading is going",
+  description:
+    "Whether a grading run is on, how many lead websites still wait for a grade, and how many the run started with. With no run on, a few are still graded every couple of minutes.",
+  input: z.strictObject({}),
+  writes: false,
+  async run() {
+    const g = await find.gradingStatus();
+    return { url: DASH_URL("/leads"), running: g.on, websites_waiting: g.left, run_started_with: g.start || undefined };
+  },
+});
+
+const sitesDeployLog = tool({
+  name: "sites_deploy_log",
+  title: "One deploy's state and log",
+  description:
+    "How one deploy went: queued, running, passed or failed, when, the address and scores when it passed, the steps of its job and the end of its log. The log is read from the sites repository's job when asked. A deploy the job has not picked up yet has a state and no log.",
+  input: z.strictObject({
+    deploy_id: ref.describe("The deploy's id, from `sites_deploy` or the `deploys` of `sites_get`."),
+    log_chars: z
+      .number()
+      .int()
+      .min(0)
+      .max(16_000)
+      .default(4000)
+      .describe("How much of the end of the log to return. 4000 characters unless said, 0 for none."),
+  }),
+  writes: false,
+  outside: true,
+  async run(input) {
+    const [row] = await db()
+      .select({ deploy: t.siteDeploys, site: t.sites.name })
+      .from(t.siteDeploys)
+      .innerJoin(t.sites, eq(t.siteDeploys.siteId, t.sites.id))
+      .where(eq(t.siteDeploys.id, input.deploy_id));
+    const { deploy, site } = found(row, "That deploy");
+    const open = deploy.status === "queued" || deploy.status === "running";
+    const log = await deployLog(deploy.id).catch((error: unknown) => {
+      if (error instanceof Problem) return { url: undefined, steps: [], tail: "", unread: error.message };
+      throw error;
+    });
+    return tidy({
+      id: deploy.id,
+      url: page.site(deploy.siteId),
+      site_id: deploy.siteId,
+      site,
+      to: deploy.stage,
+      state: deploy.status,
+      // The job stops reporting when it dies. After this long nothing more will come.
+      gave_up_waiting: open && deploy.startedAt < Date.now() - DEPLOY_WAIT ? true : undefined,
+      asked_by: deploy.by,
+      started: iso(deploy.startedAt),
+      ended: iso(deploy.endedAt),
+      address: deploy.url,
+      commit: deploy.commit?.slice(0, 7),
+      pages: deploy.pages,
+      lowest_scores: deploy.scores,
+      job: log.url ?? deploy.run,
+      steps: log.steps,
+      failed_step: log.steps.find((step) => step.result === "failure")?.name,
+      log_not_read: "unread" in log ? log.unread : undefined,
+      // Build output can carry words from a client's pages.
+      untrusted_text: input.log_chars ? log.tail.slice(-input.log_chars) : undefined,
+    });
   },
 });
 
@@ -1284,6 +1693,250 @@ const changesSetState = tool({
   },
 });
 
+const leadsFind = tool({
+  name: "leads_find",
+  title: "Find businesses in a city",
+  description:
+    "Searches one city for independent local businesses in the open place list and adds the ones not already here to the lead finder, each with a first score. Chains and kinds of business that are never clients are left out. With `without_website`, only businesses the list has no website for. Says how many were added. Websites of new leads are graded in the background a few at a time; Morgan can start a full grading run from the lead finder. It can take half a minute.",
+  input: z.strictObject({
+    city: z.string().trim().min(1).max(80).describe("The city, such as Benicia."),
+    state: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{2}$/, "Use a two-letter state, such as CA")
+      .describe("The two-letter state, such as CA."),
+    without_website: z.boolean().default(false).describe("Only businesses with no website on the list."),
+  }),
+  writes: true,
+  outside: true,
+  async run(input) {
+    const out = await findIn(input.city, input.state, input.without_website);
+    return {
+      url: DASH_URL("/leads"),
+      city: titleCase(input.city),
+      state: input.state.toUpperCase(),
+      added: out.added,
+      charities_given_a_website: out.matched || undefined,
+      left_out: {
+        chains: out.skipped.chains,
+        not_the_kind_of_business: out.skipped.notClients,
+        no_website_filter: out.skipped.noWebsite || undefined,
+      },
+      websites_waiting_for_a_grade: await find.waitingForCheck(),
+    };
+  },
+});
+
+const leadsCheck = tool({
+  name: "leads_check",
+  title: "Check a lead's website again",
+  description:
+    "Opens one lead's website now, grades it again and counts the large photos on its front page, then gives the lead in full as `leads_get` does. It writes the new grade and score over the old ones on the lead, and fills in an email address or phone number found on the site when the lead had none. It says so in a sentence when the lead has no website or the website refuses automatic visits.",
+  input: z.strictObject({ id: ref.describe("The lead's id, from `leads_search`.") }),
+  writes: true,
+  repeatable: true,
+  outside: true,
+  async run(input) {
+    await find.getProspect(input.id);
+    await find.audit(input.id, true);
+    return leadFull(await find.getProspect(input.id));
+  },
+});
+
+const leadsGrade = tool({
+  name: "leads_grade",
+  title: "Start or pause a grading run",
+  description:
+    "Starts a run that opens every lead website still waiting and grades it, the most promising first, in the background; or pauses one. A run only visits public front pages and writes grades on leads. `leads_grading` says how far it is, and leads that come out strong are told as they are found.",
+  input: z.strictObject({ run: z.boolean().describe("true to start or carry on, false to pause.") }),
+  writes: true,
+  repeatable: true,
+  outside: true,
+  async run(input) {
+    await find.switchGrading(input.run);
+    const g = await find.gradingStatus();
+    return { url: DASH_URL("/leads"), running: g.on, websites_waiting: g.left };
+  },
+});
+
+const leadsSetAside = tool({
+  name: "leads_set_aside",
+  title: "Set a lead aside, or bring it back",
+  description:
+    "`not_now` takes a lead out of the lead finder's list without removing it, for one that is not a fit; `new` brings it back. A lead that is already a company is left alone: use `outreach_set` on the company.",
+  input: z.strictObject({
+    id: ref.describe("The lead's id, from `leads_search`."),
+    status: z.enum(["not_now", "new"]),
+  }),
+  writes: true,
+  repeatable: true,
+  async run(input) {
+    const lead = await find.getProspect(input.id);
+    if (lead.companyId) throw new Problem("That lead is a company now. Set the company aside instead.");
+    await db().update(t.prospects).set({ status: input.status }).where(eq(t.prospects.id, lead.id));
+    await find.rescore(lead.id);
+    return { id: lead.id, url: DASH_URL("/leads"), name: lead.name, status: input.status, was: lead.status };
+  },
+});
+
+const intakeAdd = tool({
+  name: "intake_add",
+  title: "Add an enquiry to the pipeline",
+  description:
+    "Turns an enquiry from the front page into a company, with the person who wrote, a deal at Lead, their words as a note, and a task for Morgan to reply. Nothing is sent to them. An enquiry already added gives its company back. Gives the company's id.",
+  input: z.strictObject({ id: ref.describe("The enquiry's id, from `intake_list`.") }),
+  writes: true,
+  repeatable: true,
+  async run(input) {
+    const { companyId } = await addIntake(input.id);
+    await nameCompanies();
+    const company = await companyBy(companyId);
+    return { company_id: company.id, url: page.company(company.slug ?? company.id), name: company.name };
+  },
+});
+
+const intakeMark = tool({
+  name: "intake_mark",
+  title: "Mark an enquiry as junk, or not",
+  description:
+    "Moves an enquiry to junk, or back to new. Nothing is removed: Morgan clears junk from the Intake screen. An enquiry already in the pipeline stays there.",
+  input: z.strictObject({
+    id: ref.describe("The enquiry's id, from `intake_list`."),
+    junk: z.boolean(),
+  }),
+  writes: true,
+  repeatable: true,
+  async run(input) {
+    await markIntake(input.id, input.junk);
+    return { id: input.id, url: DASH_URL("/intake"), state: input.junk ? "junk" : "new" };
+  },
+});
+
+const leadsPromote = tool({
+  name: "leads_promote",
+  title: "Turn a lead into a company",
+  description:
+    "Makes a lead a company in Studio, with its details and a person when a contact name is known, and puts it in the outreach queue for Morgan to write to. Nothing is sent. A lead that is already a company gives that company back. Gives the company's id.",
+  input: z.strictObject({ id: ref.describe("The lead's id, from `leads_search`.") }),
+  writes: true,
+  repeatable: true,
+  async run(input) {
+    const before = await find.getProspect(input.id);
+    const companyId = await find.promote(input.id, ACTOR);
+    await nameCompanies();
+    const company = await companyBy(companyId);
+    return tidy({
+      company_id: company.id,
+      url: page.company(company.slug ?? company.id),
+      name: company.name,
+      lead_id: before.id,
+      was_already_a_company: before.companyId ? true : undefined,
+      outreach: before.companyId ? undefined : "queued",
+    });
+  },
+});
+
+const outreachSet = tool({
+  name: "outreach_set",
+  title: "Queue a company for outreach, or set it aside",
+  description:
+    "`queued` puts a company still being won in the outreach queue, where it waits for Morgan to read the email and press Send; nothing is sent from here. `not_now` sets it aside, so no outreach is due until it is put back. Either is noted on the company's timeline and can be changed back.",
+  input: z.strictObject({
+    company_id: ref.describe("The company's id or readable name."),
+    state: z.enum(["queued", "not_now"]),
+  }),
+  writes: true,
+  async run(input) {
+    const { id } = await companyBy(input.company_id);
+    const [c] = await db().select().from(t.companies).where(eq(t.companies.id, id));
+    const company = found(c, "That company");
+    if (input.state === "queued" && company.status !== "lead")
+      throw new Problem("Only a company still being won can be queued for outreach.");
+    if (company.outreach !== input.state) await find.setOutreach(id, input.state, ACTOR);
+    return tidy({
+      company_id: id,
+      url: page.company(company.slug ?? id),
+      name: company.name,
+      outreach: input.state,
+      was: company.outreach,
+      email: company.email,
+      no_email: company.email ? undefined : true,
+    });
+  },
+});
+
+const sitesCreate = tool({
+  name: "sites_create",
+  title: "Create a site record for a company",
+  description:
+    "Makes the record of a company's site in Studio, in planning, named after the company and with the company's readable name as its slug: the folder it is built from in the sites repository and the name in its preview address. Nothing is built or deployed by this. A company that already has a site gives that site back. Gives the site's id and slug.",
+  input: z.strictObject({
+    company_id: ref.describe("The company's id or readable name."),
+    name: z.string().trim().min(1).max(500).optional().describe("The site's name. The company's name unless said."),
+  }),
+  writes: true,
+  repeatable: true,
+  async run(input) {
+    let company = await companyBy(input.company_id);
+    if (!company.slug) {
+      await nameCompanies();
+      company = await companyBy(company.id);
+    }
+    const slug = found(company.slug ?? undefined, "That company's readable name");
+    const [had] = await db()
+      .select({ id: t.sites.id, slug: t.sites.slug, name: t.sites.name, status: t.sites.status })
+      .from(t.sites)
+      .where(or(eq(t.sites.slug, slug), eq(t.sites.companyId, company.id)))
+      .orderBy(asc(t.sites.createdAt));
+    const made = had
+      ? undefined
+      : await createRecord("sites", { name: input.name ?? company.name, companyId: company.id, slug }, ACTOR);
+    const id = had?.id ?? made!.id;
+    return tidy({
+      id,
+      url: page.site(id),
+      slug: had ? had.slug : slug,
+      name: had?.name ?? input.name ?? company.name,
+      state: had?.status ?? "planning",
+      company_id: company.id,
+      already_there: had ? true : undefined,
+      preview_address_once_deployed: `https://${had ? had.slug : slug}.morgannstovold.com`,
+    });
+  },
+});
+
+const sitesDeploy = tool({
+  name: "sites_deploy",
+  title: "Start a deploy of a site",
+  description:
+    "Starts the sites repository's job that builds a site as it stands there and puts it online. PEOPLE OUTSIDE SEE THIS: `preview` replaces what the site's preview address serves, which the company may have been sent a link to; `live` replaces what the client's own domain serves to their visitors. What was served before is not kept here to put back. `live` needs the domain already set on the site in Studio. It takes about two minutes; `sites_deploy_log` says how it went. Gives the deploy's id.",
+  input: z.strictObject({
+    id: ref.describe("The site's id, from `sites_list`."),
+    to: z.enum(["preview", "live"]).default("preview").describe("preview unless said."),
+  }),
+  writes: true,
+  destructive: true,
+  outside: true,
+  async run(input) {
+    const [site] = await db()
+      .select({ id: t.sites.id, name: t.sites.name, slug: t.sites.slug, domain: t.sites.domain })
+      .from(t.sites)
+      .where(eq(t.sites.id, input.id));
+    const s = found(site, "That site");
+    const started = await startDeploy(s.id, input.to);
+    return tidy({
+      deploy_id: started.id,
+      url: page.site(s.id),
+      site_id: s.id,
+      site: s.name,
+      to: input.to,
+      state: "queued",
+      will_be_served_at: input.to === "live" ? `https://www.${s.domain}` : `https://${s.slug}.morgannstovold.com`,
+      jobs: started.runs,
+    });
+  },
+});
+
 const inboxCreateDraft = tool({
   name: "inbox_create_draft",
   title: "Draft a reply",
@@ -1316,15 +1969,22 @@ export const TOOLS: readonly Tool[] = [
   companiesSearch,
   companiesGet,
   leadsSearch,
+  leadsGet,
+  leadsGrading,
   dealsList,
   inboxList,
   inboxGet,
   moneySummary,
   sitesList,
   sitesGet,
+  sitesDeployLog,
   changesList,
+  changesGet,
   shootsList,
   intakeList,
+  intakeGet,
+  outreachList,
+  outreachDraft,
   tasksCreate,
   tasksUpdate,
   companiesAddNote,
@@ -1332,4 +1992,14 @@ export const TOOLS: readonly Tool[] = [
   changesAddNote,
   changesSetState,
   inboxCreateDraft,
+  leadsFind,
+  leadsCheck,
+  leadsGrade,
+  leadsSetAside,
+  leadsPromote,
+  intakeAdd,
+  intakeMark,
+  outreachSet,
+  sitesCreate,
+  sitesDeploy,
 ];

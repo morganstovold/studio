@@ -1,0 +1,1 @@
+CREATE INDEX `prospects_place` ON `prospects` (`status`,`city`,`fit`,`score`);

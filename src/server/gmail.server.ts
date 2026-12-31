@@ -16,6 +16,7 @@ import {
   readSetting,
   writeSetting,
 } from "./core.server.ts";
+import { tellJarvis } from "./jarvis.server.ts";
 
 interface Connection {
   readonly email: string;
@@ -181,6 +182,8 @@ async function companyFor(emails: string[]): Promise<string | undefined> {
 }
 
 const BOUNCE = /^(mailer-daemon|postmaster)@/i;
+/** How old an incoming email may be and still be news for the assistant. */
+const FRESH = 6 * 3_600_000;
 
 async function keep(mail: Mail, me: Connection, labelled: boolean): Promise<boolean> {
   const d = db();
@@ -256,7 +259,22 @@ async function keep(mail: Mail, me: Connection, labelled: boolean): Promise<bool
     actor: outbound ? "You" : from.name || from.email,
     createdAt: sentAt,
   });
-  if (!outbound) await heard(companyId, from.email, subject, body, /^(?!no\b)\S/i.test(header(mail, "auto-submitted")));
+  if (!outbound) {
+    const automatic = /^(?!no\b)\S/i.test(header(mail, "auto-submitted"));
+    await heard(companyId, from.email, subject, body, automatic);
+    // Only mail that just came in: reading in a company's past mail must not announce every old letter.
+    if (!automatic && !BOUNCE.test(from.email) && sentAt > Date.now() - FRESH) {
+      const [company] = await d
+        .select({ name: companies.name, status: companies.status })
+        .from(companies)
+        .where(eq(companies.id, companyId));
+      await tellJarvis({
+        title: `${company?.name ?? "A company"} replied`,
+        detail: `${from.name || from.email} wrote${company?.status === "client" ? ", a client" : ""}. Conversation ${mail.threadId}, in inbox_get.`,
+        urgent: false,
+      });
+    }
+  }
   return true;
 }
 

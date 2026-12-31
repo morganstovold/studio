@@ -1,0 +1,1 @@
+CREATE INDEX `sites_company` ON `sites` (`companyId`,`createdAt`);

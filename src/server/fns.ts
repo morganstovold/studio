@@ -638,28 +638,12 @@ export const listProspects = createServerFn({ method: "GET" })
 const area = z.object({ state: z.string().trim().length(2, "Use a two-letter state, such as CA.") });
 const cityName = z.string().trim().min(1).max(80);
 
-/** Remembers where you look for clients, for the filters and the next search. */
-async function remember(state: string, cities: readonly string[]): Promise<void> {
-  const me = await profile();
-  const st = state.toUpperCase();
-  const kept = me.state === st ? me.cities : [];
-  const has = new Set(kept.map((c) => c.toUpperCase()));
-  await writeSetting("profile", {
-    ...me,
-    state: st,
-    cities: [...kept, ...cities.filter((c) => !has.has(c.toUpperCase()))],
-  });
-}
-
 /** One city at a time, so the window can show how far it is. */
 export const findBusinesses = createServerFn({ method: "POST" })
   .middleware([owner])
   .validator(area.extend({ city: cityName, withoutWebsite: z.boolean() }))
   .handler(async ({ data }) => {
-    const city = titleCase(data.city);
-    const out = await places.findBusinesses(city, data.state, data.withoutWebsite);
-    await remember(data.state, [city]);
-    return out;
+    return places.findIn(data.city, data.state, data.withoutWebsite);
   });
 
 /** The towns around one, with how far, how many people and what a household there earns. */
@@ -683,7 +667,7 @@ export const importCharities = createServerFn({ method: "POST" })
   .validator(area.extend({ cities: z.array(cityName).min(1).max(60) }))
   .handler(async ({ data }) => {
     const out = await find.importIrs(data.state, data.cities);
-    await remember(data.state, data.cities.map(titleCase));
+    await places.remember(data.state, data.cities.map(titleCase));
     return out;
   });
 
