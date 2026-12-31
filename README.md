@@ -51,7 +51,7 @@ Open Settings → Connections and press Connect. Each one lists its steps. Keys 
 
 Studio makes no AI calls. If you run an assistant of your own, it can read Studio and make a few small changes at `/mcp` on the studio address, which speaks the Model Context Protocol over HTTP. Set `JARVIS_KEY` in `.env` to a long random secret and give the assistant the same one, sent as `Authorization: Bearer <key>`. With no key set, `/mcp` answers "not found".
 
-It can read tasks, companies, leads, deals, email, sites, change requests, shoots, enquiries and money. It can add and change tasks, add a note to a company, move a deal, update a change request, and leave a draft reply in a conversation for you to read and send. It cannot send email, move money, delete anything, or see the keys under Settings or the address of a client's page. The tools are in `src/server/mcp-tools.server.ts`.
+It can read tasks, companies, leads, deals, email, sites, change requests, shoots, enquiries and money. It can add and change tasks, add a note to a company or a change request, move a deal, and leave a draft reply in a conversation for you to read and send. One of its tools does something a client sees: setting a change request to received, in progress or done, which shows on their page at once. That tool is marked as one that cannot be undone, so an assistant that honours the mark asks you first. It cannot send email, move money, delete anything, or see the keys under Settings or the address of a client's page. The tools are in `src/server/mcp-tools.server.ts`.
 
 ## Agreements
 

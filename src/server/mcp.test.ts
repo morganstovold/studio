@@ -159,7 +159,7 @@ describe("the protocol", () => {
     expect(broken.status).toBe(400);
   });
 
-  test("every tool is named by area, says whether it changes anything, and never claims to destroy", async () => {
+  test("every tool is named by area and says whether it changes anything; only what a client sees is marked as not undoable", async () => {
     const { result } = (await (await post(rpc("tools/list"))).json()) as {
       result: {
         tools: {
@@ -171,7 +171,8 @@ describe("the protocol", () => {
     };
     const writes = result.tools.filter((one) => !one.annotations.readOnlyHint).map((one) => one.name);
     expect(writes.toSorted()).toEqual([
-      "changes_update",
+      "changes_add_note",
+      "changes_set_state",
       "companies_add_note",
       "deals_update",
       "inbox_create_draft",
@@ -181,8 +182,12 @@ describe("the protocol", () => {
     for (const one of result.tools) {
       expect(one.name).toMatch(/^[a-z]+(_[a-z]+)*$/);
       expect(one.inputSchema.type).toBe("object");
-      expect(one.annotations.destructiveHint).toBe(false);
     }
+    // What a client sees on their own page cannot be unseen. Nothing else here reaches anyone outside.
+    expect(result.tools.filter((one) => one.annotations.destructiveHint).map((one) => one.name)).toEqual([
+      "changes_set_state",
+    ]);
+    expect(result.tools.filter((one) => one.annotations.destructiveHint && one.annotations.readOnlyHint)).toEqual([]);
     // Nothing that sends, charges, refunds or deletes, under any name.
     expect(result.tools.filter((one) => /send|charge|refund|pay|delete|remove|connect/.test(one.name))).toEqual([]);
   });
@@ -453,25 +458,59 @@ describe("the other changes", () => {
     );
   });
 
-  test("a change request is marked done and a note is kept on it", async () => {
+  test("a note on a change request is Morgan's alone and leaves its state as it was", async () => {
     const [change] = await core
       .db()
       .insert(t.changeRequests)
       .values({ companyId: company, title: "New hours", detail: "Closed Mondays" })
       .returning();
-    const { said } = await call<{ detail: string }>("changes_update", {
+    const { said } = await call<{ detail: string }>("changes_add_note", {
       id: change!.id,
-      state: "done",
-      note: "Live now.",
+      note: "Asked Dana which days.",
     });
-    expect(said).toMatchObject({ state: "done" });
+    expect(said).toMatchObject({ state: "new" });
     expect(said.detail).toStartWith("Closed Mondays\n\nNote from Jarvis, ");
-    expect(said.detail).toEndWith(": Live now.");
+    expect(said.detail).toEndWith(": Asked Dana which days.");
+    // The two things a client's page shows of a request are untouched.
+    expect(await core.db().select().from(t.changeRequests)).toMatchObject([
+      { title: "New hours", status: "new", doneAt: null },
+    ]);
+    expect(await core.db().select().from(t.events)).toHaveLength(0);
+    // The note tool cannot be used to change what the client sees.
+    expect((await call("changes_add_note", { id: change!.id, note: "x", state: "done" })).problem).toBe(
+      "There is no field called state here.",
+    );
+    expect((await call("changes_add_note", { id: change!.id })).problem).toStartWith("The field note is not right");
+    expect(await core.db().select().from(t.changeRequests)).toMatchObject([{ status: "new" }]);
+  });
+
+  test("a change request's state is set, with the word the client now sees", async () => {
+    const [change] = await core
+      .db()
+      .insert(t.changeRequests)
+      .values({ companyId: company, title: "New hours", detail: "Closed Mondays" })
+      .returning();
+    expect((await call("changes_set_state", { id: change!.id, state: "working" })).said).toMatchObject({
+      state: "working",
+      client_sees: "In progress",
+    });
+    expect((await call("changes_set_state", { id: change!.id, state: "done" })).said).toMatchObject({
+      state: "done",
+      client_sees: "Done",
+      detail: "Closed Mondays",
+    });
     const [row] = await core.db().select().from(t.changeRequests);
     expect(row!.doneAt).toBeNumber();
+    // Saying it twice changes nothing more and writes no second line.
+    await call("changes_set_state", { id: change!.id, state: "done" });
+    expect((await core.db().select().from(t.changeRequests))[0]!.doneAt).toBe(row!.doneAt);
     expect(await core.db().select().from(t.events)).toMatchObject([
       { title: "Change done: New hours", actor: "Jarvis" },
     ]);
+    expect((await call("changes_set_state", { id: change!.id })).problem).toStartWith("The field state is not right");
+    expect((await call("changes_set_state", { id: "gone", state: "done" })).problem).toBe(
+      "That change request no longer exists.",
+    );
   });
 
   test("a reply is drafted and nothing is sent", async () => {

@@ -6,6 +6,10 @@
  *
  * What is never here: sending email, anything that moves money, deleting, the keys under Settings, and the secret
  * address of a client's page. Every record is built field by field below, so nothing is passed on by accident.
+ *
+ * What a client can see of a change made here: one thing only, the state of a change request, which their own page
+ * lists. That tool is marked as one that cannot be taken back. Tasks, notes, a deal's stage and next step, and
+ * drafted replies are Morgan's alone; no client page shows them.
  */
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lte, ne, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -49,6 +53,11 @@ export interface Tool<In = never> {
   readonly input: z.ZodType<In>;
   /** Whether it changes anything. Reads say false, and the assistant runs those without asking. */
   readonly writes: boolean;
+  /**
+   * Whether it does something that cannot be taken back. Here that means one thing: somebody outside Studio sees
+   * the result, and what a client has seen cannot be unseen. The assistant asks Morgan before it runs these.
+   */
+  readonly destructive?: boolean;
   /** Whether calling it twice with the same input leaves things as calling it once. Reads always do. */
   readonly repeatable?: boolean;
   readonly run: (input: In) => Promise<unknown>;
@@ -1032,6 +1041,8 @@ const sitesGet = tool({
 });
 
 const changeState = z.enum(["new", "working", "done"]);
+/** What the client's own page calls each state. See CHANGE_STATUS in routes/portal.$token.tsx. */
+const CLIENT_WORD = { new: "Received", working: "In progress", done: "Done" } as const;
 
 const changesList = tool({
   name: "changes_list",
@@ -1225,38 +1236,51 @@ const dealsUpdate = tool({
   },
 });
 
-const changesUpdate = tool({
-  name: "changes_update",
-  title: "Change a change request",
+const changeBy = async (id: string) =>
+  found((await changesFrom().where(eq(t.changeRequests.id, id)))[0], "That change request");
+
+const changesAddNote = tool({
+  name: "changes_add_note",
+  title: "Add a note to a change request",
   description:
-    "Sets a change request to new, working or done, or adds a note to it. The client sees the request's state on their own page, so `done` tells them it is done; it can be set back. A note is added under what is already written, with the day and Jarvis's name, and only Morgan sees it.",
+    "Adds a note under what is already written on a change request, with the day and Jarvis's name. Only Morgan sees it: the client's page shows a request's title and state, never its detail. It does not change the request's state; `changes_set_state` does that.",
   input: z.strictObject({
     id: ref.describe("The change request's id, from `changes_list`."),
-    state: changeState.optional(),
-    note: z.string().trim().min(1).max(4000).optional().describe("Words to add under the request's detail."),
+    note: z.string().trim().min(1).max(4000).describe("Words to add under the request's detail."),
   }),
   writes: true,
   async run(input) {
-    const one = async () =>
-      found((await changesFrom().where(eq(t.changeRequests.id, input.id)))[0], "That change request");
-    const before = await one();
-    if (input.state === undefined && input.note === undefined)
-      throw new Problem("Say what to change: the state, or a note to add.");
+    const before = await changeBy(input.id);
+    const { detail } = before.change;
     await updateRecord(
       "changeRequests",
       input.id,
-      {
-        ...(input.state === undefined || input.state === before.change.status ? {} : { status: input.state }),
-        ...(input.note === undefined
-          ? {}
-          : {
-              detail: `${before.change.detail}${before.change.detail ? "\n\n" : ""}Note from ${ACTOR}, ${dayOf(Date.now())}: ${input.note}`,
-            }),
-      },
+      { detail: `${detail}${detail ? "\n\n" : ""}Note from ${ACTOR}, ${dayOf(Date.now())}: ${input.note}` },
       ACTOR,
     );
-    const { change, ...more } = await one();
+    const { change, ...more } = await changeBy(input.id);
     return changeOut({ ...change, ...more });
+  },
+});
+
+const changesSetState = tool({
+  name: "changes_set_state",
+  title: "Set a change request's state",
+  description:
+    "Sets a change request to new, working or done. THE CLIENT SEES THIS: their own page lists every request with its state, as Received, In progress or Done, and it changes there at once. Setting it back later does not undo what they have already seen, so only say `done` when the change really is on their site.",
+  input: z.strictObject({
+    id: ref.describe("The change request's id, from `changes_list`."),
+    state: changeState,
+  }),
+  writes: true,
+  destructive: true,
+  repeatable: true,
+  async run(input) {
+    const before = await changeBy(input.id);
+    if (input.state !== before.change.status)
+      await updateRecord("changeRequests", input.id, { status: input.state }, ACTOR);
+    const { change, ...more } = await changeBy(input.id);
+    return { ...changeOut({ ...change, ...more }), client_sees: CLIENT_WORD[input.state] };
   },
 });
 
@@ -1305,6 +1329,7 @@ export const TOOLS: readonly Tool[] = [
   tasksUpdate,
   companiesAddNote,
   dealsUpdate,
-  changesUpdate,
+  changesAddNote,
+  changesSetState,
   inboxCreateDraft,
 ];

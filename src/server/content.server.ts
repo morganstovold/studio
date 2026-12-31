@@ -383,7 +383,9 @@ export async function saveEntry(who: Actor, kind: Kind, id: string, draft: Draft
     summary: kind === "sponsor" ? "" : draft.summary.trim().slice(0, 300),
     doc: kind === "sponsor" ? EMPTY : draft.doc,
     cover: draft.cover && isPicture(draft.cover) ? draft.cover : null,
-    updatedAt: Date.now(),
+    // Always later than the moment it last went on the site, even when saved within the same millisecond: a save
+    // after publishing is a change not yet published, and `state` tells the two apart by these two times alone.
+    updatedAt: Math.max(Date.now(), (row.liveAt ?? 0) + 1),
     updatedBy: who.name,
     ...own,
   };
